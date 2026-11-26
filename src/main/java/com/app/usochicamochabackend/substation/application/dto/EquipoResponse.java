@@ -1,0 +1,49 @@
+package com.app.usochicamochabackend.substation.application.dto;
+
+import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/** Un equipo de una instalación, con su ficha técnica y su última lectura de horas. */
+public record EquipoResponse(
+        @Schema(example = "31") Long id,
+        Long estacionId,
+        @Schema(example = "Ayalas") String estacionNombre,
+        Long conjuntoId,
+        @Schema(example = "Motores") String conjuntoNombre,
+        @Schema(example = "Motor eléctrico 3") String nombre,
+        @Schema(description = "SCRIPT, ADMIN o PRIMERA_VISITA") String origen,
+        @Schema(description = "Disciplinas que lo ven; más de una = equipo compartido") List<String> disciplinas,
+        @Schema(description = "Sus visitas registran horas (lo dice su conjunto)") Boolean llevaHoras,
+        String codigo,
+        String marca,
+        String modelo,
+        String potencia,
+        String serie,
+        Integer anioAdquisicion,
+        Boolean tieneManual,
+        String cargoResponsable,
+        String observaciones,
+        Integer orden,
+        Boolean activo,
+        @Schema(description = "Última lectura de horas; null si nunca se ha leído") Integer ultimaLecturaHoras,
+        LocalDate ultimaLecturaFecha
+) {
+    public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha) {
+        return new EquipoResponse(e.getId(), e.getEstacion().getId(), e.getEstacion().getNombre(),
+                e.getConjunto().getId(), e.getConjunto().getNombre(), e.getNombre(), e.getOrigen(),
+                e.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
+                e.getConjunto().getLlevaHoras(),
+                e.getCodigo(), e.getMarca(), e.getModelo(), e.getPotencia(), e.getSerie(), e.getAnioAdquisicion(),
+                e.getTieneManual(), e.getCargoResponsable(), e.getObservaciones(), e.getOrden(), e.getStatus(),
+                ultimaLecturaHoras, ultimaLecturaFecha);
+    }
+
+    /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */
+    public boolean compartido() {
+        return disciplinas != null && disciplinas.size() > 1;
+    }
+}

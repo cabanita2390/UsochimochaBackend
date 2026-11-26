@@ -1,0 +1,20 @@
+package com.app.usochicamochabackend.substation.infrastructure.repository;
+
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.List;
+
+public interface EjecucionElementoRepository extends JpaRepository<EjecucionElementoEntity, Long> {
+
+    /** Lo marcado en esos equipos, de la visita más reciente a la más vieja. */
+    @Query("""
+        SELECT m FROM EjecucionElementoEntity m JOIN FETCH m.ejecucion e
+        WHERE m.equipo.id IN :equipos
+        ORDER BY e.fecha DESC, e.id DESC, m.id
+        """)
+    List<EjecucionElementoEntity> deEquipos(@Param("equipos") Collection<Long> equipoIds);
+}

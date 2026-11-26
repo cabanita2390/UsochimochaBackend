@@ -109,6 +109,22 @@ public class EjecucionEntity {
     @EqualsAndHashCode.Exclude
     private List<EjecucionElementoEntity> elementos = new ArrayList<>();
 
+    /** Repuestos cambiados (V55). Mismo manejo que {@link #elementos}: se cambia la lista, no se reemplaza. */
+    @OneToMany(mappedBy = "ejecucion", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id")
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private List<EjecucionRepuestoEntity> repuestos = new ArrayList<>();
+
+    /** Horas de funcionamiento leídas (V55). */
+    @OneToMany(mappedBy = "ejecucion", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id")
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private List<LecturaHorasEntity> lecturasHoras = new ArrayList<>();
+
     @Column(name = "conjunto_otro", length = 200)
     private String conjuntoOtro; // texto de "Otros"; null si no se usó
 

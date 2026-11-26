@@ -16,8 +16,19 @@ public record ItemCatalogoRequest(
 
         @Schema(description = "Solo conjuntos: código del ícono del móvil (uno de ICONOS); null = genérico. Los elementos lo ignoran.",
                 example = "GABINETE")
-        String icono
+        String icono,
+
+        @Schema(description = "Solo conjuntos: varios equipos por instalación (Motores, Gabinete de potencia). null = no se cambia")
+        Boolean variosEquipos,
+
+        @Schema(description = "Solo conjuntos: sus equipos registran horas de funcionamiento. null = no se cambia")
+        Boolean llevaHoras
 ) {
+    /** Sin datos de equipos (clientes anteriores a la hoja de vida): no los cambia. */
+    public ItemCatalogoRequest(String nombre, String disciplina, String icono) {
+        this(nombre, disciplina, icono, null, null);
+    }
+
     /** Íconos que conocen la web y el móvil. Agregar uno exige dibujarlo en los dos. */
     public static final Set<String> ICONOS = Set.of(
             "SUBESTACION", "GABINETE", "RED_MT", "GENERADOR", "ILUMINACION", "MOTOR",
@@ -25,6 +36,6 @@ public record ItemCatalogoRequest(
 
     /** Sin ícono (crear y editar elementos, clientes anteriores). */
     public ItemCatalogoRequest(String nombre, String disciplina) {
-        this(nombre, disciplina, null);
+        this(nombre, disciplina, null, null, null);
     }
 }

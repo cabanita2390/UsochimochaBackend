@@ -46,6 +46,11 @@ public class EjecucionElementoEntity {
     @JoinColumn(name = "elemento_id", nullable = false)
     private ElementoEntity elemento;
 
+    /** En qué equipo (Motor 3); null en visitas viejas y en conjuntos sin equipos cargados (V55). */
+    @ManyToOne
+    @JoinColumn(name = "equipo_id")
+    private EquipoEntity equipo;
+
     /** Lo que escribió el operario en un elemento que lo pide ("Estado físico"); null si no aplica. */
     @Column(length = 500)
     private String detalle;

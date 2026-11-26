@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.substation.application.service;
 
 import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
@@ -25,16 +26,24 @@ public class CatalogoElementos {
 
     private final ElementoRepository elementoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final CatalogoRepuestos catalogoRepuestos;
 
-    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden. */
+    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos. */
     public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds) {
         if (conjuntoIds.isEmpty()) {
             return Map.of();
         }
-        return conjuntoElementoRepository.findByConjunto_IdInOrderByOrdenAscIdAsc(conjuntoIds).stream()
+        List<ConjuntoElementoEntity> vigentes = conjuntoElementoRepository.findByConjunto_IdInOrderByOrdenAscIdAsc(conjuntoIds)
+                .stream()
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
+                .toList();
+        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(
+                vigentes.stream().map(ConjuntoElementoEntity::getId).toList());
+        return vigentes.stream()
                 .collect(Collectors.groupingBy(ce -> ce.getConjunto().getId(),
-                        Collectors.mapping(ElementoDeConjuntoResponse::fromEntity, Collectors.toList())));
+                        java.util.LinkedHashMap::new,
+                        Collectors.mapping(ce -> ElementoDeConjuntoResponse.fromEntity(ce,
+                                repuestos.getOrDefault(ce.getId(), List.of())), Collectors.toList())));
     }
 
     public List<ElementoDeConjuntoResponse> elementosDe(Long conjuntoId) {

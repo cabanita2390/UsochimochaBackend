@@ -1,0 +1,30 @@
+package com.app.usochicamochabackend.substation.infrastructure.repository;
+
+import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+public interface LecturaHorasRepository extends JpaRepository<LecturaHorasEntity, Long> {
+
+    /** Lecturas de esos equipos, de la más reciente a la más vieja. */
+    @Query("""
+        SELECT l FROM LecturaHorasEntity l
+        WHERE l.equipo.id IN :equipos
+        ORDER BY l.fecha DESC, l.id DESC
+        """)
+    List<LecturaHorasEntity> deEquipos(@Param("equipos") Collection<Long> equipoIds);
+
+    /** La última lectura de un equipo sin contar la de una visita (al editar esa misma visita). */
+    @Query("""
+        SELECT l FROM LecturaHorasEntity l
+        WHERE l.equipo.id = :equipo AND (:excluirEjecucion IS NULL OR l.ejecucion.id <> :excluirEjecucion)
+        ORDER BY l.fecha DESC, l.id DESC
+        LIMIT 1
+        """)
+    Optional<LecturaHorasEntity> ultima(@Param("equipo") Long equipoId, @Param("excluirEjecucion") Long excluirEjecucion);
+}

@@ -30,6 +30,19 @@ public class ConjuntoEntity {
     @Column(length = 30)
     private String icono;
 
+    /**
+     * Varios equipos por instalación (Motores, Gabinete de potencia): se cargan y el móvil pregunta
+     * «¿Cuál?». false = uno por instalación, que se crea solo con la primera visita (V55).
+     */
+    @Builder.Default
+    @Column(name = "varios_equipos", nullable = false)
+    private Boolean variosEquipos = false;
+
+    /** Sus equipos registran horas de funcionamiento (motores). */
+    @Builder.Default
+    @Column(name = "lleva_horas", nullable = false)
+    private Boolean llevaHoras = false;
+
     @Builder.Default
     private Boolean status = true;
 }

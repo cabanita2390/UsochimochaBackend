@@ -37,7 +37,9 @@ public record EjecucionResponse(
         @Schema(description = "Eléctrico: conjuntos intervenidos, por nombre; vacío en Civil") List<ItemRefResponse> conjuntos,
         @Schema(description = "Eléctrico: elementos marcados, cada uno con su conjunto; vacío en Civil") List<ElementoMarcadoResponse> elementos,
         @Schema(description = "Eléctrico: texto de \"Otros\" en conjuntos; null si no se usó") String conjuntoOtro,
-        @Schema(description = "Eléctrico: texto de \"Otros\" en elementos; null si no se usó") String elementoOtro
+        @Schema(description = "Eléctrico: texto de \"Otros\" en elementos; null si no se usó") String elementoOtro,
+        @Schema(description = "Hoja de vida: repuestos cambiados en la visita") List<RepuestoVisitaResponse> repuestos,
+        @Schema(description = "Hoja de vida: horas de funcionamiento leídas") List<LecturaHorasResponse> lecturasHoras
 ) {
     public static EjecucionResponse fromEntity(
             EjecucionEntity entity, List<EvidenciaResponse> evidencias, List<EjecucionEdicionResponse> ediciones,
@@ -80,6 +82,8 @@ public record EjecucionResponse(
                                 .thenComparing(ElementoMarcadoResponse::nombre))
                         .toList(),
                 entity.getConjuntoOtro(),
-                entity.getElementoOtro());
+                entity.getElementoOtro(),
+                entity.getRepuestos().stream().map(RepuestoVisitaResponse::fromEntity).toList(),
+                entity.getLecturasHoras().stream().map(LecturaHorasResponse::fromEntity).toList());
     }
 }

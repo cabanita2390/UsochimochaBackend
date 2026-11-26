@@ -223,6 +223,8 @@ public final class LibroExcel implements AutoCloseable {
                 celda(r, 1, "", sSeccion);
                 celda(r, 2, "", sSeccion);
                 celda(r, 3, "", sSeccion);
+                // Unida: si no, las celdas vecinas (con texto vacío) cortan el título en la primera columna.
+                s.addMergedRegion(new CellRangeAddress(r.getRowNum(), r.getRowNum(), 0, 3));
             }
             for (int i = 0; i < datos.size(); i += 2) {
                 Row r = s.createRow(fila++);
@@ -260,6 +262,7 @@ public final class LibroExcel implements AutoCloseable {
                 for (int i = 1; i < Math.max(4, columnas.size()); i++) {
                     celda(r, i, "", sSeccion);
                 }
+                s.addMergedRegion(new CellRangeAddress(r.getRowNum(), r.getRowNum(), 0, Math.max(4, columnas.size()) - 1));
             }
             int enc = fila++;
             Row e = s.createRow(enc);
@@ -338,6 +341,49 @@ public final class LibroExcel implements AutoCloseable {
                 anchos = java.util.Arrays.copyOf(anchos, col + 1);
             }
             anchos[col] = Math.max(anchos[col], valor);
+        }
+    }
+
+    /**
+     * Una hoja con formato propio, para los formatos oficiales que deben verse como el papel (p. ej. la
+     * hoja de vida F18-P01-M): quien la llena pone las celdas, las combinaciones y las imágenes con su
+     * propio estilo. Sale en el índice de la portada como cualquier otra. Llamar
+     * {@link HojaLibre#terminar(int)} al final.
+     */
+    public HojaLibre hojaLibre(String nombreHoja, String descripcion) {
+        String nombre = nombreUnico(nombreHoja);
+        return new HojaLibre(libro.createSheet(nombre), nombre, descripcion);
+    }
+
+    /** Una hoja con formato propio en construcción (ver {@link #hojaLibre}). */
+    public final class HojaLibre {
+        private final SXSSFSheet s;
+        private final String nombre;
+        private final String descripcion;
+
+        private HojaLibre(SXSSFSheet s, String nombre, String descripcion) {
+            this.s = s;
+            this.nombre = nombre;
+            this.descripcion = descripcion;
+        }
+
+        public SXSSFSheet hoja() {
+            return s;
+        }
+
+        /** El libro, para crear estilos, fuentes e imágenes de esta hoja. */
+        public SXSSFWorkbook libro() {
+            return libro;
+        }
+
+        /** Cierra la hoja: lista para imprimir en vertical y en el índice con sus registros. */
+        public void terminar(int registros) {
+            PrintSetup ps = s.getPrintSetup();
+            ps.setLandscape(false);
+            ps.setPaperSize(PrintSetup.LETTER_PAPERSIZE);
+            s.getFooter().setLeft(titulo);
+            s.getFooter().setRight("Página &P de &N");
+            indice.add(new Object[]{nombre, descripcion, registros});
         }
     }
 

@@ -33,8 +33,24 @@ public record EjecucionRequest(
         @Schema(description = "Eléctrico: elementos marcados, cada uno con su conjunto")
         List<ElementoMarcadoRequest> elementosMarcados,
         @Schema(description = "Eléctrico: \"Otro\" en los elementos de un conjunto")
-        List<ElementoOtroRequest> elementosOtros
+        List<ElementoOtroRequest> elementosOtros,
+        @Schema(description = "Hoja de vida: repuestos cambiados (paso «Repuestos»); null o vacío = ninguno")
+        List<RepuestoVisitaRequest> repuestos,
+        @Schema(description = "Hoja de vida: horas de funcionamiento leídas; null o vacío = ninguna")
+        List<LecturaHorasRequest> lecturasHoras
 ) {
+    /** Sin repuestos ni horas (móviles anteriores a la hoja de vida). */
+    public EjecucionRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion, Long estacionId,
+            String disciplina, String tipoMantenimiento, String tipoActividad, Long actividadId, Long programacionId,
+            String motivoNoCatalogado, String resultado, String observaciones, String descripcionLibre,
+            UUID uuidCliente, Long ordenId, List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro,
+            String elementoOtro, List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros) {
+        this(fecha, mesEjecucion, semanaEjecucion, estacionId, disciplina, tipoMantenimiento, tipoActividad,
+                actividadId, programacionId, motivoNoCatalogado, resultado, observaciones, descripcionLibre,
+                uuidCliente, ordenId, conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados,
+                elementosOtros, null, null);
+    }
+
     /** Conjuntos y elementos sin conjunto (móviles anteriores al ajuste de conjuntos → elementos). */
     public EjecucionRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion, Long estacionId,
             String disciplina, String tipoMantenimiento, String tipoActividad, Long actividadId, Long programacionId,
@@ -43,7 +59,7 @@ public record EjecucionRequest(
             String elementoOtro) {
         this(fecha, mesEjecucion, semanaEjecucion, estacionId, disciplina, tipoMantenimiento, tipoActividad,
                 actividadId, programacionId, motivoNoCatalogado, resultado, observaciones, descripcionLibre,
-                uuidCliente, ordenId, conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, null, null);
+                uuidCliente, ordenId, conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, null, null, null, null);
     }
 
     /** Sin conjuntos ni elementos (Civil; versiones del móvil anteriores a Eléctrico). */
@@ -53,7 +69,7 @@ public record EjecucionRequest(
             UUID uuidCliente, Long ordenId) {
         this(fecha, mesEjecucion, semanaEjecucion, estacionId, disciplina, tipoMantenimiento, tipoActividad,
                 actividadId, programacionId, motivoNoCatalogado, resultado, observaciones, descripcionLibre,
-                uuidCliente, ordenId, null, null, null, null, null, null);
+                uuidCliente, ordenId, null, null, null, null, null, null, null, null);
     }
 
     /** Sin orden de trabajo (citas del cronograma e imprevistos; versiones del móvil anteriores a las OT). */

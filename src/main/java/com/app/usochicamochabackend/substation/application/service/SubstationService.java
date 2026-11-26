@@ -13,6 +13,7 @@ import com.app.usochicamochabackend.substation.application.port.SubstationIndica
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEdicionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
@@ -95,6 +96,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private final ElementoRepository elementoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
+    private final CatalogoEquipos catalogoEquipos;
+    private final HojaVidaVisita hojaVidaVisita;
 
     // NO_PROGRAMADO en tipoMantenimiento / tipoActividad es obsoleto: si un trabajo estaba en el
     // cronograma lo dice esProgramada (registro desde una cita), y la web y el móvil ya no lo
@@ -197,7 +200,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         // rechaza (pudo registrarse sin señal con un catálogo viejo): lo que no cuadra se guarda igual.
         Set<ConjuntoEntity> conjuntos = conjuntosDe(request.conjuntoIds(), disciplina, false);
         List<Marca> marcas = marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(),
-                request.elementoIds(), conjuntos, disciplina, false, List.of());
+                request.elementoIds(), conjuntos, disciplina, estacion, false, List.of());
         if (conjuntoObligatorio(disciplina) && conjuntos.isEmpty() && textoOtro(request.conjuntoOtro()) == null) {
             log.warn("Visita {} de {} sin conjunto: se guarda igual", request.uuidCliente(), disciplina.getCodigo());
         }
@@ -225,6 +228,14 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .elementoOtro(textoOtro(request.elementoOtro()))
                 .build();
         aplicarMarcas(entity, marcas);
+        // Hoja de vida: primero las horas (el próximo cambio por horas parte de ellas), luego los repuestos.
+        if (Boolean.TRUE.equals(disciplina.getUsaRepuestos())) {
+            hojaVidaVisita.aplicarLecturas(entity, request.lecturasHoras(), false);
+            hojaVidaVisita.aplicarRepuestos(entity, request.repuestos(), false);
+        } else if (request.repuestos() != null && !request.repuestos().isEmpty()) {
+            log.warn("Visita {} de {} con repuestos: la disciplina no los usa, se ignoran",
+                    request.uuidCliente(), disciplina.getCodigo());
+        }
 
         EjecucionEntity guardada = ejecucionRepository.save(entity);
         if (orden != null) {
@@ -423,10 +434,18 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 e -> e.getDisciplina().getId().equals(disciplina.getId()), "elemento", disciplina, estricto);
     }
 
-    /** Un elemento marcado en la visita, con su conjunto (null = "sin conjunto") y su texto. */
-    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle) {
+    /**
+     * Un elemento marcado en la visita, con su conjunto (null = "sin conjunto"), su texto y el equipo
+     * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
+     */
+    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
         String clave() {
-            return (conjunto != null ? conjunto.getId() : 0) + ":" + elemento.getId();
+            return (conjunto != null ? conjunto.getId() : 0) + ":" + (equipo != null ? equipo.getId() : 0) + ":"
+                    + elemento.getId();
+        }
+
+        static Marca de(EjecucionElementoEntity fila) {
+            return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo());
         }
     }
 
@@ -450,7 +469,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
      */
     private List<Marca> marcasDeLaVisita(List<ElementoMarcadoRequest> marcados, List<ElementoOtroRequest> otros,
             List<Long> elementoIdsSinConjunto, Set<ConjuntoEntity> conjuntos, DisciplinaEntity disciplina,
-            boolean estricto, List<EjecucionElementoEntity> anteriores) {
+            EstacionEntity estacion, boolean estricto, List<EjecucionElementoEntity> anteriores) {
         Map<String, Marca> marcas = new LinkedHashMap<>();
         boolean conConjunto = marcados != null || otros != null;
 
@@ -461,11 +480,11 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                     .filter(a -> !conConjunto || a.getConjunto() == null)
                     .toList();
             if (previos.isEmpty()) {
-                Marca m = new Marca(null, e, null);
+                Marca m = new Marca(null, e, null, null);
                 marcas.put(m.clave(), m);
             } else {
                 previos.forEach(a -> {
-                    Marca m = new Marca(a.getConjunto(), e, a.getDetalle());
+                    Marca m = new Marca(a.getConjunto(), e, a.getDetalle(), a.getEquipo());
                     marcas.put(m.clave(), m);
                 });
             }
@@ -496,7 +515,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 throw new BadRequestException("\"" + elemento.getNombre() + "\" no es un elemento de \""
                         + conjunto.getNombre() + "\"");
             }
-            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()));
+            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
+            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo);
             marcas.put(m.clave(), m);
         }
 
@@ -511,7 +531,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             if (conjunto != null) {
                 catalogoElementos.agregarAConjunto(conjunto, elemento, true);
             }
-            Marca m = new Marca(conjunto, elemento, null);
+            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
+            Marca m = new Marca(conjunto, elemento, null, equipo);
             marcas.putIfAbsent(m.clave(), m);
         }
         return new ArrayList<>(marcas.values());
@@ -551,9 +572,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         Map<String, Marca> deseadas = new LinkedHashMap<>();
         marcas.forEach(m -> deseadas.put(m.clave(), m));
         List<EjecucionElementoEntity> filas = entity.getElementos();
-        filas.removeIf(f -> !deseadas.containsKey(new Marca(f.getConjunto(), f.getElemento(), null).clave()));
+        filas.removeIf(f -> !deseadas.containsKey(Marca.de(f).clave()));
         for (EjecucionElementoEntity f : filas) {
-            Marca m = deseadas.remove(new Marca(f.getConjunto(), f.getElemento(), null).clave());
+            Marca m = deseadas.remove(Marca.de(f).clave());
             f.setDetalle(m.detalle());
         }
         deseadas.values().forEach(m -> filas.add(EjecucionElementoEntity.builder()
@@ -561,13 +582,17 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .conjunto(m.conjunto())
                 .elemento(m.elemento())
                 .detalle(m.detalle())
+                .equipo(m.equipo())
                 .build()));
     }
 
-    /** "Transformador › Estado físico: con óxido, Breaker" para el historial; null si no hay ninguno. */
+    /** "Transformador › Estado físico: con óxido, Motores › Motor 3 › Breaker" para el historial; null si no hay ninguno. */
     private static String describir(List<Marca> marcas) {
         return marcas.isEmpty() ? null : marcas.stream()
-                .map(m -> (m.conjunto() != null ? m.conjunto().getNombre() + " › " : "") + m.elemento().getNombre()
+                .map(m -> (m.conjunto() != null ? m.conjunto().getNombre() + " › " : "")
+                        + (m.equipo() != null && (m.conjunto() == null || !m.equipo().getNombre().equals(m.conjunto().getNombre()))
+                                ? m.equipo().getNombre() + " › " : "")
+                        + m.elemento().getNombre()
                         + (m.detalle() != null ? ": " + m.detalle() : ""))
                 .sorted()
                 .collect(Collectors.joining(", "));
@@ -597,6 +622,15 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             });
         }
         return validos;
+    }
+
+    /** Texto sin espacios sobrantes, vacío → null, recortado a {@code largo}. */
+    static String textoCorto(String texto, int largo) {
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        String limpio = texto.trim().replaceAll("\\s+", " ");
+        return limpio.length() > largo ? limpio.substring(0, largo) : limpio;
     }
 
     /** Texto de "Otros": sin espacios sobrantes, vacío → null, recortado al largo de la columna. */
@@ -752,9 +786,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 || request.elementoIds() != null;
         List<Marca> marcas = tocaElementos
                 ? marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(), request.elementoIds(),
-                        conjuntos, entity.getDisciplina(), true, entity.getElementos())
-                : entity.getElementos().stream()
-                        .map(m -> new Marca(m.getConjunto(), m.getElemento(), m.getDetalle())).toList();
+                        conjuntos, entity.getDisciplina(), entity.getEstacion(), true, entity.getElementos())
+                : entity.getElementos().stream().map(Marca::de).toList();
         // Un conjunto que se quita se lleva sus elementos.
         if (request.conjuntoIds() != null && !tocaElementos) {
             Set<ConjuntoEntity> finales = conjuntos;
@@ -767,14 +800,13 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         agregarSiCambio(cambios, "conjuntos", nombres(entity.getConjuntos(), ConjuntoEntity::getNombre),
                 nombres(conjuntos, ConjuntoEntity::getNombre));
         agregarSiCambio(cambios, "elementos",
-                describir(entity.getElementos().stream()
-                        .map(m -> new Marca(m.getConjunto(), m.getElemento(), m.getDetalle())).toList()),
+                describir(entity.getElementos().stream().map(Marca::de).toList()),
                 describir(marcas));
         agregarSiCambio(cambios, "conjuntoOtro", entity.getConjuntoOtro(), conjuntoOtro);
         agregarSiCambio(cambios, "elementoOtro", entity.getElementoOtro(), elementoOtro);
-        if (cambios.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La edición no modifica ningún campo");
-        }
+        String repuestosAntes = HojaVidaVisita.describirRepuestos(entity.getRepuestos());
+        String horasAntes = HojaVidaVisita.describirLecturas(entity.getLecturasHoras());
+        LocalDate fechaAntes = entity.getFecha();
 
         String resultadoAnterior = entity.getResultado();
 
@@ -792,6 +824,26 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         aplicarMarcas(entity, marcas);
         entity.setConjuntoOtro(conjuntoOtro);
         entity.setElementoOtro(elementoOtro);
+
+        // Hoja de vida (null = el cliente no los envía: se dejan como estaban). Si la edición falla más
+        // abajo, la transacción se deshace y nada de esto queda.
+        if (Boolean.TRUE.equals(entity.getDisciplina().getUsaRepuestos())) {
+            if (request.lecturasHoras() != null) {
+                hojaVidaVisita.aplicarLecturas(entity, request.lecturasHoras(), true);
+            }
+            if (request.repuestos() != null) {
+                hojaVidaVisita.aplicarRepuestos(entity, request.repuestos(), true);
+            } else if (!fechaAntes.equals(entity.getFecha())) {
+                hojaVidaVisita.recalcularProximos(entity);
+            }
+        } else if (request.repuestos() != null && !request.repuestos().isEmpty()) {
+            throw new BadRequestException("En " + disciplina + " no se registran repuestos");
+        }
+        agregarSiCambio(cambios, "repuestos", repuestosAntes, HojaVidaVisita.describirRepuestos(entity.getRepuestos()));
+        agregarSiCambio(cambios, "horas", horasAntes, HojaVidaVisita.describirLecturas(entity.getLecturasHoras()));
+        if (cambios.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La edición no modifica ningún campo");
+        }
         ejecucionRepository.save(entity);
 
         UserEntity usuarioEntity = userRepositoryJpa.getUserEntityById(usuario.id());

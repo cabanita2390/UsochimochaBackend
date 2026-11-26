@@ -8,6 +8,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
  */
 public record ElementoOtroRequest(
         @Schema(description = "Conjunto donde se trabajó", example = "7") Long conjuntoId,
-        @Schema(description = "Nombre del elemento, máx. 200", example = "Bornera auxiliar") String texto
+        @Schema(description = "Nombre del elemento, máx. 200", example = "Bornera auxiliar") String texto,
+        @Schema(description = "Equipo donde se trabajó (Motor 3); null en conjuntos de un solo equipo o sin equipos cargados")
+        Long equipoId
 ) {
+    /** Sin equipo (móviles anteriores a la hoja de vida). */
+    public ElementoOtroRequest(Long conjuntoId, String texto) {
+        this(conjuntoId, texto, null);
+    }
 }

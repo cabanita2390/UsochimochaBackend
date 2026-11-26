@@ -60,6 +60,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final ElementoRepository elementoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
+    private final CatalogoRepuestos catalogoRepuestos;
 
     // ---------------------------------------------------------------------
     // Disciplinas
@@ -268,6 +269,8 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .nombre(nombre)
                 .disciplina(disciplina)
                 .icono(validarIcono(request.icono()))
+                .variosEquipos(Boolean.TRUE.equals(request.variosEquipos()))
+                .llevaHoras(Boolean.TRUE.equals(request.llevaHoras()))
                 .build());
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el conjunto " + nombre
@@ -293,6 +296,13 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         conjunto.setNombre(nombre);
         conjunto.setDisciplina(disciplina);
         conjunto.setIcono(validarIcono(request.icono()));
+        // null = el cliente no los envía (web anterior a la hoja de vida): se dejan como estaban.
+        if (request.variosEquipos() != null) {
+            conjunto.setVariosEquipos(request.variosEquipos());
+        }
+        if (request.llevaHoras() != null) {
+            conjunto.setLlevaHoras(request.llevaHoras());
+        }
         ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
@@ -355,7 +365,11 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             ce.setPideDetalle(Boolean.TRUE.equals(item.pideDetalle()));
             ce.setProvisional(false);
             ce.setStatus(true);
-            conjuntoElementoRepository.save(ce);
+            ConjuntoElementoEntity guardadoCe = conjuntoElementoRepository.save(ce);
+            // null = el cliente no los envía (web anterior a la hoja de vida): los repuestos no se tocan.
+            if (item.repuestos() != null) {
+                catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
+            }
         }
         // Lo que no vino se quita del conjunto; no se borra: las visitas viejas lo siguen mostrando.
         actuales.stream()

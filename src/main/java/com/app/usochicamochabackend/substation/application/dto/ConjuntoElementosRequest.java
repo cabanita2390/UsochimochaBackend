@@ -19,7 +19,23 @@ public record ConjuntoElementosRequest(
             @Schema(description = "ID de un elemento existente; null para crear o reutilizar por nombre", example = "4")
             Long elementoId,
             @Schema(description = "Nombre, cuando elementoId es null", example = "Fusibles") @Size(max = 200) String nombre,
-            @Schema(description = "Al marcarlo se escribe cómo se encuentra", example = "false") Boolean pideDetalle
+            @Schema(description = "Al marcarlo se escribe cómo se encuentra", example = "false") Boolean pideDetalle,
+            @Schema(description = "Repuestos del elemento en este conjunto, en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todos")
+            @Valid List<RepuestoItem> repuestos
+    ) {
+        /** Sin repuestos (clientes anteriores a la hoja de vida): los repuestos no se tocan. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle) {
+            this(elementoId, nombre, pideDetalle, null);
+        }
+    }
+
+    /** Un repuesto existente (id) o uno nuevo por nombre (se reutiliza si ya existe escrito igual en ese elemento). */
+    public record RepuestoItem(
+            @Schema(description = "ID de un repuesto existente; null para crear o reutilizar por nombre", example = "12") Long id,
+            @Schema(example = "Terminal de ojo 4/0") @Size(max = 200) String nombre,
+            @Schema(description = "Unidad; null = «unidad»", example = "unidad") @Size(max = 30) String unidad,
+            @Schema(description = "Cada cuántos meses se cambia; null si no aplica", example = "6") Integer vidaUtilMeses,
+            @Schema(description = "Cada cuántas horas se cambia; null si no aplica") Integer vidaUtilHoras
     ) {
     }
 }

@@ -15,15 +15,25 @@ public record ItemCatalogoResponse(
         @Schema(description = "Ya lo marcó alguna visita: su disciplina ya no se puede cambiar", example = "false") Boolean enUso,
         @Schema(description = "Solo conjuntos: código del ícono del móvil; null = genérico (y siempre null en elementos)", example = "GABINETE") String icono,
         @Schema(description = "Solo conjuntos: los elementos que tiene adentro, en orden; null en elementos")
-        List<ElementoDeConjuntoResponse> elementos
+        List<ElementoDeConjuntoResponse> elementos,
+        @Schema(description = "Solo conjuntos: varios equipos por instalación (el móvil pregunta «¿Cuál?»); null en elementos")
+        Boolean variosEquipos,
+        @Schema(description = "Solo conjuntos: sus equipos registran horas de funcionamiento; null en elementos")
+        Boolean llevaHoras
 ) {
+    /** Sin equipos (clientes anteriores a la hoja de vida). */
+    public ItemCatalogoResponse(Long id, String nombre, String disciplina, Boolean activa, Boolean enUso, String icono,
+            List<ElementoDeConjuntoResponse> elementos) {
+        this(id, nombre, disciplina, activa, enUso, icono, elementos, null, null);
+    }
+
     public static ItemCatalogoResponse fromEntity(ConjuntoEntity c, Boolean enUso, List<ElementoDeConjuntoResponse> elementos) {
         return new ItemCatalogoResponse(c.getId(), c.getNombre(), c.getDisciplina().getCodigo(), c.getStatus(), enUso,
-                c.getIcono(), elementos);
+                c.getIcono(), elementos, c.getVariosEquipos(), c.getLlevaHoras());
     }
 
     public static ItemCatalogoResponse fromEntity(ElementoEntity e, Boolean enUso) {
         return new ItemCatalogoResponse(e.getId(), e.getNombre(), e.getDisciplina().getCodigo(), e.getStatus(), enUso,
-                null, null);
+                null, null, null, null);
     }
 }
