@@ -22,11 +22,20 @@ public record ItemCatalogoRequest(
         Boolean variosEquipos,
 
         @Schema(description = "Solo conjuntos: sus equipos registran horas de funcionamiento. null = no se cambia")
-        Boolean llevaHoras
+        Boolean llevaHoras,
+
+        @Schema(description = "Solo al editar un conjunto: la versión que se vio al abrirlo. Si otra persona guardó después, "
+                + "responde 409 en vez de borrar lo suyo. null = no se revisa (clientes anteriores)", example = "3")
+        Integer version
 ) {
+    /** Sin versión (clientes anteriores a la página por conjunto): no se revisa. */
+    public ItemCatalogoRequest(String nombre, String disciplina, String icono, Boolean variosEquipos, Boolean llevaHoras) {
+        this(nombre, disciplina, icono, variosEquipos, llevaHoras, null);
+    }
+
     /** Sin datos de equipos (clientes anteriores a la hoja de vida): no los cambia. */
     public ItemCatalogoRequest(String nombre, String disciplina, String icono) {
-        this(nombre, disciplina, icono, null, null);
+        this(nombre, disciplina, icono, null, null, null);
     }
 
     /** Íconos que conocen la web y el móvil. Agregar uno exige dibujarlo en los dos. */
@@ -36,6 +45,6 @@ public record ItemCatalogoRequest(
 
     /** Sin ícono (crear y editar elementos, clientes anteriores). */
     public ItemCatalogoRequest(String nombre, String disciplina) {
-        this(nombre, disciplina, null, null, null);
+        this(nombre, disciplina, null, null, null, null);
     }
 }

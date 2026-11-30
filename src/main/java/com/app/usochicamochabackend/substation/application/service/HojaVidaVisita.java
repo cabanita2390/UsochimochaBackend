@@ -76,6 +76,10 @@ public class HojaVidaVisita {
                 rechazar(estricto, "El equipo " + r.equipoId() + " no es de " + visita.getEstacion().getNombre());
                 continue;
             }
+            if (!Boolean.TRUE.equals(equipo.getConjunto().getLlevaHoras())) {
+                rechazar(estricto, "«" + equipo.getNombre() + "» no tiene horómetro: su conjunto no registra horas");
+                continue;
+            }
             deseadas.put(equipo.getId(), r.horas());
             equipos.put(equipo.getId(), equipo);
         }

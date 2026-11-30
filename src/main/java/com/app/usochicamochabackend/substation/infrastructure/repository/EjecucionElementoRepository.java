@@ -17,4 +17,7 @@ public interface EjecucionElementoRepository extends JpaRepository<EjecucionElem
         ORDER BY e.fecha DESC, e.id DESC, m.id
         """)
     List<EjecucionElementoEntity> deEquipos(@Param("equipos") Collection<Long> equipoIds);
+
+    /** El equipo ya tiene historia (visitas que lo tocaron). */
+    boolean existsByEquipo_Id(Long equipoId);
 }

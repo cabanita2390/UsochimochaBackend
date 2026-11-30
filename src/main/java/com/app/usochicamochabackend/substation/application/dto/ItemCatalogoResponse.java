@@ -19,21 +19,24 @@ public record ItemCatalogoResponse(
         @Schema(description = "Solo conjuntos: varios equipos por instalación (el móvil pregunta «¿Cuál?»); null en elementos")
         Boolean variosEquipos,
         @Schema(description = "Solo conjuntos: sus equipos registran horas de funcionamiento; null en elementos")
-        Boolean llevaHoras
+        Boolean llevaHoras,
+        @Schema(description = "Solo conjuntos: versión actual (se manda de vuelta al guardar para detectar cambios de otra persona); null en elementos",
+                example = "3")
+        Integer version
 ) {
     /** Sin equipos (clientes anteriores a la hoja de vida). */
     public ItemCatalogoResponse(Long id, String nombre, String disciplina, Boolean activa, Boolean enUso, String icono,
             List<ElementoDeConjuntoResponse> elementos) {
-        this(id, nombre, disciplina, activa, enUso, icono, elementos, null, null);
+        this(id, nombre, disciplina, activa, enUso, icono, elementos, null, null, null);
     }
 
     public static ItemCatalogoResponse fromEntity(ConjuntoEntity c, Boolean enUso, List<ElementoDeConjuntoResponse> elementos) {
         return new ItemCatalogoResponse(c.getId(), c.getNombre(), c.getDisciplina().getCodigo(), c.getStatus(), enUso,
-                c.getIcono(), elementos, c.getVariosEquipos(), c.getLlevaHoras());
+                c.getIcono(), elementos, c.getVariosEquipos(), c.getLlevaHoras(), c.getVersion());
     }
 
     public static ItemCatalogoResponse fromEntity(ElementoEntity e, Boolean enUso) {
         return new ItemCatalogoResponse(e.getId(), e.getNombre(), e.getDisciplina().getCodigo(), e.getStatus(), enUso,
-                null, null, null, null);
+                null, null, null, null, null);
     }
 }

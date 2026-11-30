@@ -37,6 +37,9 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
     private final CatalogoEquipos catalogoEquipos;
     private final CatalogoRepuestos catalogoRepuestos;
     private final SaveActionUseCase saveActionUseCase;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionElementoRepository ejecucionElementoRepository;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository ejecucionRepuestoRepository;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository lecturaHorasRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -79,6 +82,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         EquipoEntity equipo = buscar(id);
         if (activo && !equipo.getStatus()) {
             validarNombreLibre(equipo.getEstacion().getId(), equipo.getNombre(), equipo.getId());
+            validarUnoPorEstacion(equipo.getEstacion(), equipo.getConjunto(), equipo.getId());
         }
         equipo.setStatus(activo);
         equipo.setActualizadoEn(LocalDateTime.now());
@@ -106,8 +110,23 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         if (nombre.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El nombre es obligatorio");
         }
+        boolean cambiaEstacion = equipo.getEstacion() != null && !equipo.getEstacion().getId().equals(estacion.getId());
+        boolean cambiaConjunto = equipo.getConjunto() != null && !equipo.getConjunto().getId().equals(conjunto.getId());
+        // Un equipo nuevo (o que se lleva) a una estación inactiva no lo vería nadie en el móvil.
+        if ((equipo.getId() == null || cambiaEstacion) && !Boolean.TRUE.equals(estacion.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La estación «" + estacion.getNombre()
+                    + "» está inactiva: reactívala antes de agregarle equipos.");
+        }
+        // Con visitas, su historia es de esa estación y ese conjunto: moverlo la dejaría en el lugar equivocado.
+        if ((cambiaEstacion || cambiaConjunto) && tieneHistoria(equipo.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + equipo.getNombre() + "» ya tiene visitas en "
+                    + equipo.getEstacion().getNombre() + " (" + equipo.getConjunto().getNombre() + "): no se puede pasar a otra "
+                    + (cambiaEstacion ? "estación" : "conjunto") + " porque su historia quedaría en el lugar equivocado. "
+                    + "Si lo trasladaron, dalo de baja aquí y créalo donde está ahora.");
+        }
         if (equipo.getStatus() == null || equipo.getStatus()) {
             validarNombreLibre(estacion.getId(), nombre, equipo.getId());
+            validarUnoPorEstacion(estacion, conjunto, equipo.getId());
         }
         if (request.anioAdquisicion() != null && (request.anioAdquisicion() < 1900 || request.anioAdquisicion() > 2100)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El año de adquisición no es válido");
@@ -146,6 +165,30 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "Ya hay un equipo «" + otro.getNombre() + "» en esta estación");
                 });
+    }
+
+    /**
+     * En un conjunto de uno por estación (Transformador), un segundo equipo activo en la misma estación haría
+     * que las visitas caigan siempre en el primero sin que nadie lo note: hay que marcar «varios» antes.
+     */
+    private void validarUnoPorEstacion(EstacionEntity estacion, ConjuntoEntity conjunto, Long propioId) {
+        if (Boolean.TRUE.equals(conjunto.getVariosEquipos())) {
+            return;
+        }
+        equipoRepository.findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(estacion.getId(), conjunto.getId())
+                .stream()
+                .filter(otro -> !otro.getId().equals(propioId))
+                .findFirst()
+                .ifPresent(otro -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + conjunto.getNombre()
+                            + "» es de uno por estación y " + estacion.getNombre() + " ya tiene «" + otro.getNombre()
+                            + "». Si de verdad hay más de uno, marca «Hay varios por estación» en los datos del conjunto.");
+                });
+    }
+
+    private boolean tieneHistoria(Long equipoId) {
+        return equipoId != null && (ejecucionElementoRepository.existsByEquipo_Id(equipoId)
+                || ejecucionRepuestoRepository.existsByEquipo_Id(equipoId) || lecturaHorasRepository.existsByEquipo_Id(equipoId));
     }
 
     private EquipoEntity buscar(Long id) {

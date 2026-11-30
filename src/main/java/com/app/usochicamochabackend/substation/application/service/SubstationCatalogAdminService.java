@@ -61,6 +61,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository equipoRepository;
 
     // ---------------------------------------------------------------------
     // Disciplinas
@@ -261,6 +262,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     @Transactional
     public ItemCatalogoResponse crearConjunto(ItemCatalogoRequest request, UserPrincipal usuario) {
         DisciplinaEntity disciplina = buscarDisciplina(request.disciplina());
+        validarUsaConjuntos(disciplina);
         String nombre = normalizarNombre(request.nombre());
         validarUnico(conjuntoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()),
                 ConjuntoEntity::getId, ConjuntoEntity::getNombre, nombre, null, "el conjunto", disciplina);
@@ -287,10 +289,27 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         String nombre = normalizarNombre(request.nombre());
         validarUnico(conjuntoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()),
                 ConjuntoEntity::getId, ConjuntoEntity::getNombre, nombre, id, "el conjunto", disciplina);
+        verificarVersion(conjunto, request.version());
+        if (!conjunto.getDisciplina().getId().equals(disciplina.getId())) {
+            validarUsaConjuntos(disciplina);
+        }
         boolean enUso = conjuntoRepository.enUso(id);
         // Ya marcado en visitas: cambiarlo de disciplina dejaría esas visitas con un conjunto ajeno.
         if (!conjunto.getDisciplina().getId().equals(disciplina.getId()) && enUso) {
             throw conflicto("No se puede cambiar la disciplina: el conjunto ya está registrado en visitas");
+        }
+        // Con varios equipos en una estación, pasar a «uno por estación» haría que el móvil deje de preguntar
+        // «¿Cuál?» y que todas las visitas caigan en el primer equipo sin que nadie lo note.
+        if (Boolean.TRUE.equals(conjunto.getVariosEquipos()) && Boolean.FALSE.equals(request.variosEquipos())) {
+            List<Object[]> conVarios = equipoRepository.estacionesConVarios(id);
+            if (!conVarios.isEmpty()) {
+                Object[] primera = conVarios.get(0);
+                int mas = conVarios.size() - 1;
+                String otras = mas > 0 ? " (y " + mas + (mas == 1 ? " estación más)" : " estaciones más)") : "";
+                throw conflicto("No se puede desmarcar «Hay varios por estación»: " + primera[0] + " tiene " + primera[1]
+                        + " equipos activos de «" + conjunto.getNombre() + "»" + otras
+                        + ". Si se desmarcara, todas las visitas irían al primer equipo. Primero da de baja los que sobran.");
+            }
         }
 
         conjunto.setNombre(nombre);
@@ -303,6 +322,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         if (request.llevaHoras() != null) {
             conjunto.setLlevaHoras(request.llevaHoras());
         }
+        subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
@@ -316,6 +336,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         ConjuntoEntity conjunto = conjuntoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
         conjunto.setStatus(activa);
+        subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha "
@@ -328,8 +349,11 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     public ItemCatalogoResponse guardarElementosConjunto(Long id, ConjuntoElementosRequest request, UserPrincipal usuario) {
         ConjuntoEntity conjunto = conjuntoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
+        verificarVersion(conjunto, request.version());
         DisciplinaEntity disciplina = conjunto.getDisciplina();
         List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id);
+        subirVersion(conjunto);
+        conjuntoRepository.save(conjunto);
 
         Set<Long> quedan = new HashSet<>();
         int orden = 0;
@@ -476,6 +500,14 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .orElseThrow(() -> new ResourceNotFoundException("Actividad no encontrada: " + id));
     }
 
+    /** Un conjunto en una disciplina sin «¿Qué se intervino?» (Civil) nunca lo vería el operario. */
+    private static void validarUsaConjuntos(DisciplinaEntity disciplina) {
+        if (DisciplinaEntity.CONJUNTOS_NO.equals(disciplina.getConjuntos())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    disciplina.getNombre() + " no usa conjuntos: el operario no los vería en la visita.");
+        }
+    }
+
     private DisciplinaEntity buscarDisciplina(String codigo) {
         return disciplinaRepository.findByCodigo(codigo)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Disciplina inexistente: " + codigo));
@@ -610,5 +642,17 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
     private ResponseStatusException conflicto(String mensaje) {
         return new ResponseStatusException(HttpStatus.CONFLICT, mensaje);
+    }
+
+    /** La web manda la versión que vio: si otra persona guardó después, se avisa en vez de borrar lo suyo. */
+    private void verificarVersion(ConjuntoEntity conjunto, Integer vista) {
+        if (vista != null && !vista.equals(conjunto.getVersion())) {
+            throw conflicto("Otra persona guardó cambios en «" + conjunto.getNombre() + "» mientras lo editabas. "
+                    + "Recarga para ver la versión nueva y vuelve a aplicar tus cambios.");
+        }
+    }
+
+    private static void subirVersion(ConjuntoEntity conjunto) {
+        conjunto.setVersion((conjunto.getVersion() == null ? 0 : conjunto.getVersion()) + 1);
     }
 }

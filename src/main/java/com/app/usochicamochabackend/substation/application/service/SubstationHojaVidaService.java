@@ -7,6 +7,7 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoFil
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCambio;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
@@ -83,8 +84,36 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<EquipoEntity> equipos = equipoRepository.deEstacion(estacionId, false).stream()
                 .filter(e -> deDisciplina(e, disciplina))
                 .toList();
-        Datos datos = cargar(equipos, disciplina, false);
+        Tabla t = tabla(equipos, cargar(equipos, disciplina, false), año);
+        return new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año, t.cifras(), t.filas());
+    }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<HojaVidaResumenEstacion> resumenEstaciones(String disciplina, Integer anio) {
+        int año = anio != null ? anio : calendario.anioActual();
+        List<EquipoEntity> equipos = equipoRepository.activosDeDisciplina(disciplina);
+        // Una sola carga para todas las estaciones; después se reparte por estación.
+        Datos datos = cargar(equipos, disciplina, false);
+        Map<Long, List<EquipoEntity>> porEstacion = equipos.stream()
+                .collect(Collectors.groupingBy(e -> e.getEstacion().getId(), LinkedHashMap::new, Collectors.toList()));
+        return porEstacion.values().stream()
+                .map(grupo -> {
+                    EstacionEntity estacion = grupo.get(0).getEstacion();
+                    Tabla t = tabla(grupo, datos, año);
+                    int atencion = (int) t.filas().stream().filter(f -> prioridad(f.estado()) <= 1).count();
+                    int sinVisitas = (int) t.filas().stream().filter(f -> f.visitasAnio() == 0).count();
+                    return new HojaVidaResumenEstacion(estacion.getId(), estacion.getNombre(), t.cifras(), atencion, sinVisitas);
+                })
+                .sorted(Comparator.comparing(HojaVidaResumenEstacion::estacionNombre, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    private record Tabla(List<HojaVidaEquipoFila> filas, HojaVidaEstacionResponse.Cifras cifras) {
+    }
+
+    /** Filas de equipos (lo que necesita atención primero) y cifras de un grupo de equipos de una estación. */
+    private Tabla tabla(List<EquipoEntity> equipos, Datos datos, int año) {
         List<HojaVidaEquipoFila> filas = new ArrayList<>();
         Set<Long> visitasAnio = new LinkedHashSet<>();
         LocalDate ultimaVisita = null;
@@ -102,7 +131,6 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         filas.sort(Comparator.comparingInt((HojaVidaEquipoFila f) -> prioridad(f.estado()))
                 .thenComparing(HojaVidaEquipoFila::conjuntoNombre)
                 .thenComparing(HojaVidaEquipoFila::nombre));
-
         var cifras = new HojaVidaEstacionResponse.Cifras(
                 filas.size(),
                 (int) filas.stream().filter(HojaVidaEquipoFila::compartido).count(),
@@ -111,7 +139,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 (int) filas.stream().filter(f -> HojaVidaEquipoFila.HALLAZGO_ABIERTO.equals(f.estado())).count(),
                 (int) filas.stream().filter(f -> f.proximoCambio() != null && f.proximoCambio().vencido()).count(),
                 (int) filas.stream().filter(f -> f.proximoCambio() != null && f.proximoCambio().esteMes()).count());
-        return new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año, cifras, filas);
+        return new Tabla(filas, cifras);
     }
 
     // ---------------------------------------------------------------------

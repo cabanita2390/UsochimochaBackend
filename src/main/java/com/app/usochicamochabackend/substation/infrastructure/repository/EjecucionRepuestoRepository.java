@@ -26,4 +26,7 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
         WHERE r.repuesto.id = :origen
         """)
     int reasignarRepuesto(@Param("origen") Long origen, @Param("destino") Long destino, @Param("nombre") String nombre);
+
+    /** El equipo ya tiene historia (visitas que lo tocaron). */
+    boolean existsByEquipo_Id(Long equipoId);
 }

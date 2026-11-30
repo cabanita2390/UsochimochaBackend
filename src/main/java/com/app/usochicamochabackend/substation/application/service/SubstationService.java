@@ -293,8 +293,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             String tomada = "";
             if (orden.getAsignadoA() == null) {
                 orden.setAsignadoA(operario);
-                tomada = "Tomada por " + (operario.getFullName() != null && !operario.getFullName().isBlank()
-                        ? operario.getFullName() : operario.getUsername()) + ". ";
+                tomada = "Tomada por " + nombreDe(operario) + ". ";
+            } else if (!orden.getAsignadoA().getId().equals(operario.getId())) {
+                // Sin señal pudo hacerla otro (p. ej. se reasignó mientras tanto): se acepta, pero queda dicho.
+                tomada = "La hizo " + nombreDe(operario) + "; estaba asignada a " + nombreDe(orden.getAsignadoA()) + ". ";
             }
             orden.setEstado(OrdenTrabajoEntity.POR_VERIFICAR);
             orden.setEjecucionCierre(visita);
@@ -312,6 +314,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .orden(orden).tipo(tipo).comentario(comentario).ejecucion(visita).usuario(operario).creadoEn(ahora)
                 .build());
         eventos.ordenCambio(orden.getEstacion().getId(), orden.getId(), tipo);
+    }
+
+    private static String nombreDe(UserEntity u) {
+        return u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername();
     }
 
     @Override

@@ -73,12 +73,28 @@ public class CatalogoRepuestos {
             } else {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cada repuesto necesita id o nombre");
             }
-            if (item.nombre() != null && !item.nombre().isBlank()) {
-                r.setNombre(nombre(item.nombre()));
+            // El nombre se decide antes de tocar la entidad: si es un repetido de la lista, la entidad ya
+            // cargada no debe cambiar (se guardaría al confirmar aunque se salte).
+            String nuevo = item.nombre() != null && !item.nombre().isBlank() ? nombre(item.nombre()) : null;
+            // Renombrar uno existente con el nombre de otro del mismo elemento: se avisa. Si no, el renombrado
+            // se saltaría como repetido y quedaría quitado sin que nadie lo note.
+            if (item.id() != null && nuevo != null) {
+                String claveNueva = SubstationCatalogAdminService.claveNombre(nuevo);
+                RepuestoEntity propio = r;
+                actuales.stream()
+                        .filter(x -> !x.getId().equals(propio.getId()) && x.getStatus()
+                                && SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(claveNueva))
+                        .findFirst()
+                        .ifPresent(x -> {
+                            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un repuesto «" + x.getNombre()
+                                    + "» en «" + ce.getElemento().getNombre() + "». Si son el mismo, únelos.");
+                        });
             }
-            if (r.getNombre() == null || !vistos.add(SubstationCatalogAdminService.claveNombre(r.getNombre()))) {
+            String nombreFinal = nuevo != null ? nuevo : r.getNombre();
+            if (nombreFinal == null || !vistos.add(SubstationCatalogAdminService.claveNombre(nombreFinal))) {
                 continue; // repetido en la lista (por id o por nombre): cuenta una vez
             }
+            r.setNombre(nombreFinal);
             r.setUnidad(unidad(item.unidad()));
             r.setVidaUtilMeses(item.vidaUtilMeses());
             r.setVidaUtilHoras(item.vidaUtilHoras());

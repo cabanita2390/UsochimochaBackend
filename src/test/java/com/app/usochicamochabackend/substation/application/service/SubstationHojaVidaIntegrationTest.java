@@ -18,7 +18,9 @@ import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoFila;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
+import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoRequest;
 import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoResponse;
 import com.app.usochicamochabackend.substation.application.dto.LecturaHorasRequest;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
@@ -226,6 +228,132 @@ class SubstationHojaVidaIntegrationTest {
                 motores.getId(), "MOTOR ELÉCTRICO 4", null, null, null, null, null, null, null, null, null, null, null), usuario));
     }
 
+    @Test
+    void noSeDejaDesmarcarVariosPorEstacionSiAlgunaEstacionTieneVariosEquipos() {
+        ItemCatalogoRequest unoPorEstacion = new ItemCatalogoRequest("Motores", "ELECTRICO", "MOTOR", false, true);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> catalogAdminUseCase.actualizarConjunto(motores.getId(), unoPorEstacion, usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("Ayalas tiene 2 equipos activos"), e.getReason());
+        assertTrue(conjuntoRepository.findById(motores.getId()).orElseThrow().getVariosEquipos(), "no cambió");
+
+        // Con uno solo por estación ya se puede.
+        equiposUseCase.cambiarEstadoEquipo(motor3.getId(), false, usuario);
+        assertFalse(catalogAdminUseCase.actualizarConjunto(motores.getId(), unoPorEstacion, usuario).variosEquipos());
+    }
+
+    @Test
+    void unConjuntoDeUnoPorEstacionNoAdmiteUnSegundoEquipoEnLaMismaEstacion() {
+        EquipoResponse primero = equiposUseCase.crearEquipo(new EquipoRequest(ayalas.getId(), transformador.getId(), "Transformador",
+                null, null, null, null, null, null, null, null, null, null, null), usuario);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> equiposUseCase.crearEquipo(
+                new EquipoRequest(ayalas.getId(), transformador.getId(), "Transformador 2",
+                        null, null, null, null, null, null, null, null, null, null, null), usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("es de uno por estación y Ayalas ya tiene «Transformador»"), e.getReason());
+
+        // Editar el mismo equipo no choca consigo mismo.
+        equiposUseCase.actualizarEquipo(primero.id(), new EquipoRequest(ayalas.getId(), transformador.getId(), "Transformador",
+                null, null, "ABB", null, null, null, null, null, null, null, null), usuario);
+    }
+
+    @Test
+    void siOtraPersonaGuardoElConjuntoSeAvisaEnVezDeBorrarLoSuyo() {
+        int vista = conjuntoRepository.findById(motores.getId()).orElseThrow().getVersion();
+        // Otra persona guarda los elementos: la versión sube.
+        ItemCatalogoResponse otra = catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false)), vista), usuario);
+        assertEquals(vista + 1, otra.version());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> catalogAdminUseCase.guardarElementosConjunto(
+                motores.getId(), new ConjuntoElementosRequest(List.of(new ConjuntoElementosRequest.Item(cableado.getId(), null, false)), vista),
+                usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().startsWith("Otra persona guardó cambios en «Motores»"), e.getReason());
+        assertThrows(ResponseStatusException.class, () -> catalogAdminUseCase.actualizarConjunto(motores.getId(),
+                new ItemCatalogoRequest("Motores", "ELECTRICO", "MOTOR", true, true, vista), usuario));
+
+        // Con la versión nueva, y sin versión (clientes anteriores), sí guarda.
+        assertEquals(vista + 2, catalogAdminUseCase.actualizarConjunto(motores.getId(),
+                new ItemCatalogoRequest("Motores", "ELECTRICO", "MOTOR", true, true, otra.version()), usuario).version());
+        catalogAdminUseCase.actualizarConjunto(motores.getId(), new ItemCatalogoRequest("Motores", "ELECTRICO", "MOTOR"), usuario);
+    }
+
+    @Test
+    void unRepuestoRepetidoEnLaListaNoCambiaElNombreDelQueYaExistiaYRenombrarAOtroQueExisteSeRechaza() {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        ConjuntoElementosRequest.Item conRepetido = new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of(
+                new ConjuntoElementosRequest.RepuestoItem(terminal.id(), "Terminal de ojo 4/0", null, 6, null),
+                new ConjuntoElementosRequest.RepuestoItem(null, "TERMINAL DE OJO 4/0", null, 12, null)));
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(conRepetido)), usuario);
+        entityManager.flush();
+        entityManager.clear();
+        var reps = catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow().elementos().get(0).repuestos();
+        assertEquals(List.of("Terminal de ojo 4/0"), reps.stream().map(RepuestoResponse::nombre).toList());
+        assertEquals(6, reps.get(0).vidaUtilMeses());
+
+        // Dos repuestos y uno se renombra como el otro: 409 con explicación, no un error de base de datos.
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of(
+                        new ConjuntoElementosRequest.RepuestoItem(terminal.id(), "Terminal de ojo 4/0", null, 6, null),
+                        new ConjuntoElementosRequest.RepuestoItem(null, "Bornera de 3 polos", null, 12, null))))), usuario);
+        Long bornera = catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow().elementos().get(0).repuestos().stream()
+                .filter(r -> r.nombre().equals("Bornera de 3 polos")).findFirst().orElseThrow().id();
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> catalogAdminUseCase.guardarElementosConjunto(
+                motores.getId(), new ConjuntoElementosRequest(List.of(new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of(
+                        new ConjuntoElementosRequest.RepuestoItem(terminal.id(), "Terminal de ojo 4/0", null, 6, null),
+                        new ConjuntoElementosRequest.RepuestoItem(bornera, "terminal de ojo 4/0", null, 12, null))))), usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("Ya hay un repuesto «Terminal de ojo 4/0»"), e.getReason());
+    }
+
+    @Test
+    void unEquipoConVisitasNoSeMueveDeEstacionNiDeConjunto() {
+        ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 15), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null, null), usuario);
+        EstacionEntity otra = estacionRepository.save(EstacionEntity.builder()
+                .nombre("Cuche").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> equiposUseCase.actualizarEquipo(motor3.getId(),
+                new EquipoRequest(otra.getId(), motores.getId(), "Motor eléctrico 3", null, null, null, null, null, null, null, null, null, null, null), usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("ya tiene visitas en Ayalas"), e.getReason());
+        assertThrows(ResponseStatusException.class, () -> equiposUseCase.actualizarEquipo(motor3.getId(),
+                new EquipoRequest(ayalas.getId(), transformador.getId(), "Motor eléctrico 3", null, null, null, null, null, null, null, null, null, null, null), usuario));
+
+        // Sin visitas sí se puede corregir dónde está, y editar la ficha del que tiene visitas también.
+        assertEquals(otra.getId(), equiposUseCase.actualizarEquipo(motor1.getId(), new EquipoRequest(otra.getId(), motores.getId(),
+                "Motor eléctrico 1", null, null, null, null, null, null, null, null, null, null, null), usuario).estacionId());
+        assertEquals("Siemens", equiposUseCase.actualizarEquipo(motor3.getId(), new EquipoRequest(ayalas.getId(), motores.getId(),
+                "Motor eléctrico 3", null, null, "Siemens", null, null, null, null, null, null, null, null), usuario).marca());
+    }
+
+    @Test
+    void noSeCreanEquiposEnUnaEstacionInactivaNiConjuntosEnUnaDisciplinaSinConjuntos() {
+        EstacionEntity cerrada = estacionRepository.save(EstacionEntity.builder()
+                .nombre("Vieja").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(false).build());
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> equiposUseCase.crearEquipo(
+                new EquipoRequest(cerrada.getId(), motores.getId(), "Motor 1", null, null, null, null, null, null, null, null, null, null, null), usuario));
+        assertTrue(e.getReason().contains("está inactiva"), e.getReason());
+
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").nombre("Civil")
+                .conjuntos(DisciplinaEntity.CONJUNTOS_NO).build());
+        ResponseStatusException c = assertThrows(ResponseStatusException.class,
+                () -> catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Muros", civil.getCodigo()), usuario));
+        assertTrue(c.getReason().contains("no usa conjuntos"), c.getReason());
+    }
+
+    @Test
+    void lasHorasDeUnEquipoSinHorometroNoSeGuardan() {
+        EquipoResponse trafo = equiposUseCase.crearEquipo(new EquipoRequest(ayalas.getId(), transformador.getId(), "Transformador",
+                null, null, null, null, null, null, null, null, null, null, null), usuario);
+        EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 15), "CONFORME", List.of(transformador.getId()),
+                List.of(new ElementoMarcadoRequest(transformador.getId(), silica.getId(), null)), null,
+                List.of(new LecturaHorasRequest(trafo.id(), 77), new LecturaHorasRequest(motor3.getId(), 1240))), usuario);
+        assertEquals(List.of(motor3.getId()), v.lecturasHoras().stream().map(l -> l.equipoId()).toList());
+    }
+
     // ---------------------------------------------------------------------
     // Visita
     // ---------------------------------------------------------------------
@@ -393,6 +521,41 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void elResumenDeTodasLasEstacionesCuadraConLaHojaDeVidaDeCadaUna() {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        int año = calendario.anioActual();
+        LocalDate hoy = calendario.hoy();
+        ejecucionUseCase.registrarEjecucion(visita(hoy.minusMonths(8), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
+                null), usuario);
+        ejecucionUseCase.registrarEjecucion(visita(hoy, "CON_HALLAZGOS", List.of(transformador.getId()),
+                List.of(new ElementoMarcadoRequest(transformador.getId(), silica.getId(), "Sílica rosada")), null, null), usuario);
+        // Otra estación con un motor que nadie ha visitado; un equipo dado de baja no cuenta.
+        EstacionEntity duitama = estacionRepository.save(EstacionEntity.builder()
+                .nombre("Duitama").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
+        equipoRepository.save(EquipoEntity.builder().estacion(duitama).conjunto(motores).nombre("Motor eléctrico 1")
+                .origen(EquipoEntity.ORIGEN_SCRIPT).disciplinas(new java.util.HashSet<>(Set.of(electrico))).build());
+        equipoRepository.save(EquipoEntity.builder().estacion(duitama).conjunto(motores).nombre("Motor eléctrico 9")
+                .origen(EquipoEntity.ORIGEN_SCRIPT).status(false).disciplinas(new java.util.HashSet<>(Set.of(electrico))).build());
+
+        List<HojaVidaResumenEstacion> resumen = hojaVidaUseCase.resumenEstaciones("ELECTRICO", año);
+
+        assertEquals(List.of("Ayalas", "Duitama"), resumen.stream().map(HojaVidaResumenEstacion::estacionNombre).toList());
+        HojaVidaResumenEstacion a = resumen.get(0);
+        HojaVidaEstacionResponse hv = hojaVidaUseCase.hojaVidaEstacion(ayalas.getId(), "ELECTRICO", año);
+        assertEquals(hv.cifras(), a.cifras(), "las mismas cifras que la hoja de vida de la estación");
+        assertEquals(2, a.necesitanAtencion(), "hallazgo abierto (Transformador) + repuesto vencido (Motor 3)");
+        assertEquals(hv.equipos().stream().filter(f -> f.visitasAnio() == 0).count(), (long) a.sinVisitas(),
+                "los equipos sin visitas en el año (Motor 1 siempre; Motor 3 si su visita cayó el año anterior)");
+        HojaVidaResumenEstacion d = resumen.get(1);
+        assertEquals(1, d.cifras().equipos());
+        assertEquals(0, d.necesitanAtencion());
+        assertEquals(1, d.sinVisitas());
+        assertTrue(hojaVidaUseCase.resumenEstaciones("CIVIL", año).isEmpty(), "una disciplina sin equipos no trae estaciones");
+    }
+
+    @Test
     void laHojaDeVidaDeUnEquipoExplicaLoQueNecesitaAtencionYTraeLaHistoriaDeCadaElemento() {
         RepuestoResponse terminal = terminalCadaSeisMeses();
         LocalDate hoy = calendario.hoy();
@@ -465,7 +628,7 @@ class SubstationHojaVidaIntegrationTest {
             assertFalse(t.contains("F18-P01-M"), "el código del formato no se inventa");
             assertFalse(hoja.getMergedRegions().isEmpty());
         }
-        assertEquals("hoja_vida_ayalas_electrico_" + fecha.getYear() + "_f18", exportacion.nombreArchivo(p, true));
+        assertEquals("hoja_vida_ayalas_electrico_f18", exportacion.nombreArchivo(p, true));
     }
 
     private static String texto(Sheet hoja) {

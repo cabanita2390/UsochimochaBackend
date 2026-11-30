@@ -12,8 +12,16 @@ import java.util.List;
  * completa: lo que no venga se quita del conjunto (no se borra: las visitas viejas lo siguen usando).
  */
 public record ConjuntoElementosRequest(
-        @Schema(description = "Elementos del conjunto, en orden") @NotNull @Valid List<Item> elementos
+        @Schema(description = "Elementos del conjunto, en orden") @NotNull @Valid List<Item> elementos,
+        @Schema(description = "La versión del conjunto que se vio al abrirlo; si otra persona guardó después, responde 409. "
+                + "null = no se revisa (clientes anteriores)", example = "3")
+        Integer version
 ) {
+    /** Sin versión (clientes anteriores a la página por conjunto): no se revisa. */
+    public ConjuntoElementosRequest(List<Item> elementos) {
+        this(elementos, null);
+    }
+
     /** Un elemento existente (elementoId) o uno nuevo por nombre (se reutiliza si ya existe escrito igual). */
     public record Item(
             @Schema(description = "ID de un elemento existente; null para crear o reutilizar por nombre", example = "4")

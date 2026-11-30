@@ -45,4 +45,12 @@ public class ConjuntoEntity {
 
     @Builder.Default
     private Boolean status = true;
+
+    /**
+     * Sube cada vez que se guardan sus datos, sus elementos o su estado (V56). La web manda la que vio:
+     * si otra persona guardó mientras tanto, se avisa en vez de borrar lo suyo.
+     */
+    @Builder.Default
+    @Column(nullable = false)
+    private Integer version = 0;
 }

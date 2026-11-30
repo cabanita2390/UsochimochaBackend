@@ -27,4 +27,7 @@ public interface LecturaHorasRepository extends JpaRepository<LecturaHorasEntity
         LIMIT 1
         """)
     Optional<LecturaHorasEntity> ultima(@Param("equipo") Long equipoId, @Param("excluirEjecucion") Long excluirEjecucion);
+
+    /** El equipo ya tiene historia (visitas que lo tocaron). */
+    boolean existsByEquipo_Id(Long equipoId);
 }

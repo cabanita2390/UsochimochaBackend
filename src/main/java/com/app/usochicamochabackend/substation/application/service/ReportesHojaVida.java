@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.substation.application.service;
 
 import com.app.usochicamochabackend.common.excel.LibroExcel;
+import com.app.usochicamochabackend.common.excel.Periodo;
 import com.app.usochicamochabackend.common.excel.reporte.FiltroReporte;
 import com.app.usochicamochabackend.common.excel.reporte.PeticionReporte;
 import com.app.usochicamochabackend.common.excel.reporte.ReporteExcel;
@@ -39,6 +40,7 @@ public class ReportesHojaVida {
         @Override public String modulo() { return ReporteExcel.ESTACIONES; }
         @Override public List<FiltroReporte> filtros() { return FILTROS; }
         @Override public String nombreArchivo(PeticionReporte p) { return servicio.nombreArchivo(p, f18); }
+        @Override public Periodo periodo(PeticionReporte p) { return servicio.periodo(p); }
 
         @Override
         public void llenar(LibroExcel libro, PeticionReporte p) throws IOException {

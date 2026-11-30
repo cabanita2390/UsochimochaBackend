@@ -3,6 +3,7 @@ package com.app.usochicamochabackend.substation.application.service;
 import com.app.usochicamochabackend.common.excel.ColumnaExcel;
 import com.app.usochicamochabackend.common.excel.FormatoF18;
 import com.app.usochicamochabackend.common.excel.LibroExcel;
+import com.app.usochicamochabackend.common.excel.Periodo;
 import com.app.usochicamochabackend.common.excel.reporte.PeticionReporte;
 import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
@@ -102,11 +103,11 @@ public class ExportacionHojaVidaService {
     private void hojaEquipoSistema(LibroExcel libro, HojaVidaEquipoResponse e, List<HojaVidaVisitaResponse> visitas, Pedido q) {
         EquipoResponse eq = e.equipo();
         LibroExcel.Hoja hoja = libro.hoja(eq.nombre(), "Hoja de vida · " + eq.nombre(),
-                eq.conjuntoNombre() + " · " + visitas.size() + " visitas en " + q.anio());
+                eq.conjuntoNombre() + " · " + visitas.size() + (visitas.size() == 1 ? " visita en " : " visitas en ") + q.anio());
         hoja.ficha("1. Datos del equipo (Identificación del F18)", List.of(
                 par("Estación", eq.estacionNombre()),
                 par("Conjunto", eq.conjuntoNombre()),
-                par("Disciplinas", String.join(", ", eq.disciplinas()) + (eq.compartido() ? " (equipo compartido)" : "")),
+                par("Disciplinas", nombresDisciplinas(eq.disciplinas()) + (eq.compartido() ? " (equipo compartido)" : "")),
                 par("Marca", eq.marca()),
                 par("Modelo", eq.modelo()),
                 par("Potencia o capacidad", eq.potencia()),
@@ -277,6 +278,19 @@ public class ExportacionHojaVidaService {
                 + "con la vida útil configurada. El historial arranca en 2027.");
     }
 
+    /** «Eléctrico, Electromecánico»: el nombre visible de cada disciplina, nunca su código. */
+    private String nombresDisciplinas(List<String> codigos) {
+        return codigos.stream()
+                .map(c -> disciplinaRepository.findByCodigo(c).map(d -> d.getNombre() != null ? d.getNombre() : c).orElse(c))
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** El año pedido como periodo: la portada dice «1 ene 2026 – 31 dic 2026» y no «Todo el historial». */
+    public Periodo periodo(PeticionReporte p) {
+        int anio = pedido(p).anio();
+        return new Periodo(java.time.LocalDate.of(anio, 1, 1), java.time.LocalDate.of(anio, 12, 31));
+    }
+
     private static Map.Entry<String, Object> par(String etiqueta, Object valor) {
         return new AbstractMap.SimpleEntry<>(etiqueta, valor);
     }
@@ -362,6 +376,7 @@ public class ExportacionHojaVidaService {
         String estacion = estacionRepository.findById(q.estacionId()).map(e -> e.getNombre()).orElse("estacion");
         String slug = java.text.Normalizer.normalize(estacion, java.text.Normalizer.Form.NFD)
                 .replaceAll("\\p{M}", "").toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
-        return "hoja_vida_" + slug + "_" + q.disciplina().toLowerCase() + "_" + q.anio() + (f18 ? "_f18" : "");
+        // El año va en el sufijo del periodo que agrega el motor ("_2026-01-01_a_2026-12-31").
+        return "hoja_vida_" + slug + "_" + q.disciplina().toLowerCase() + (f18 ? "_f18" : "");
     }
 }

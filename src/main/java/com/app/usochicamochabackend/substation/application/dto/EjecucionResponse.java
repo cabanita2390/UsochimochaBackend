@@ -62,7 +62,7 @@ public record EjecucionResponse(
                 entity.getResultado(),
                 entity.getObservaciones(),
                 entity.getDescripcionLibre(),
-                entity.getUsuario().getUsername(),
+                Nombres.de(entity.getUsuario()),
                 entity.getUuidCliente(),
                 evidencias,
                 evidenciaPendiente,

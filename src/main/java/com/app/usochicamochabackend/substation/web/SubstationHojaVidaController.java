@@ -6,6 +6,7 @@ import com.app.usochicamochabackend.substation.application.dto.EquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.UnirRepuestoRequest;
@@ -96,6 +97,14 @@ public class SubstationHojaVidaController {
     public ResponseEntity<HojaVidaEstacionResponse> hojaVidaEstacion(@RequestParam Long estacionId,
             @RequestParam String disciplina, @RequestParam(required = false) Integer anio) {
         return ResponseEntity.ok(hojaVidaUseCase.hojaVidaEstacion(estacionId, disciplina, anio));
+    }
+
+    @GetMapping("/hoja-vida/estaciones")
+    @Operation(summary = "Resumen de la hoja de vida de todas las estaciones",
+            description = "Por cada estación con equipos de la disciplina: sus cifras, cuántos equipos necesitan atención y cuántos no tienen visitas en el año. Sin año: el actual.")
+    public ResponseEntity<List<HojaVidaResumenEstacion>> resumenEstaciones(@RequestParam String disciplina,
+            @RequestParam(required = false) Integer anio) {
+        return ResponseEntity.ok(hojaVidaUseCase.resumenEstaciones(disciplina, anio));
     }
 
     @GetMapping("/hoja-vida/equipos/{id}")

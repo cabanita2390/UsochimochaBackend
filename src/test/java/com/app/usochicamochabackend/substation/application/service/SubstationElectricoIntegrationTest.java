@@ -113,7 +113,7 @@ class SubstationElectricoIntegrationTest {
                 .build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico").conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).build());
         civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
 
         estacionUno = estacionRepository.save(EstacionEntity.builder()

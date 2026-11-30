@@ -37,6 +37,19 @@ public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
 
     List<EquipoEntity> findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(Long estacionId, Long conjuntoId);
 
+    /**
+     * Estaciones con más de un equipo activo del conjunto, con cuántos tiene cada una (la que más primero).
+     * Mientras haya alguna, el conjunto no puede pasar a «uno por estación».
+     */
+    @Query("""
+        SELECT e.estacion.nombre, COUNT(e) FROM EquipoEntity e
+        WHERE e.conjunto.id = :conjuntoId AND e.status = TRUE
+        GROUP BY e.estacion.nombre
+        HAVING COUNT(e) > 1
+        ORDER BY COUNT(e) DESC, e.estacion.nombre
+        """)
+    List<Object[]> estacionesConVarios(@Param("conjuntoId") Long conjuntoId);
+
     @Query("""
         SELECT e FROM EquipoEntity e
         WHERE e.estacion.id = :estacionId AND e.status = TRUE AND LOWER(e.nombre) = LOWER(:nombre)
