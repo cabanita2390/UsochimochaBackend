@@ -99,7 +99,8 @@ public class CatalogoEquipos {
         Map<Long, LecturaHorasEntity> ultimas = ultimasLecturas(equipos.stream().map(EquipoEntity::getId).toList());
         return equipos.stream().map(e -> {
             LecturaHorasEntity l = ultimas.get(e.getId());
-            return EquipoResponse.fromEntity(e, l != null ? l.getHoras() : null, l != null ? l.getFecha() : null);
+            return EquipoResponse.fromEntity(e, l != null ? l.getHoras() : null, l != null ? l.getFecha() : null,
+                    l != null && Boolean.TRUE.equals(l.getSospechosa()));
         }).toList();
     }
 

@@ -199,8 +199,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         // Qué se intervino: conjuntos y, dentro de cada uno, sus elementos. Desde el móvil nunca se
         // rechaza (pudo registrarse sin señal con un catálogo viejo): lo que no cuadra se guarda igual.
         Set<ConjuntoEntity> conjuntos = conjuntosDe(request.conjuntoIds(), disciplina, false);
-        List<Marca> marcas = marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(),
-                request.elementoIds(), conjuntos, disciplina, estacion, false, List.of());
+        List<Marca> marcas = soloConHallazgo(marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(),
+                request.elementoIds(), conjuntos, disciplina, estacion, false, List.of()), request.resultado());
         if (conjuntoObligatorio(disciplina) && conjuntos.isEmpty() && textoOtro(request.conjuntoOtro()) == null) {
             log.warn("Visita {} de {} sin conjunto: se guarda igual", request.uuidCliente(), disciplina.getCodigo());
         }
@@ -444,15 +444,31 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
      * Un elemento marcado en la visita, con su conjunto (null = "sin conjunto"), su texto y el equipo
      * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
      */
-    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
+    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
+            boolean conHallazgo, String hallazgoDetalle) {
+        Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
+            this(conjunto, elemento, detalle, equipo, false, null);
+        }
+
+        /** En una visita Conforme no hay problema que señalar. */
+        Marca sinHallazgo() {
+            return new Marca(conjunto, elemento, detalle, equipo, false, null);
+        }
+
         String clave() {
             return (conjunto != null ? conjunto.getId() : 0) + ":" + (equipo != null ? equipo.getId() : 0) + ":"
                     + elemento.getId();
         }
 
         static Marca de(EjecucionElementoEntity fila) {
-            return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo());
+            return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo(),
+                    Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle());
         }
+    }
+
+    /** En una visita Conforme ningún elemento queda con hallazgo (V57). */
+    private static List<Marca> soloConHallazgo(List<Marca> marcas, String resultado) {
+        return "CONFORME".equals(resultado) ? marcas.stream().map(Marca::sinHallazgo).toList() : marcas;
     }
 
     private static boolean conjuntoObligatorio(DisciplinaEntity disciplina) {
@@ -490,7 +506,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 marcas.put(m.clave(), m);
             } else {
                 previos.forEach(a -> {
-                    Marca m = new Marca(a.getConjunto(), e, a.getDetalle(), a.getEquipo());
+                    Marca m = Marca.de(a);
                     marcas.put(m.clave(), m);
                 });
             }
@@ -522,7 +538,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                         + conjunto.getNombre() + "\"");
             }
             EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
-            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo);
+            boolean conHallazgo = Boolean.TRUE.equals(r.conHallazgo());
+            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo,
+                    conHallazgo, conHallazgo ? textoDetalle(r.hallazgoDetalle()) : null);
             marcas.put(m.clave(), m);
         }
 
@@ -582,6 +600,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         for (EjecucionElementoEntity f : filas) {
             Marca m = deseadas.remove(Marca.de(f).clave());
             f.setDetalle(m.detalle());
+            f.setConHallazgo(m.conHallazgo());
+            f.setHallazgoDetalle(m.hallazgoDetalle());
         }
         deseadas.values().forEach(m -> filas.add(EjecucionElementoEntity.builder()
                 .ejecucion(entity)
@@ -589,6 +609,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .elemento(m.elemento())
                 .detalle(m.detalle())
                 .equipo(m.equipo())
+                .conHallazgo(m.conHallazgo())
+                .hallazgoDetalle(m.hallazgoDetalle())
                 .build()));
     }
 
@@ -599,7 +621,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                         + (m.equipo() != null && (m.conjunto() == null || !m.equipo().getNombre().equals(m.conjunto().getNombre()))
                                 ? m.equipo().getNombre() + " › " : "")
                         + m.elemento().getNombre()
-                        + (m.detalle() != null ? ": " + m.detalle() : ""))
+                        + (m.detalle() != null ? ": " + m.detalle() : "")
+                        + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : ""))
                 .sorted()
                 .collect(Collectors.joining(", "));
     }
@@ -799,6 +822,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             Set<ConjuntoEntity> finales = conjuntos;
             marcas = marcas.stream().filter(m -> m.conjunto() == null || finales.contains(m.conjunto())).toList();
         }
+        marcas = soloConHallazgo(marcas, request.resultado());
         String conjuntoOtro = request.conjuntoOtro() == null ? entity.getConjuntoOtro() : textoOtro(request.conjuntoOtro());
         String elementoOtro = request.elementoOtro() == null ? entity.getElementoOtro() : textoOtro(request.elementoOtro());
 

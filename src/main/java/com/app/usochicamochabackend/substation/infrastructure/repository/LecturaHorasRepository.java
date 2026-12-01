@@ -28,6 +28,15 @@ public interface LecturaHorasRepository extends JpaRepository<LecturaHorasEntity
         """)
     Optional<LecturaHorasEntity> ultima(@Param("equipo") Long equipoId, @Param("excluirEjecucion") Long excluirEjecucion);
 
+    /** La última lectura de un equipo hasta ese día (para recalcular el próximo cambio de una visita vieja). */
+    @Query("""
+        SELECT l FROM LecturaHorasEntity l
+        WHERE l.equipo.id = :equipo AND l.fecha <= :fecha
+        ORDER BY l.fecha DESC, l.id DESC
+        LIMIT 1
+        """)
+    Optional<LecturaHorasEntity> ultimaHasta(@Param("equipo") Long equipoId, @Param("fecha") java.time.LocalDate fecha);
+
     /** El equipo ya tiene historia (visitas que lo tocaron). */
     boolean existsByEquipo_Id(Long equipoId);
 }

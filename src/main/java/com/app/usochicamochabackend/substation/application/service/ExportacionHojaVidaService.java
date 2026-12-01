@@ -14,6 +14,7 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCa
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ProgramacionRepository;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +53,7 @@ public class ExportacionHojaVidaService {
     private final DisciplinaRepository disciplinaRepository;
     private final ProgramacionRepository programacionRepository;
     private final EstacionRepository estacionRepository;
+    private final EquipoRepository equipoRepository;
     private final CalendarioMantenimiento calendario;
 
     /** Filtros pedidos: estación (obligatoria), disciplina (Eléctrico si no viene), año (el actual) y equipo (opcional). */
@@ -117,7 +119,8 @@ public class ExportacionHojaVidaService {
                 par("Cargo responsable", eq.cargoResponsable()),
                 par("Código", eq.codigo()),
                 par("Horas de motor", eq.ultimaLecturaHoras() == null ? null
-                        : eq.ultimaLecturaHoras() + " (leídas el " + eq.ultimaLecturaFecha().format(DD_MM_YYYY) + ")")));
+                        : SubstationHojaVidaService.miles(eq.ultimaLecturaHoras()) + " (leídas el " + eq.ultimaLecturaFecha().format(DD_MM_YYYY) + ")"
+                        + (Boolean.TRUE.equals(eq.ultimaLecturaSospechosa()) ? " · no cuadra con la lectura anterior: revisar" : ""))));
         // «N°» primero: la primera columna la comparten las fechas de las otras tablas y la ficha; con el nombre
         // del elemento ahí quedaba anchísima.
         List<HojaVidaEquipoResponse.Elemento> elementos = e.elementos();
@@ -137,7 +140,7 @@ public class ExportacionHojaVidaService {
                 ColumnaExcel.<HojaVidaEquipoResponse.Repuesto>texto("Cambiar cada", HojaVidaEquipoResponse.Repuesto::vidaUtil),
                 ColumnaExcel.<HojaVidaEquipoResponse.Repuesto>texto("Próximo cambio", r -> r.proximoCambioFecha() != null
                         ? r.proximoCambioFecha().format(DD_MM_YYYY)
-                        : r.proximoCambioHoras() != null ? r.proximoCambioHoras() + " horas" : null),
+                        : r.proximoCambioHoras() != null ? SubstationHojaVidaService.miles(r.proximoCambioHoras()) + " horas" : null),
                 ColumnaExcel.<HojaVidaEquipoResponse.Repuesto>texto("Estado", r -> repuestoEstadoTexto(r.estado()))
                         .conEstado(r -> repuestoEstadoColor(r.estado()))),
                 e.repuestos());
@@ -184,7 +187,7 @@ public class ExportacionHojaVidaService {
                             .add(fichaF18(e, visitas, preventivoCronograma));
                 });
         FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
-                        "Hoja de vida F18-P01-M · " + porConjunto.values().stream().mapToInt(List::size).sum() + " equipos"),
+                        "Hoja de vida F18-P01-M · " + nEquipos(porConjunto.values().stream().mapToInt(List::size).sum())),
                 porConjunto.values().stream().flatMap(List::stream).toList());
     }
 
@@ -211,7 +214,8 @@ public class ExportacionHojaVidaService {
                         + (v.seguimiento() != null ? " · " + v.seguimiento() : ""), v.responsable()});
             }
             if (v.horas() != null) {
-                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), "Horas de motor: " + v.horas(), v.responsable()});
+                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), "Horas de motor: " + SubstationHojaVidaService.miles(v.horas())
+                        + (Boolean.TRUE.equals(v.horasSospechosas()) ? " (no cuadra con la lectura anterior: revisar)" : ""), v.responsable()});
             }
         }
         String marca = String.join(" ", java.util.stream.Stream.of(eq.marca(), eq.potencia())
@@ -275,7 +279,7 @@ public class ExportacionHojaVidaService {
                 .cifra("Hallazgos abiertos", c.hallazgosAbiertos())
                 .cifra("Repuestos por cambiar", c.repuestosVencidos() + c.repuestosEsteMes());
         libro.nota("Los datos salen de las visitas registradas desde el móvil. El próximo cambio de cada repuesto se calcula "
-                + "con la vida útil configurada. El historial arranca en 2027.");
+                + "con la vida útil configurada. No incluye los mantenimientos anteriores al sistema (los del Excel F18 viejo no se pasaron).");
     }
 
     /** «Eléctrico, Electromecánico»: el nombre visible de cada disciplina, nunca su código. */
@@ -317,7 +321,7 @@ public class ExportacionHojaVidaService {
         if (p == null) {
             return null;
         }
-        String cuando = p.fecha() != null ? p.fecha().format(DD_MM_YYYY) : p.horas() + " horas";
+        String cuando = p.fecha() != null ? p.fecha().format(DD_MM_YYYY) : SubstationHojaVidaService.miles(p.horas()) + " horas";
         return p.repuestoNombre() + " · " + cuando + (p.vencido() ? " (vencido)" : p.esteMes() ? " (este mes)" : "");
     }
 
@@ -374,9 +378,20 @@ public class ExportacionHojaVidaService {
     public String nombreArchivo(PeticionReporte p, boolean f18) {
         Pedido q = pedido(p);
         String estacion = estacionRepository.findById(q.estacionId()).map(e -> e.getNombre()).orElse("estacion");
-        String slug = java.text.Normalizer.normalize(estacion, java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}", "").toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
+        String slug = slug(estacion);
         // El año va en el sufijo del periodo que agrega el motor ("_2026-01-01_a_2026-12-31").
-        return "hoja_vida_" + slug + "_" + q.disciplina().toLowerCase() + (f18 ? "_f18" : "");
+        String equipo = q.equipoId() == null ? "" : equipoRepository.findById(q.equipoId())
+                .map(e -> "_" + slug(e.getNombre())).orElse("");
+        return "hoja_vida_" + slug + equipo + "_" + q.disciplina().toLowerCase() + (f18 ? "_f18" : "");
+    }
+
+    /** «San Rafael» → «san_rafael» (para el nombre del archivo). */
+    private static String slug(String texto) {
+        return java.text.Normalizer.normalize(texto, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase().replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
+    }
+
+    private static String nEquipos(int n) {
+        return n + (n == 1 ? " equipo" : " equipos");
     }
 }

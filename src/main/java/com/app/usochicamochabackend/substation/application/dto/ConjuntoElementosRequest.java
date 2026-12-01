@@ -29,11 +29,20 @@ public record ConjuntoElementosRequest(
             @Schema(description = "Nombre, cuando elementoId es null", example = "Fusibles") @Size(max = 200) String nombre,
             @Schema(description = "Al marcarlo se escribe cómo se encuentra", example = "false") Boolean pideDetalle,
             @Schema(description = "Repuestos del elemento en este conjunto, en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todos")
-            @Valid List<RepuestoItem> repuestos
+            @Valid List<RepuestoItem> repuestos,
+            @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica. "
+                    + "Solo se toma cuando vienen los repuestos", example = "24") Integer vidaUtilMeses,
+            @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica. Solo se toma cuando vienen los repuestos")
+            Integer vidaUtilHoras
     ) {
         /** Sin repuestos (clientes anteriores a la hoja de vida): los repuestos no se tocan. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle) {
             this(elementoId, nombre, pideDetalle, null);
+        }
+
+        /** Sin vida útil del elemento (clientes anteriores a V58): queda sin fecha. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos) {
+            this(elementoId, nombre, pideDetalle, repuestos, null, null);
         }
     }
 

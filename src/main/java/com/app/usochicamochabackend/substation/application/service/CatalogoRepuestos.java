@@ -3,8 +3,12 @@ package com.app.usochicamochabackend.substation.application.service;
 import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -16,6 +20,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -33,6 +38,67 @@ public class CatalogoRepuestos {
 
     private final RepuestoRepository repuestoRepository;
     private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final LecturaHorasRepository lecturaHorasRepository;
+
+    /** Cada cuánto se cambia: en meses o en horas (nunca las dos); las dos null = sin fecha. */
+    public record Vida(Integer meses, Integer horas) {
+        public static final Vida NINGUNA = new Vida(null, null);
+    }
+
+    /**
+     * Vida útil de lo que se cambió en una visita: la del repuesto del catálogo, o la del elemento en su
+     * conjunto si fue «Se cambió completo» (V58).
+     */
+    public Vida vidaDe(EjecucionRepuestoEntity r) {
+        if (r.getRepuesto() != null) {
+            return new Vida(r.getRepuesto().getVidaUtilMeses(), r.getRepuesto().getVidaUtilHoras());
+        }
+        if (Boolean.TRUE.equals(r.getElementoCompleto()) && r.getConjunto() != null && r.getElemento() != null) {
+            return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(r.getConjunto().getId(), r.getElemento().getId())
+                    .map(ce -> new Vida(ce.getVidaUtilMeses(), ce.getVidaUtilHoras()))
+                    .orElse(Vida.NINGUNA);
+        }
+        return Vida.NINGUNA;
+    }
+
+    /**
+     * Guarda la vida útil de «Se cambió completo» de un elemento en su conjunto. Si cambió, recalcula el
+     * próximo cambio de todo lo ya registrado como completo en ese elemento (decisión 01/12/2026) y
+     * devuelve cuántos registros se recalcularon.
+     */
+    public int guardarVidaCompleto(ConjuntoElementoEntity ce, Integer meses, Integer horas) {
+        validarVida(meses, horas);
+        if (Objects.equals(ce.getVidaUtilMeses(), meses) && Objects.equals(ce.getVidaUtilHoras(), horas)) {
+            return 0;
+        }
+        ce.setVidaUtilMeses(meses);
+        ce.setVidaUtilHoras(horas);
+        conjuntoElementoRepository.save(ce);
+        Vida vida = new Vida(meses, horas);
+        List<EjecucionRepuestoEntity> completos = ejecucionRepuestoRepository
+                .completosDe(ce.getConjunto().getId(), ce.getElemento().getId());
+        for (EjecucionRepuestoEntity r : completos) {
+            r.setProximoCambioFecha(proximoCambioFecha(vida, r.getEjecucion().getFecha()));
+            r.setProximoCambioHoras(proximoCambioHoras(vida, horasDeLaVisita(r)));
+        }
+        ejecucionRepuestoRepository.saveAll(completos);
+        return completos.size();
+    }
+
+    /** Horas del equipo en esa visita: la lectura de la visita o, si no tiene, la última hasta ese día. */
+    private Integer horasDeLaVisita(EjecucionRepuestoEntity r) {
+        if (r.getEquipo() == null) {
+            return null;
+        }
+        Long equipoId = r.getEquipo().getId();
+        return r.getEjecucion().getLecturasHoras().stream()
+                .filter(l -> l.getEquipo().getId().equals(equipoId))
+                .map(LecturaHorasEntity::getHoras)
+                .findFirst()
+                .orElseGet(() -> lecturaHorasRepository.ultimaHasta(equipoId, r.getEjecucion().getFecha())
+                        .map(LecturaHorasEntity::getHoras).orElse(null));
+    }
 
     /** Repuestos vigentes de cada elemento-en-conjunto, en su orden. */
     public Map<Long, List<RepuestoResponse>> vigentesPorConjuntoElemento(Collection<Long> conjuntoElementoIds) {
@@ -171,6 +237,14 @@ public class CatalogoRepuestos {
     /** Próximo cambio por fecha: la fecha de la visita más la vida útil en meses; null si no tiene. */
     public static LocalDate proximoCambioFecha(RepuestoEntity r, LocalDate fechaVisita) {
         return r == null || r.getVidaUtilMeses() == null ? null : fechaVisita.plusMonths(r.getVidaUtilMeses());
+    }
+
+    public static LocalDate proximoCambioFecha(Vida vida, LocalDate fechaVisita) {
+        return vida.meses() == null ? null : fechaVisita.plusMonths(vida.meses());
+    }
+
+    public static Integer proximoCambioHoras(Vida vida, Integer horasLeidas) {
+        return vida.horas() == null || horasLeidas == null ? null : horasLeidas + vida.horas();
     }
 
     /** Próximo cambio por horas: la lectura de la visita más la vida útil en horas; null si falta alguna. */

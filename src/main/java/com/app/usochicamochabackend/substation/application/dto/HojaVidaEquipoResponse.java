@@ -25,7 +25,8 @@ public record HojaVidaEquipoResponse(
             @Schema(description = "Última vez que se marcó (cualquier año)") LocalDate ultimaVez,
             @Schema(description = "Lo último que se escribió en «¿cómo se encuentra?»") String ultimaNota,
             @Schema(description = "Repuestos cambiados en este elemento (nombres)") String repuestos,
-            List<Historia> historia
+            List<Historia> historia,
+            @Schema(description = "Aquí está el problema de un hallazgo que sigue abierto (V57)") Boolean hallazgoAbierto
     ) {
     }
 
@@ -35,7 +36,9 @@ public record HojaVidaEquipoResponse(
             String origen,
             String nota,
             String repuesto,
-            String responsable
+            String responsable,
+            @Schema(description = "En esta visita aquí se encontró el problema (V57)") Boolean conHallazgo,
+            @Schema(description = "Lo que se le encontró; null si no escribió") String hallazgoDetalle
     ) {
     }
 

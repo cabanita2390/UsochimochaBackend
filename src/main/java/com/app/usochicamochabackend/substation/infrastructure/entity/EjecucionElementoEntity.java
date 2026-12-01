@@ -54,4 +54,13 @@ public class EjecucionElementoEntity {
     /** Lo que escribió el operario en un elemento que lo pide ("Estado físico"); null si no aplica. */
     @Column(length = 500)
     private String detalle;
+
+    /** En una visita con hallazgo: este elemento es donde se encontró el problema (V57). */
+    @Builder.Default
+    @Column(name = "con_hallazgo", nullable = false)
+    private Boolean conHallazgo = false;
+
+    /** Lo que el operario le encontró a este elemento (opcional); null si no tiene problema o no escribió. */
+    @Column(name = "hallazgo_detalle", length = 500)
+    private String hallazgoDetalle;
 }

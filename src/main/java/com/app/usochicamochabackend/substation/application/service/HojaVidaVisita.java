@@ -180,6 +180,12 @@ public class HojaVidaVisita {
         }
 
         Integer horasBase = horasDe(visita, equipo);
+        // Cada cuánto se cambia: el repuesto del catálogo, o el elemento entero si fue «Se cambió completo» (V58).
+        CatalogoRepuestos.Vida vida = repuesto != null
+                ? new CatalogoRepuestos.Vida(repuesto.getVidaUtilMeses(), repuesto.getVidaUtilHoras())
+                : conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                        .map(ce -> new CatalogoRepuestos.Vida(ce.getVidaUtilMeses(), ce.getVidaUtilHoras()))
+                        .orElse(CatalogoRepuestos.Vida.NINGUNA);
         return EjecucionRepuestoEntity.builder()
                 .ejecucion(visita)
                 .equipo(equipo)
@@ -190,15 +196,15 @@ public class HojaVidaVisita {
                 .repuestoNombre(nombre)
                 .cantidad(cantidad)
                 .unidad(repuesto != null ? repuesto.getUnidad() : RepuestoEntity.UNIDAD_POR_DEFECTO)
-                .proximoCambioFecha(CatalogoRepuestos.proximoCambioFecha(repuesto, visita.getFecha()))
-                .proximoCambioHoras(CatalogoRepuestos.proximoCambioHoras(repuesto, horasBase))
+                .proximoCambioFecha(CatalogoRepuestos.proximoCambioFecha(vida, visita.getFecha()))
+                .proximoCambioHoras(CatalogoRepuestos.proximoCambioHoras(vida, horasBase))
                 .build();
     }
 
     /** Al cambiar la fecha de la visita sin tocar sus repuestos: el próximo cambio por fecha se corre. */
     public void recalcularProximos(EjecucionEntity visita) {
         for (EjecucionRepuestoEntity r : visita.getRepuestos()) {
-            r.setProximoCambioFecha(CatalogoRepuestos.proximoCambioFecha(r.getRepuesto(), visita.getFecha()));
+            r.setProximoCambioFecha(CatalogoRepuestos.proximoCambioFecha(catalogoRepuestos.vidaDe(r), visita.getFecha()));
         }
     }
 

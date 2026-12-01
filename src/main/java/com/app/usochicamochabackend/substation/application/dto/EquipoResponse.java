@@ -30,16 +30,23 @@ public record EquipoResponse(
         Integer orden,
         Boolean activo,
         @Schema(description = "Última lectura de horas; null si nunca se ha leído") Integer ultimaLecturaHoras,
-        LocalDate ultimaLecturaFecha
+        LocalDate ultimaLecturaFecha,
+        @Schema(description = "La última lectura no cuadra con la anterior (menor, o más horas de las que caben): revisar")
+        Boolean ultimaLecturaSospechosa
 ) {
     public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha) {
+        return fromEntity(e, ultimaLecturaHoras, ultimaLecturaFecha, false);
+    }
+
+    public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha,
+            boolean ultimaLecturaSospechosa) {
         return new EquipoResponse(e.getId(), e.getEstacion().getId(), e.getEstacion().getNombre(),
                 e.getConjunto().getId(), e.getConjunto().getNombre(), e.getNombre(), e.getOrigen(),
                 e.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
                 e.getConjunto().getLlevaHoras(),
                 e.getCodigo(), e.getMarca(), e.getModelo(), e.getPotencia(), e.getSerie(), e.getAnioAdquisicion(),
                 e.getTieneManual(), e.getCargoResponsable(), e.getObservaciones(), e.getOrden(), e.getStatus(),
-                ultimaLecturaHoras, ultimaLecturaFecha);
+                ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa);
     }
 
     /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */

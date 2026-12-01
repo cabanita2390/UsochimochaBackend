@@ -9,10 +9,19 @@ public record ElementoMarcadoRequest(
         @Schema(description = "Texto del elemento que lo pide (ej. \"Estado físico\"); null si no aplica. Máx. 500.")
         String detalle,
         @Schema(description = "Equipo donde se trabajó (Motor 3). null en conjuntos de un solo equipo o sin equipos cargados (V55)", example = "31")
-        Long equipoId
+        Long equipoId,
+        @Schema(description = "Con hallazgo: aquí se encontró el problema (V57). null o false en Conforme y en móviles anteriores")
+        Boolean conHallazgo,
+        @Schema(description = "Lo que se le encontró a este elemento (opcional, máx. 500)", example = "Borne T2 recalentado")
+        String hallazgoDetalle
 ) {
     /** Sin equipo (móviles anteriores a la hoja de vida). */
     public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle) {
-        this(conjuntoId, elementoId, detalle, null);
+        this(conjuntoId, elementoId, detalle, null, null, null);
+    }
+
+    /** Sin decir dónde está el problema (móviles anteriores a V57). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId) {
+        this(conjuntoId, elementoId, detalle, equipoId, null, null);
     }
 }

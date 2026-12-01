@@ -27,6 +27,13 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
         """)
     int reasignarRepuesto(@Param("origen") Long origen, @Param("destino") Long destino, @Param("nombre") String nombre);
 
+    /** «Se cambió completo» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
+    @Query("""
+        SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e
+        WHERE r.elementoCompleto = TRUE AND r.repuesto IS NULL AND r.conjunto.id = :conjunto AND r.elemento.id = :elemento
+        """)
+    List<EjecucionRepuestoEntity> completosDe(@Param("conjunto") Long conjuntoId, @Param("elemento") Long elementoId);
+
     /** El equipo ya tiene historia (visitas que lo tocaron). */
     boolean existsByEquipo_Id(Long equipoId);
 }

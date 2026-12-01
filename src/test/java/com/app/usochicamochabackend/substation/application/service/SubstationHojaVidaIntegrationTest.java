@@ -425,6 +425,63 @@ class SubstationHojaVidaIntegrationTest {
                 List.of(new LecturaHorasRequest(motor3.getId(), 1240))), usuario);
         assertEquals(3240, v.repuestos().get(0).proximoCambioHoras());
         assertNull(v.repuestos().get(0).proximoCambioFecha());
+        // En la hoja de vida cada repuesto dice su propio próximo cambio, con separador de miles.
+        String repuestos = hojaVidaUseCase.visitasDeEquipo(motor3.getId(), "ELECTRICO", null, false, false, PageRequest.of(0, 20))
+                .getContent().get(0).repuestos();
+        assertTrue(repuestos.contains("(próximo a las 3.240 h)"), repuestos);
+    }
+
+    @Test
+    void seCambioCompletoTomaLaVidaUtilDelElementoYAlPonerlaSeRecalculaLoYaRegistrado() {
+        terminalCadaSeisMeses();
+        // Visita de marzo con «Se cambió completo» en Cableado, cuando el elemento todavía no tenía vida útil.
+        EjecucionResponse marzo = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), cableado.getId(), null, true, null, BigDecimal.ONE)),
+                List.of(new LecturaHorasRequest(motor3.getId(), 1240))), usuario);
+        assertNull(marzo.repuestos().get(0).proximoCambioFecha(), "sin vida útil: sin fecha");
+
+        // Configuración le pone 24 meses al completo de Cableado (en Motores): la visita de marzo se recalcula.
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of()),
+                new ConjuntoElementosRequest.Item(cableado.getId(), null, false, List.of(), 24, null))), usuario);
+        entityManager.flush();
+        entityManager.clear();
+        ElementoDeConjuntoResponse enCatalogo = catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow()
+                .elementos().get(1);
+        assertEquals(24, enCatalogo.vidaUtilMeses(), "el móvil recibe la vida útil del elemento");
+        assertEquals(LocalDate.of(2028, 3, 22), ejecucionUseCase.obtenerEjecucion(marzo.id()).repuestos().get(0).proximoCambioFecha(),
+                "fecha de la visita + 24 meses");
+
+        // Una visita nueva ya sale con su próximo cambio, y la hoja de vida dice cada cuánto.
+        EjecucionResponse junio = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 6, 10), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), cableado.getId(), null, true, null, BigDecimal.ONE)),
+                List.of()), usuario);
+        assertEquals(LocalDate.of(2028, 6, 10), junio.repuestos().get(0).proximoCambioFecha());
+
+        // Cambiarla a horas: lo ya registrado pasa a contar desde las horas de cada visita (o la última lectura hasta ese día).
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of()),
+                new ConjuntoElementosRequest.Item(cableado.getId(), null, false, List.of(), null, 5000))), usuario);
+        entityManager.flush();
+        entityManager.clear();
+        var m = ejecucionUseCase.obtenerEjecucion(marzo.id()).repuestos().get(0);
+        assertNull(m.proximoCambioFecha());
+        assertEquals(6240, m.proximoCambioHoras());
+        assertEquals(6240, ejecucionUseCase.obtenerEjecucion(junio.id()).repuestos().get(0).proximoCambioHoras(),
+                "junio no leyó horas: cuenta desde la de marzo");
+
+        // Una web anterior (sin repuestos) no la borra.
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false),
+                new ConjuntoElementosRequest.Item(cableado.getId(), null, false))), usuario);
+        assertEquals(5000, catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow()
+                .elementos().get(1).vidaUtilHoras());
     }
 
     @Test
@@ -437,6 +494,14 @@ class SubstationHojaVidaIntegrationTest {
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
                 List.of(new LecturaHorasRequest(motor3.getId(), 120))), usuario);
         assertTrue(v.lecturasHoras().get(0).sospechosa());
+        // La hoja de vida la muestra, pero avisa: en la visita y en la última lectura del equipo.
+        var visitas = hojaVidaUseCase.visitasDeEquipo(motor3.getId(), "ELECTRICO", null, false, false, PageRequest.of(0, 20)).getContent();
+        assertTrue(visitas.get(0).horasSospechosas(), "la visita de 120 h");
+        assertFalse(visitas.get(1).horasSospechosas(), "la de 1200 h estaba bien");
+        EquipoResponse m3 = equiposUseCase.equiposDeDisciplina("ELECTRICO").stream()
+                .filter(e -> e.id().equals(motor3.getId())).findFirst().orElseThrow();
+        assertEquals(120, m3.ultimaLecturaHoras());
+        assertTrue(m3.ultimaLecturaSospechosa());
     }
 
     @Test
@@ -518,6 +583,58 @@ class SubstationHojaVidaIntegrationTest {
         assertEquals(1, hv.cifras().hallazgosAbiertos());
         assertEquals(1, hv.cifras().repuestosVencidos());
         assertTrue(hv.equipos().get(1).proximoCambio().vencido());
+    }
+
+    @Test
+    void elHallazgoQuedaSoloEnElEquipoDondeSeSenaloElProblema() {
+        int año = calendario.anioActual();
+        LocalDate hoy = calendario.hoy();
+        // Visita con hallazgo que tocó los dos motores; el problema solo en las borneras del Motor 3.
+        EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(hoy, "CON_HALLAZGOS", List.of(motores.getId()), List.of(
+                new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor1.getId(), false, null),
+                new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId(), true, "  Borne T2   recalentado ")),
+                null, null), usuario);
+        var marcas = v.elementos();
+        assertTrue(marcas.stream().anyMatch(m -> m.equipoId().equals(motor3.getId()) && m.conHallazgo()
+                && "Borne T2 recalentado".equals(m.hallazgoDetalle())), "se guarda dónde y qué, con el texto limpio");
+        assertTrue(marcas.stream().noneMatch(m -> m.equipoId().equals(motor1.getId()) && m.conHallazgo()));
+
+        HojaVidaEstacionResponse hv = hojaVidaUseCase.hojaVidaEstacion(ayalas.getId(), "ELECTRICO", año);
+        assertEquals(HojaVidaEquipoFila.HALLAZGO_ABIERTO, estadoDe(hv, "Motor eléctrico 3"));
+        assertEquals(HojaVidaEquipoFila.SIN_NOVEDAD, estadoDe(hv, "Motor eléctrico 1"), "el Motor 1 se revisó y estaba bien");
+        assertEquals(1, hv.cifras().hallazgosAbiertos());
+
+        HojaVidaEquipoResponse m3 = hojaVidaUseCase.hojaVidaEquipo(motor3.getId(), "ELECTRICO", año);
+        assertTrue(m3.atencion().get(0).contains("en «Borneras de potencia»: Borne T2 recalentado"), m3.atencion().get(0));
+        assertTrue(m3.elementos().stream().filter(e -> e.elementoId().equals(borneras.getId())).findFirst().orElseThrow().hallazgoAbierto());
+        var historia = m3.elementos().stream().filter(e -> e.elementoId().equals(borneras.getId())).findFirst().orElseThrow().historia();
+        assertTrue(historia.get(0).conHallazgo());
+        assertEquals("Borne T2 recalentado", historia.get(0).hallazgoDetalle());
+
+        // En las visitas del Motor 1 (revisado, sin problema) no dice «Hallazgo abierto», sino dónde fue.
+        var visitasM1 = hojaVidaUseCase.visitasDeEquipo(motor1.getId(), "ELECTRICO", año, false, false, PageRequest.of(0, 20)).getContent();
+        assertEquals("Hallazgo en otro equipo: Motor eléctrico 3", visitasM1.get(0).seguimiento());
+        assertTrue(visitasM1.get(0).hallazgoEnOtroEquipo());
+        assertTrue(hojaVidaUseCase.visitasDeEquipo(motor1.getId(), "ELECTRICO", año, true, false, PageRequest.of(0, 20)).isEmpty(),
+                "«Solo con hallazgo» no muestra la visita en el Motor 1");
+        assertEquals("Hallazgo abierto", hojaVidaUseCase.visitasDeEquipo(motor3.getId(), "ELECTRICO", año, true, false, PageRequest.of(0, 20))
+                .getContent().get(0).seguimiento());
+
+        // Sin decir dónde (móvil anterior): el hallazgo queda en todos los equipos de la visita, como antes.
+        ejecucionUseCase.registrarEjecucion(visita(hoy, "CON_HALLAZGOS", List.of(motores.getId()), List.of(
+                new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor1.getId())), null, null), usuario);
+        assertEquals(HojaVidaEquipoFila.HALLAZGO_ABIERTO,
+                estadoDe(hojaVidaUseCase.hojaVidaEstacion(ayalas.getId(), "ELECTRICO", año), "Motor eléctrico 1"));
+
+        // En Conforme no queda nada señalado aunque el cliente lo mande.
+        EjecucionResponse conforme = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()), List.of(
+                new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId(), true, "no debería quedar")),
+                null, null), usuario);
+        assertTrue(conforme.elementos().stream().noneMatch(m -> Boolean.TRUE.equals(m.conHallazgo()) || m.hallazgoDetalle() != null));
+    }
+
+    private static String estadoDe(HojaVidaEstacionResponse hv, String nombre) {
+        return hv.equipos().stream().filter(f -> f.nombre().equals(nombre)).findFirst().orElseThrow().estado();
     }
 
     @Test
@@ -629,6 +746,10 @@ class SubstationHojaVidaIntegrationTest {
             assertFalse(hoja.getMergedRegions().isEmpty());
         }
         assertEquals("hoja_vida_ayalas_electrico_f18", exportacion.nombreArchivo(p, true));
+        // Desde la ventana de un equipo: el archivo dice de cuál.
+        PeticionReporte uno = new PeticionReporte(null, Map.of("estacionId", ayalas.getId().toString(), "disciplina", "ELECTRICO",
+                "equipoId", motor3.getId().toString()), null, "admin");
+        assertEquals("hoja_vida_ayalas_motor_electrico_3_electrico", exportacion.nombreArchivo(uno, false));
     }
 
     private static String texto(Sheet hoja) {

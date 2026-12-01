@@ -18,8 +18,10 @@ public record HojaVidaVisitaResponse(
         @Schema(example = "CONFORME") String resultado,
         String observaciones,
         @Schema(description = "Estado del hallazgo y su orden; null si fue Conforme") String seguimiento,
+        @Schema(description = "La visita tuvo hallazgo, pero el operario lo señaló en otro equipo (seguimiento dice cuál)") Boolean hallazgoEnOtroEquipo,
         @Schema(description = "Repuestos cambiados en este equipo; null si ninguno") String repuestos,
         @Schema(description = "Horas leídas en esta visita; null si no") Integer horas,
+        @Schema(description = "Esas horas no cuadran con la lectura anterior: revisar") Boolean horasSospechosas,
         @Schema(example = "Andrés Vargas") String responsable
 ) {
 }

@@ -46,6 +46,14 @@ public class ConjuntoElementoEntity {
     @Column(nullable = false)
     private Integer orden = 0;
 
+    /** «Se cambió completo» se vuelve a cambiar cada tantos meses (V58); null si no aplica. */
+    @Column(name = "vida_util_meses")
+    private Integer vidaUtilMeses;
+
+    /** «Se cambió completo» se vuelve a cambiar cada tantas horas (V58); null si no aplica. */
+    @Column(name = "vida_util_horas")
+    private Integer vidaUtilHoras;
+
     /** Lo agregó un operario con "Otro" desde el móvil; el administrador lo revisa. */
     @Builder.Default
     @Column(nullable = false)

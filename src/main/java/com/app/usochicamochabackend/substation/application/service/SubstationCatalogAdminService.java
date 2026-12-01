@@ -357,6 +357,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
         Set<Long> quedan = new HashSet<>();
         int orden = 0;
+        int recalculados = 0;
         for (ConjuntoElementosRequest.Item item : request.elementos()) {
             ElementoEntity elemento;
             if (item.elementoId() != null) {
@@ -393,6 +394,8 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             // null = el cliente no los envía (web anterior a la hoja de vida): los repuestos no se tocan.
             if (item.repuestos() != null) {
                 catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
+                // La vida útil de «Se cambió completo» viaja con los repuestos (V58); si cambia, se recalcula lo ya registrado.
+                recalculados += catalogoRepuestos.guardarVidaCompleto(guardadoCe, item.vidaUtilMeses(), item.vidaUtilHoras());
             }
         }
         // Lo que no vino se quita del conjunto; no se borra: las visitas viejas lo siguen mostrando.
@@ -404,7 +407,8 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 });
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha actualizado los elementos del conjunto "
-                + conjunto.getNombre() + " (" + quedan.size() + " elementos)");
+                + conjunto.getNombre() + " (" + quedan.size() + " elementos)"
+                + (recalculados > 0 ? "; se recalculó el próximo cambio de " + recalculados + " «Se cambió completo»" : ""));
         return ItemCatalogoResponse.fromEntity(conjunto, conjuntoRepository.enUso(id), catalogoElementos.elementosDe(id));
     }
 
