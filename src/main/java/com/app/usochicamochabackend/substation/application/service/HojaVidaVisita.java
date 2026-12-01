@@ -100,10 +100,13 @@ public class HojaVidaVisita {
                 .build()));
     }
 
-    /** Menor que la lectura anterior (sin contar esta misma visita): se guarda pero queda marcada. */
+    /**
+     * Menor que la lectura inmediatamente anterior a esta visita: se guarda pero queda marcada. Se compara con
+     * la anterior en el tiempo (no con la última del equipo): al editar una visita vieja, una lectura posterior
+     * (aunque sea del mismo día) no la vuelve sospechosa.
+     */
     private boolean esSospechosa(EquipoEntity equipo, Integer horas, EjecucionEntity visita) {
-        return lecturaHorasRepository.ultima(equipo.getId(), visita.getId())
-                .filter(anterior -> !anterior.getFecha().isAfter(visita.getFecha()))
+        return lecturaHorasRepository.anteriorA(equipo.getId(), visita.getFecha(), visita.getId())
                 .map(anterior -> horas < anterior.getHoras())
                 .orElse(false);
     }

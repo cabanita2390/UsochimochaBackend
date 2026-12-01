@@ -505,6 +505,32 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void editarUnaVisitaViejaNoVuelveSospechosaSuLecturaPorUnaPosteriorDelMismoDia() {
+        // Prueba de punta a punta 01/12/2026: visita 1 con 1.200 h y, el mismo día, visita 2 con 1.300 h.
+        LocalDate hoy = LocalDate.of(2026, 12, 1);
+        EjecucionResponse v1 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1200))), usuario);
+        EjecucionResponse v2 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1300))), usuario);
+        assertFalse(v2.lecturasHoras().get(0).sospechosa());
+
+        // Se edita la visita 1 (otra observación, las mismas horas): sus 1.200 h siguen bien.
+        EjecucionResponse editada = ejecucionUseCase.editarEjecucion(v1.id(), new EjecucionEditRequest(v1.fecha(), v1.mesEjecucion(),
+                v1.semanaEjecucion(), v1.tipoMantenimiento(), v1.tipoActividad(), v1.actividadId(), v1.motivoNoCatalogado(),
+                v1.resultado(), "Observación corregida", v1.descripcionLibre(), "Se corrige la observación escrita",
+                null, null, null, null, null, null, null, List.of(new LecturaHorasRequest(motor3.getId(), 1200))), usuario);
+        assertFalse(editada.lecturasHoras().get(0).sospechosa(), "la lectura posterior del mismo día no es «anterior»");
+
+        // Una tercera visita ese día con menos horas que la 2 sí queda marcada.
+        EjecucionResponse v3 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1250))), usuario);
+        assertTrue(v3.lecturasHoras().get(0).sospechosa());
+    }
+
+    @Test
     void editarCambiaLosRepuestosYSinTocarlosLosConserva() {
         RepuestoResponse terminal = terminalCadaSeisMeses();
         EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
@@ -547,6 +573,7 @@ class SubstationHojaVidaIntegrationTest {
                 List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), null, null, "terminal grande", BigDecimal.ONE)),
                 null), usuario);
         Long porRevisar = v.repuestos().get(0).repuestoId();
+        assertNull(v.repuestos().get(0).proximoCambioFecha(), "«Otro» no tiene vida útil");
 
         equiposUseCase.unirRepuesto(porRevisar, terminal.id(), usuario);
         entityManager.flush();
@@ -555,6 +582,8 @@ class SubstationHojaVidaIntegrationTest {
         var despues = ejecucionUseCase.obtenerEjecucion(v.id()).repuestos().get(0);
         assertEquals(terminal.id(), despues.repuestoId());
         assertEquals("Terminal de ojo 4/0", despues.repuestoNombre(), "la hoja de vida no muestra dos nombres para lo mismo");
+        assertEquals(LocalDate.of(2026, 9, 22), despues.proximoCambioFecha(),
+                "toma la vida útil del que queda (6 meses): ya no queda «Sin fecha»");
     }
 
     // ---------------------------------------------------------------------
@@ -750,6 +779,36 @@ class SubstationHojaVidaIntegrationTest {
         PeticionReporte uno = new PeticionReporte(null, Map.of("estacionId", ayalas.getId().toString(), "disciplina", "ELECTRICO",
                 "equipoId", motor3.getId().toString()), null, "admin");
         assertEquals("hoja_vida_ayalas_motor_electrico_3_electrico", exportacion.nombreArchivo(uno, false));
+
+        // La portada del archivo de un equipo trae sus cifras, no las de la estación: el Motor 1 no tiene visitas.
+        ejecucionUseCase.registrarEjecucion(visita(fecha, "CON_HALLAZGOS", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())), null, null), usuario);
+        PeticionReporte motor1Solo = new PeticionReporte(null, Map.of("estacionId", ayalas.getId().toString(), "disciplina", "ELECTRICO",
+                "anio", String.valueOf(fecha.getYear()), "equipoId", motor1.getId().toString()), null, "supervisor");
+        try (LibroExcel libro = new LibroExcel("Hoja de vida", "supervisor", Periodo.todo())) {
+            exportacion.llenarSistema(libro, motor1Solo);
+            try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(libro.bytes()))) {
+                Sheet resumen = wb.getSheet("Resumen");
+                assertEquals(0, cifra(resumen, "Visitas " + fecha.getYear()), "el Motor 1 no tiene visitas (la estación sí, 2)");
+                assertEquals(0, cifra(resumen, "Hallazgos abiertos"), "el hallazgo es del Motor 3");
+                assertEquals(1, cifra(resumen, "Equipos"));
+            }
+        }
+    }
+
+    /** El número al lado de una cifra de la portada. */
+    private static int cifra(Sheet hoja, String etiqueta) {
+        for (var fila : hoja) {
+            for (var celda : fila) {
+                var valor = fila.getCell(celda.getColumnIndex() + 1);
+                // «Equipos» también es un filtro («Equipos | Motor eléctrico 1»): vale la fila con número.
+                String v = valor == null ? "" : valor.toString().trim().replace(".0", "");
+                if (etiqueta.equals(celda.toString().trim()) && v.matches("\\d+")) {
+                    return Integer.parseInt(v);
+                }
+            }
+        }
+        throw new AssertionError("No está la cifra «" + etiqueta + "»");
     }
 
     private static String texto(Sheet hoja) {

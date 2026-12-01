@@ -28,6 +28,20 @@ public interface LecturaHorasRepository extends JpaRepository<LecturaHorasEntity
         """)
     Optional<LecturaHorasEntity> ultima(@Param("equipo") Long equipoId, @Param("excluirEjecucion") Long excluirEjecucion);
 
+    /**
+     * La lectura de un equipo inmediatamente anterior a una visita: de un día anterior o, el mismo día, de una
+     * visita registrada antes (ejecucion null = visita nueva: cuentan todas las de ese día).
+     */
+    @Query("""
+        SELECT l FROM LecturaHorasEntity l
+        WHERE l.equipo.id = :equipo
+          AND (l.fecha < :fecha OR (l.fecha = :fecha AND (:ejecucion IS NULL OR l.ejecucion.id < :ejecucion)))
+        ORDER BY l.fecha DESC, l.ejecucion.id DESC, l.id DESC
+        LIMIT 1
+        """)
+    Optional<LecturaHorasEntity> anteriorA(@Param("equipo") Long equipoId, @Param("fecha") java.time.LocalDate fecha,
+            @Param("ejecucion") Long ejecucionId);
+
     /** La última lectura de un equipo hasta ese día (para recalcular el próximo cambio de una visita vieja). */
     @Query("""
         SELECT l FROM LecturaHorasEntity l

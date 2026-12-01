@@ -274,10 +274,20 @@ public class ExportacionHojaVidaService {
                 .filtro("Año", q.anio())
                 .filtro("Equipos", q.equipoId() == null ? "Todos (" + filas.size() + ")" : filas.get(0).nombre());
         var c = estacion.cifras();
-        libro.cifra("Equipos", filas.size())
-                .cifra("Visitas " + q.anio(), c.visitas())
-                .cifra("Hallazgos abiertos", c.hallazgosAbiertos())
-                .cifra("Repuestos por cambiar", c.repuestosVencidos() + c.repuestosEsteMes());
+        if (q.equipoId() == null) {
+            libro.cifra("Equipos", filas.size())
+                    .cifra("Visitas " + q.anio(), c.visitas())
+                    .cifra("Hallazgos abiertos", c.hallazgosAbiertos())
+                    .cifra("Repuestos por cambiar", c.repuestosVencidos() + c.repuestosEsteMes());
+        } else {
+            // Un solo equipo: sus cifras, no las de la estación (prueba de punta a punta 01/12/2026).
+            HojaVidaEquipoFila f = filas.get(0);
+            var p = f.proximoCambio();
+            libro.cifra("Equipos", 1)
+                    .cifra("Visitas " + q.anio(), f.visitasAnio())
+                    .cifra("Hallazgos abiertos", HojaVidaEquipoFila.HALLAZGO_ABIERTO.equals(f.estado()) ? 1 : 0)
+                    .cifra("Repuestos por cambiar", p != null && (Boolean.TRUE.equals(p.vencido()) || Boolean.TRUE.equals(p.esteMes())) ? 1 : 0);
+        }
         libro.nota("Los datos salen de las visitas registradas desde el móvil. El próximo cambio de cada repuesto se calcula "
                 + "con la vida útil configurada. No incluye los mantenimientos anteriores al sistema (los del Excel F18 viejo no se pasaron).");
     }

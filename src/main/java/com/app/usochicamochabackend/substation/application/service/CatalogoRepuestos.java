@@ -86,6 +86,17 @@ public class CatalogoRepuestos {
         return completos.size();
     }
 
+    /** Próximo cambio de todas las visitas que usaron ese repuesto, con su vida útil actual. */
+    private void recalcularProximos(RepuestoEntity repuesto) {
+        Vida vida = new Vida(repuesto.getVidaUtilMeses(), repuesto.getVidaUtilHoras());
+        List<EjecucionRepuestoEntity> usos = ejecucionRepuestoRepository.deRepuesto(repuesto.getId());
+        for (EjecucionRepuestoEntity r : usos) {
+            r.setProximoCambioFecha(proximoCambioFecha(vida, r.getEjecucion().getFecha()));
+            r.setProximoCambioHoras(proximoCambioHoras(vida, horasDeLaVisita(r)));
+        }
+        ejecucionRepuestoRepository.saveAll(usos);
+    }
+
     /** Horas del equipo en esa visita: la lectura de la visita o, si no tiene, la última hasta ese día. */
     private Integer horasDeLaVisita(EjecucionRepuestoEntity r) {
         if (r.getEquipo() == null) {
@@ -223,6 +234,9 @@ public class CatalogoRepuestos {
                     "Solo se unen repuestos del mismo elemento en el mismo conjunto");
         }
         ejecucionRepuestoRepository.reasignarRepuesto(origen.getId(), destino.getId(), destino.getNombre());
+        // Las visitas pasan a tener la vida útil del que queda: su próximo cambio se recalcula
+        // (el «Otro» no tenía vida útil y quedaba «Sin fecha» aunque el destino sí la tiene).
+        recalcularProximos(destino);
         origen.setStatus(false);
         origen.setProvisional(false);
         repuestoRepository.save(origen);

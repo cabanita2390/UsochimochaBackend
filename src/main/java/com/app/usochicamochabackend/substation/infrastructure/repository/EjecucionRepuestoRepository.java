@@ -27,6 +27,10 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
         """)
     int reasignarRepuesto(@Param("origen") Long origen, @Param("destino") Long destino, @Param("nombre") String nombre);
 
+    /** Las visitas que usaron ese repuesto del catálogo. */
+    @Query("SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e WHERE r.repuesto.id = :repuesto")
+    List<EjecucionRepuestoEntity> deRepuesto(@Param("repuesto") Long repuestoId);
+
     /** «Se cambió completo» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
     @Query("""
         SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e
