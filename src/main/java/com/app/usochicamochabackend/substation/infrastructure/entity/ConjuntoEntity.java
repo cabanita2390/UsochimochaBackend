@@ -30,6 +30,27 @@ public class ConjuntoEntity {
     @Column(length = 30)
     private String icono;
 
+    /**
+     * Varios equipos por instalación (Motores, Gabinete de potencia): se cargan y el móvil pregunta
+     * «¿Cuál?». false = uno por instalación, que se crea solo con la primera visita (V55).
+     */
+    @Builder.Default
+    @Column(name = "varios_equipos", nullable = false)
+    private Boolean variosEquipos = false;
+
+    /** Sus equipos registran horas de funcionamiento (motores). */
+    @Builder.Default
+    @Column(name = "lleva_horas", nullable = false)
+    private Boolean llevaHoras = false;
+
     @Builder.Default
     private Boolean status = true;
+
+    /**
+     * Sube cada vez que se guardan sus datos, sus elementos o su estado (V56). La web manda la que vio:
+     * si otra persona guardó mientras tanto, se avisa en vez de borrar lo suyo.
+     */
+    @Builder.Default
+    @Column(nullable = false)
+    private Integer version = 0;
 }

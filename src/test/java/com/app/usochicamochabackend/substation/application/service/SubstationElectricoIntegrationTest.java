@@ -1,5 +1,7 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
+import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoResponse;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.entity.UserEntity;
 import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
@@ -111,7 +113,7 @@ class SubstationElectricoIntegrationTest {
                 .build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico").conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).build());
         civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
 
         estacionUno = estacionRepository.save(EstacionEntity.builder()
@@ -149,6 +151,10 @@ class SubstationElectricoIntegrationTest {
         return items.stream().map(ItemRefResponse::nombre).toList();
     }
 
+    private static List<String> nombresElementos(List<ElementoMarcadoResponse> items) {
+        return items.stream().map(ElementoMarcadoResponse::nombre).toList();
+    }
+
     // ---------------------------------------------------------------------
     // Registro y edición de la visita
     // ---------------------------------------------------------------------
@@ -163,7 +169,7 @@ class SubstationElectricoIntegrationTest {
 
         EjecucionResponse leida = ejecucionUseCase.obtenerEjecucion(creada.id());
         assertEquals(List.of("Gabinetes de control", "Motores"), nombres(leida.conjuntos()));
-        assertEquals(List.of("Breaker", "Variador de velocidad"), nombres(leida.elementos()));
+        assertEquals(List.of("Breaker", "Variador de velocidad"), nombresElementos(leida.elementos()));
         assertEquals("Tablero auxiliar", leida.conjuntoOtro());
         assertNull(leida.elementoOtro(), "Un \"Otros\" en blanco no se guarda");
     }
@@ -185,7 +191,7 @@ class SubstationElectricoIntegrationTest {
                 null, null), usuario);
 
         assertEquals(List.of("Gabinetes de control"), nombres(creada.conjuntos()));
-        assertEquals(List.of("Breaker"), nombres(creada.elementos()));
+        assertEquals(List.of("Breaker"), nombresElementos(creada.elementos()));
     }
 
     @Test
@@ -196,7 +202,7 @@ class SubstationElectricoIntegrationTest {
         EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(
                 visita(estacionUno, "INSPECCION", null, List.of(breaker.getId()), null, null), usuario);
 
-        assertEquals(List.of("Breaker"), nombres(creada.elementos()));
+        assertEquals(List.of("Breaker"), nombresElementos(creada.elementos()));
     }
 
     @Test
@@ -218,7 +224,7 @@ class SubstationElectricoIntegrationTest {
         EjecucionResponse editada = ejecucionUseCase.editarEjecucion(creada.id(), sinTocarlos, usuario);
 
         assertEquals(List.of("Gabinetes de control"), nombres(editada.conjuntos()));
-        assertEquals(List.of("Breaker"), nombres(editada.elementos()));
+        assertEquals(List.of("Breaker"), nombresElementos(editada.elementos()));
         assertEquals("Tablero", editada.conjuntoOtro());
     }
 
@@ -247,6 +253,72 @@ class SubstationElectricoIntegrationTest {
 
         assertThrows(BadRequestException.class, () -> ejecucionUseCase.editarEjecucion(creada.id(),
                 edicion(creada, null, List.of(elementoCivil.getId()), null, null), usuario));
+    }
+
+    @Test
+    void electromecanico_tampocoAceptaOtro() {
+        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO").build());
+        EjecucionRequest otro = new EjecucionRequest(LocalDate.of(2026, 9, 7), 9, 2, estacionUno.getId(),
+                "ELECTROMECANICO", "CORRECTIVO", "OTRO", null, null, "OTRO", "CONFORME",
+                "Cambio de sello", "Algo no catalogado", UUID.randomUUID());
+
+        assertThrows(BadRequestException.class, () -> ejecucionUseCase.registrarEjecucion(otro, usuario));
+    }
+
+    @Test
+    void listarDisciplinas_enSuOrdenConSusCaracteristicas() {
+        electrico.setNombre("Eléctrico");
+        electrico.setOrden(2);
+        electrico.setCapturaMovil(true);
+        electrico.setConjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL);
+        electrico.setUsaElementos(true);
+        civil.setNombre("Civil");
+        civil.setOrden(1);
+        disciplinaRepository.saveAll(List.of(electrico, civil));
+
+        var disciplinas = catalogAdminUseCase.listarDisciplinas();
+
+        assertEquals(List.of("CIVIL", "ELECTRICO"),
+                disciplinas.stream().map(DisciplinaResponse::codigo).toList());
+        var e = disciplinas.get(1);
+        assertEquals("Eléctrico", e.nombre());
+        assertTrue(e.capturaMovil());
+        assertEquals("OPCIONAL", e.conjuntos());
+        assertTrue(e.usaElementos());
+        assertFalse(e.usaEquipos());
+        assertEquals("NO", disciplinas.get(0).conjuntos());
+    }
+
+    @Test
+    void registrarDesdeElMovilConUnaActividadDeOtraDisciplina_seGuardaComoNoProgramada() {
+        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder()
+                .nombre("Pintura de prueba").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
+        EjecucionRequest base = visita(estacionUno, "MANTENIMIENTO", null, null, null, null);
+        EjecucionRequest conPintura = new EjecucionRequest(base.fecha(), base.mesEjecucion(), base.semanaEjecucion(),
+                base.estacionId(), "ELECTRICO", base.tipoMantenimiento(), base.tipoActividad(), pintura.getId(),
+                null, null, base.resultado(), base.observaciones(), null, base.uuidCliente(), null,
+                null, null, null, null);
+
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(conPintura, usuario);
+
+        assertNull(creada.actividadId(), "No debe contar como actividad de Eléctrico");
+        assertEquals("NO_PROGRAMADO", creada.motivoNoCatalogado());
+        assertEquals("Pintura de prueba", creada.descripcionLibre());
+        assertEquals("ELECTRICO", creada.disciplina());
+    }
+
+    @Test
+    void editarConUnaActividadDeOtraDisciplina_esUn400() {
+        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder()
+                .nombre("Pintura de prueba").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(
+                visita(estacionUno, "INSPECCION", null, null, null, null), usuario);
+
+        EjecucionEditRequest conPintura = new EjecucionEditRequest(creada.fecha(), creada.mesEjecucion(),
+                creada.semanaEjecucion(), creada.tipoMantenimiento(), creada.tipoActividad(), pintura.getId(),
+                null, creada.resultado(), creada.observaciones(), null, "Se cambia la actividad de la visita");
+
+        assertThrows(BadRequestException.class, () -> ejecucionUseCase.editarEjecucion(creada.id(), conPintura, usuario));
     }
 
     // ---------------------------------------------------------------------

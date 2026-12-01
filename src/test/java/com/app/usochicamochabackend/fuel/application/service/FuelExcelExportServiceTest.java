@@ -38,7 +38,7 @@ class FuelExcelExportServiceTest {
     private FuelExcelExportService fuelExcelExportService;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         fuelExcelExportService = new FuelExcelExportService(getRefuelingReportUseCase, getFuelDashboardUseCase);
     }
 
@@ -63,12 +63,14 @@ class FuelExcelExportServiceTest {
         when(getRefuelingReportUseCase.obtenerReporte(any(), any(), any(), any())).thenReturn(List.of());
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Workbook workbook = leer(excel);
-        assertEquals(2, workbook.getNumberOfSheets());
+        // Portada "Resumen" (estilo común) + las dos hojas de datos.
+        assertEquals(3, workbook.getNumberOfSheets());
+        assertNotNull(workbook.getSheet("Resumen"));
         assertNotNull(workbook.getSheet("Tanqueos"));
-        assertNotNull(workbook.getSheet("Proyección Presupuestal"));
+        assertNotNull(workbook.getSheet("Proyección presupuestal"));
     }
 
     @Test
@@ -77,11 +79,13 @@ class FuelExcelExportServiceTest {
                 .thenReturn(List.of(tanqueo(1L, false, false), tanqueo(2L, false, false), tanqueo(3L, false, false)));
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
-        // fila 0 = encabezado, filas 1..3 = datos -> última fila con datos es índice 3
-        assertEquals(3, sheet.getLastRowNum());
+        // filas 0-1 = título y periodo, 3 = encabezado, 4..6 = datos, 7 = totales
+        assertEquals("Fecha", sheet.getRow(3).getCell(0).getStringCellValue());
+        assertEquals("Total", sheet.getRow(7).getCell(0).getStringCellValue());
+        assertEquals(7, sheet.getLastRowNum());
     }
 
     @Test
@@ -90,11 +94,11 @@ class FuelExcelExportServiceTest {
                 .thenReturn(List.of(tanqueo(1L, true, false), tanqueo(2L, false, true)));
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
-        Row filaConDiscrepancia = sheet.getRow(1);
-        Row filaConCapacidadExcedida = sheet.getRow(2);
+        Row filaConDiscrepancia = sheet.getRow(4);
+        Row filaConCapacidadExcedida = sheet.getRow(5);
 
         assertEquals("Sí", filaConDiscrepancia.getCell(9).getStringCellValue());
         assertEquals("No", filaConDiscrepancia.getCell(10).getStringCellValue());
@@ -114,18 +118,27 @@ class FuelExcelExportServiceTest {
                 new FuelBudgetProjectionRow(LocalDate.of(2026, 9, 1), new BigDecimal("300000"), true)
         ));
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
-        Sheet sheet = leer(excel).getSheet("Proyección Presupuestal");
-        Row historica = sheet.getRow(1);
-        Row proyectada = sheet.getRow(2);
+        Sheet sheet = leer(excel).getSheet("Proyección presupuestal");
+        Row historica = sheet.getRow(4);
+        Row proyectada = sheet.getRow(5);
 
-        assertEquals("2026-07", historica.getCell(0).getStringCellValue());
+        assertEquals("Julio 2026", historica.getCell(0).getStringCellValue());
         assertEquals(200000.0, historica.getCell(1).getNumericCellValue(), 0.01);
         assertEquals("Histórico", historica.getCell(2).getStringCellValue());
 
-        assertEquals("2026-09", proyectada.getCell(0).getStringCellValue());
+        assertEquals("Septiembre 2026", proyectada.getCell(0).getStringCellValue());
         assertEquals(300000.0, proyectada.getCell(1).getNumericCellValue(), 0.01);
         assertEquals("Proyectado", proyectada.getCell(2).getStringCellValue());
+    }
+
+    /** Por el motor único, como la web (GET /reportes/tanqueos). */
+    private byte[] exportar(String tipo, String area, LocalDate desde, LocalDate hasta) throws java.io.IOException {
+        java.util.Map<String, String> filtros = new java.util.HashMap<>();
+        filtros.put("tipo", tipo);
+        filtros.put("area", area);
+        return com.app.usochicamochabackend.common.excel.reporte.MotorReportes.generar(fuelExcelExportService,
+                com.app.usochicamochabackend.common.excel.reporte.PeticionReporte.de(desde, hasta, filtros, "test")).contenido();
     }
 }

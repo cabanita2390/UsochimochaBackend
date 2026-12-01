@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.port;
 
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.ActividadRequest;
 import com.app.usochicamochabackend.substation.application.dto.ActividadResponse;
@@ -15,6 +16,11 @@ import java.util.List;
  * (solo ADMIN, ver SecurityConfig).
  */
 public interface SubstationCatalogAdminUseCase {
+
+    // ----- Disciplinas -----
+
+    /** Disciplinas con sus características, en su orden. Las leen la web y el móvil. */
+    List<DisciplinaResponse> listarDisciplinas();
 
     // ----- Estaciones -----
 
@@ -57,6 +63,13 @@ public interface SubstationCatalogAdminUseCase {
 
     /** Soft-delete: las visitas que ya lo marcaron lo conservan. */
     ItemCatalogoResponse cambiarEstadoConjunto(Long id, boolean activa, UserPrincipal usuario);
+
+    /**
+     * Lo que tiene adentro el conjunto, en orden. Reemplaza la lista: lo que no venga se quita del
+     * conjunto (sin borrarlo). Un nombre nuevo se reutiliza si ya existe escrito igual.
+     */
+    ItemCatalogoResponse guardarElementosConjunto(Long id,
+            com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest request, UserPrincipal usuario);
 
     List<ItemCatalogoResponse> listarElementos(String disciplina, boolean incluirInactivas);
 

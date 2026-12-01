@@ -1,0 +1,563 @@
+package com.app.usochicamochabackend.substation.application.service;
+
+import com.app.usochicamochabackend.exception.ResourceNotFoundException;
+import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
+import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoFila;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoResponse;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCambio;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
+import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
+import com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase;
+import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.HallazgoSeguimientoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenTrabajoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionElementoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.HallazgoSeguimientoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.OrdenTrabajoRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/**
+ * Hoja de vida (V55): se arma con lo que guardan las visitas del móvil (elementos marcados por equipo,
+ * repuestos y horas) más los hallazgos y órdenes. Nada se guarda aparte: siempre cuadra con las visitas.
+ */
+@Service
+@RequiredArgsConstructor
+public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
+
+    private static final DateTimeFormatter DD_MM_YYYY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final int LARGO_FRASE = 140;
+
+    private final EquipoRepository equipoRepository;
+    private final EstacionRepository estacionRepository;
+    private final EjecucionElementoRepository ejecucionElementoRepository;
+    private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
+    private final LecturaHorasRepository lecturaHorasRepository;
+    private final HallazgoSeguimientoRepository hallazgoSeguimientoRepository;
+    private final OrdenTrabajoRepository ordenTrabajoRepository;
+    private final CatalogoEquipos catalogoEquipos;
+    private final CatalogoElementos catalogoElementos;
+    private final CatalogoRepuestos catalogoRepuestos;
+    private final CalendarioMantenimiento calendario;
+
+    // ---------------------------------------------------------------------
+    // Estación
+    // ---------------------------------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    public HojaVidaEstacionResponse hojaVidaEstacion(Long estacionId, String disciplina, Integer anio) {
+        EstacionEntity estacion = estacionRepository.findById(estacionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Estación no encontrada: " + estacionId));
+        int año = anio != null ? anio : calendario.anioActual();
+        List<EquipoEntity> equipos = equipoRepository.deEstacion(estacionId, false).stream()
+                .filter(e -> deDisciplina(e, disciplina))
+                .toList();
+        Tabla t = tabla(equipos, cargar(equipos, disciplina, false), año);
+        return new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año, t.cifras(), t.filas());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<HojaVidaResumenEstacion> resumenEstaciones(String disciplina, Integer anio) {
+        int año = anio != null ? anio : calendario.anioActual();
+        List<EquipoEntity> equipos = equipoRepository.activosDeDisciplina(disciplina);
+        // Una sola carga para todas las estaciones; después se reparte por estación.
+        Datos datos = cargar(equipos, disciplina, false);
+        Map<Long, List<EquipoEntity>> porEstacion = equipos.stream()
+                .collect(Collectors.groupingBy(e -> e.getEstacion().getId(), LinkedHashMap::new, Collectors.toList()));
+        return porEstacion.values().stream()
+                .map(grupo -> {
+                    EstacionEntity estacion = grupo.get(0).getEstacion();
+                    Tabla t = tabla(grupo, datos, año);
+                    int atencion = (int) t.filas().stream().filter(f -> prioridad(f.estado()) <= 1).count();
+                    int sinVisitas = (int) t.filas().stream().filter(f -> f.visitasAnio() == 0).count();
+                    return new HojaVidaResumenEstacion(estacion.getId(), estacion.getNombre(), t.cifras(), atencion, sinVisitas);
+                })
+                .sorted(Comparator.comparing(HojaVidaResumenEstacion::estacionNombre, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    private record Tabla(List<HojaVidaEquipoFila> filas, HojaVidaEstacionResponse.Cifras cifras) {
+    }
+
+    /** Filas de equipos (lo que necesita atención primero) y cifras de un grupo de equipos de una estación. */
+    private Tabla tabla(List<EquipoEntity> equipos, Datos datos, int año) {
+        List<HojaVidaEquipoFila> filas = new ArrayList<>();
+        Set<Long> visitasAnio = new LinkedHashSet<>();
+        LocalDate ultimaVisita = null;
+        for (EquipoEntity e : equipos) {
+            Resumen r = resumen(e, datos, año);
+            filas.add(new HojaVidaEquipoFila(e.getId(), e.getNombre(), e.getConjunto().getId(), e.getConjunto().getNombre(),
+                    e.getDisciplinas().size() > 1, r.estado(), r.ultimaVisita(), r.visitasAnio().size(), r.proximo(),
+                    r.horas()));
+            visitasAnio.addAll(r.visitasAnio());
+            if (r.ultimaVisita() != null && (ultimaVisita == null || r.ultimaVisita().isAfter(ultimaVisita))) {
+                ultimaVisita = r.ultimaVisita();
+            }
+        }
+        // Lo que necesita atención primero; después por conjunto y nombre (como en Configuración).
+        filas.sort(Comparator.comparingInt((HojaVidaEquipoFila f) -> prioridad(f.estado()))
+                .thenComparing(HojaVidaEquipoFila::conjuntoNombre)
+                .thenComparing(HojaVidaEquipoFila::nombre));
+        var cifras = new HojaVidaEstacionResponse.Cifras(
+                filas.size(),
+                (int) filas.stream().filter(HojaVidaEquipoFila::compartido).count(),
+                visitasAnio.size(),
+                ultimaVisita,
+                (int) filas.stream().filter(f -> HojaVidaEquipoFila.HALLAZGO_ABIERTO.equals(f.estado())).count(),
+                (int) filas.stream().filter(f -> f.proximoCambio() != null && f.proximoCambio().vencido()).count(),
+                (int) filas.stream().filter(f -> f.proximoCambio() != null && f.proximoCambio().esteMes()).count());
+        return new Tabla(filas, cifras);
+    }
+
+    // ---------------------------------------------------------------------
+    // Equipo
+    // ---------------------------------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    public HojaVidaEquipoResponse hojaVidaEquipo(Long equipoId, String disciplina, Integer anio) {
+        EquipoEntity equipo = buscarEquipo(equipoId);
+        int año = anio != null ? anio : calendario.anioActual();
+        Datos datos = cargar(List.of(equipo), disciplina, false);
+        Resumen r = resumen(equipo, datos, año);
+        EquipoResponse ficha = catalogoEquipos.conUltimaLectura(List.of(equipo)).get(0);
+
+        List<String> atencion = new ArrayList<>();
+        for (EjecucionEntity v : r.hallazgosAbiertos()) {
+            OrdenTrabajoEntity orden = datos.ordenes().get(v.getId());
+            atencion.add("Hallazgo abierto desde el " + v.getFecha().format(DD_MM_YYYY)
+                    + dondeYQue(v, problemasDe(v, equipo, datos)) + " " + textoOrden(orden));
+        }
+        for (EjecucionRepuestoEntity rep : r.vigentes()) {
+            String estado = estadoRepuesto(rep, r.horas());
+            if ("VENCIDO".equals(estado)) {
+                atencion.add("«" + rep.getRepuestoNombre() + "» (" + rep.getElemento().getNombre() + ") "
+                        + (rep.getProximoCambioFecha() != null
+                                ? "tocaba cambiarlo el " + rep.getProximoCambioFecha().format(DD_MM_YYYY)
+                                : "tocaba cambiarlo al llegar a " + miles(rep.getProximoCambioHoras()) + " horas (lleva " + miles(r.horas()) + ")")
+                        + vidaUtilEntreParentesis(rep) + ".");
+            } else if ("ESTE_MES".equals(estado)) {
+                atencion.add("«" + rep.getRepuestoNombre() + "» (" + rep.getElemento().getNombre() + ") toca cambiarlo el "
+                        + rep.getProximoCambioFecha().format(DD_MM_YYYY) + ".");
+            }
+        }
+
+        // Elementos del conjunto (los vigentes en Configuración) más los que se marcaron y ya no están.
+        List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
+        List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
+        Map<Long, String> nombres = new LinkedHashMap<>();
+        catalogoElementos.elementosDe(equipo.getConjunto().getId())
+                .forEach((ElementoDeConjuntoResponse el) -> nombres.put(el.id(), el.nombre()));
+        Stream.concat(marcas.stream().map(EjecucionElementoEntity::getElemento),
+                        repuestos.stream().map(EjecucionRepuestoEntity::getElemento))
+                .forEach(el -> nombres.putIfAbsent(el.getId(), el.getNombre()));
+
+        List<HojaVidaEquipoResponse.Elemento> elementos = nombres.entrySet().stream()
+                .map(en -> elemento(en.getKey(), en.getValue(), marcas, repuestos, año,
+                        r.hallazgosAbiertos().stream().map(EjecucionEntity::getId).collect(Collectors.toSet())))
+                .toList();
+
+        Set<Long> vigentesIds = r.vigentes().stream().map(EjecucionRepuestoEntity::getId).collect(Collectors.toSet());
+        List<HojaVidaEquipoResponse.Repuesto> listaRepuestos = repuestos.stream()
+                .map(rep -> new HojaVidaEquipoResponse.Repuesto(rep.getEjecucion().getFecha(), rep.getEjecucion().getId(),
+                        origen(rep.getEjecucion()), rep.getRepuestoNombre(), rep.getElemento().getNombre(),
+                        HojaVidaVisita.cantidadTexto(rep.getCantidad(), rep.getUnidad()), vidaUtil(rep),
+                        rep.getProximoCambioFecha(), rep.getProximoCambioHoras(),
+                        vigentesIds.contains(rep.getId()) ? estadoRepuesto(rep, r.horas()) : "REEMPLAZADO",
+                        rep.getRepuesto() != null && Boolean.TRUE.equals(rep.getRepuesto().getProvisional())))
+                .toList();
+
+        return new HojaVidaEquipoResponse(ficha, r.estado(), atencion, r.ultimaVisita(), r.visitasAnio().size(),
+                r.hallazgosAbiertos().size(), r.proximo(), elementos, listaRepuestos);
+    }
+
+    private HojaVidaEquipoResponse.Elemento elemento(Long elementoId, String nombre, List<EjecucionElementoEntity> marcas,
+            List<EjecucionRepuestoEntity> repuestos, int año, Set<Long> visitasConHallazgoAbierto) {
+        List<EjecucionElementoEntity> suyas = marcas.stream().filter(m -> m.getElemento().getId().equals(elementoId)).toList();
+        List<EjecucionRepuestoEntity> susRepuestos = repuestos.stream()
+                .filter(r -> r.getElemento().getId().equals(elementoId)).toList();
+        // Una línea por visita: lo anotado y los repuestos de ese elemento en esa visita.
+        Map<Long, EjecucionEntity> visitas = new LinkedHashMap<>();
+        Stream.concat(suyas.stream().map(EjecucionElementoEntity::getEjecucion),
+                        susRepuestos.stream().map(EjecucionRepuestoEntity::getEjecucion))
+                .sorted(POR_FECHA_DESC)
+                .forEach(v -> visitas.putIfAbsent(v.getId(), v));
+        List<HojaVidaEquipoResponse.Historia> historia = visitas.values().stream()
+                .map(v -> new HojaVidaEquipoResponse.Historia(v.getFecha(), v.getId(), origen(v),
+                        suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
+                                .map(EjecucionElementoEntity::getDetalle).filter(Objects::nonNull).findFirst().orElse(null),
+                        unir(susRepuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
+                                .map(r -> r.getRepuestoNombre() + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad()))),
+                        responsable(v),
+                        suyas.stream().anyMatch(m -> m.getEjecucion().getId().equals(v.getId()) && Boolean.TRUE.equals(m.getConHallazgo())),
+                        suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
+                                .map(EjecucionElementoEntity::getHallazgoDetalle).filter(Objects::nonNull).findFirst().orElse(null)))
+                .toList();
+        boolean hallazgoAbierto = suyas.stream().anyMatch(m -> Boolean.TRUE.equals(m.getConHallazgo())
+                && visitasConHallazgoAbierto.contains(m.getEjecucion().getId()));
+        int veces = (int) suyas.stream().map(EjecucionElementoEntity::getEjecucion)
+                .filter(v -> v.getFecha().getYear() == año).map(EjecucionEntity::getId).distinct().count();
+        LocalDate ultima = suyas.stream().map(m -> m.getEjecucion().getFecha()).max(Comparator.naturalOrder()).orElse(null);
+        String nota = suyas.stream().sorted(Comparator.comparing(EjecucionElementoEntity::getEjecucion, POR_FECHA_DESC))
+                .map(EjecucionElementoEntity::getDetalle).filter(Objects::nonNull).findFirst().orElse(null);
+        String nombresRepuestos = unir(susRepuestos.stream().map(EjecucionRepuestoEntity::getRepuestoNombre).distinct());
+        return new HojaVidaEquipoResponse.Elemento(elementoId, nombre, veces, ultima, nota, nombresRepuestos, historia, hallazgoAbierto);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<HojaVidaVisitaResponse> visitasDeEquipo(Long equipoId, String disciplina, Integer anio, boolean soloHallazgo,
+            boolean incluirOtras, Pageable pageable) {
+        EquipoEntity equipo = buscarEquipo(equipoId);
+        Datos datos = cargar(List.of(equipo), disciplina, incluirOtras);
+        List<EjecucionEntity> visitas = datos.visitas().getOrDefault(equipo.getId(), List.of()).stream()
+                .filter(v -> anio == null || v.getFecha().getYear() == anio)
+                // «Solo con hallazgo»: los de este equipo (si el problema se señaló en otro, no cuenta aquí).
+                .filter(v -> !soloHallazgo || (!"CONFORME".equals(v.getResultado()) && problemaEn(v, equipo, datos)))
+                .sorted(POR_FECHA_DESC)
+                .toList();
+        List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
+        List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
+        List<LecturaHorasEntity> lecturas = datos.lecturas().getOrDefault(equipo.getId(), List.of());
+
+        int desde = (int) Math.min(pageable.getOffset(), visitas.size());
+        int hasta = Math.min(desde + pageable.getPageSize(), visitas.size());
+        List<HojaVidaVisitaResponse> pagina = visitas.subList(desde, hasta).stream().map(v -> new HojaVidaVisitaResponse(
+                v.getId(), v.getFecha(),
+                v.getOrden() != null && v.getOrden().getCreadoEn() != null
+                        && v.getOrden().getCreadoEn().toLocalDate().isBefore(v.getFecha())
+                        ? v.getOrden().getCreadoEn().toLocalDate() : v.getFecha(),
+                origen(v), v.getDisciplina().getCodigo(),
+                v.getActividad() != null ? v.getActividad().getNombre() : v.getDescripcionLibre(),
+                v.getTipoActividad(), v.getTipoMantenimiento(),
+                unir(marcas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
+                        .map(m -> m.getElemento().getNombre() + (m.getDetalle() != null ? " (" + m.getDetalle() + ")" : "")
+                                + (Boolean.TRUE.equals(m.getConHallazgo())
+                                        ? " · hallazgo" + (m.getHallazgoDetalle() != null ? ": " + m.getHallazgoDetalle() : "") : ""))),
+                v.getResultado(), v.getObservaciones(),
+                problemaEn(v, equipo, datos)
+                        ? textoSeguimiento(datos.seguimientos().get(v.getId()), datos.ordenes().get(v.getId()))
+                        : enOtroEquipo(v),
+                !problemaEn(v, equipo, datos),
+                unir(repuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
+                        // Cada repuesto con su próximo cambio entre paréntesis: «Rodamiento · 2 unidades (próximo a las 22.500 h)».
+                        .map(r -> r.getRepuestoNombre() + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad())
+                                + (r.getProximoCambioFecha() != null ? " (próximo " + r.getProximoCambioFecha().format(DD_MM_YYYY) + ")"
+                                        : r.getProximoCambioHoras() != null ? " (próximo a las " + miles(r.getProximoCambioHoras()) + " h)" : ""))),
+                lecturas.stream().filter(l -> l.getEjecucion().getId().equals(v.getId()))
+                        .map(LecturaHorasEntity::getHoras).findFirst().orElse(null),
+                lecturas.stream().anyMatch(l -> l.getEjecucion().getId().equals(v.getId()) && Boolean.TRUE.equals(l.getSospechosa())),
+                responsable(v)))
+                .toList();
+        return new PageImpl<>(pagina, pageable, visitas.size());
+    }
+
+    // ---------------------------------------------------------------------
+    // Cálculos
+    // ---------------------------------------------------------------------
+
+    /** Todo lo de esos equipos, cargado una vez por tipo (no una consulta por equipo). */
+    private record Datos(
+            Map<Long, List<EjecucionElementoEntity>> marcas,
+            Map<Long, List<EjecucionRepuestoEntity>> repuestos,
+            Map<Long, List<LecturaHorasEntity>> lecturas,
+            Map<Long, List<EjecucionEntity>> visitas,
+            Map<Long, HallazgoSeguimientoEntity> seguimientos,
+            Map<Long, OrdenTrabajoEntity> ordenes) {
+    }
+
+    private Datos cargar(List<EquipoEntity> equipos, String disciplina, boolean incluirOtras) {
+        List<Long> ids = equipos.stream().map(EquipoEntity::getId).toList();
+        if (ids.isEmpty()) {
+            return new Datos(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        }
+        java.util.function.Predicate<EjecucionEntity> deLaDisciplina =
+                v -> incluirOtras || disciplina == null || disciplina.equals(v.getDisciplina().getCodigo());
+        Map<Long, List<EjecucionElementoEntity>> marcas = ejecucionElementoRepository.deEquipos(ids).stream()
+                .filter(m -> deLaDisciplina.test(m.getEjecucion()))
+                .collect(Collectors.groupingBy(m -> m.getEquipo().getId()));
+        Map<Long, List<EjecucionRepuestoEntity>> repuestos = ejecucionRepuestoRepository.deEquipos(ids).stream()
+                .filter(r -> deLaDisciplina.test(r.getEjecucion()))
+                .collect(Collectors.groupingBy(r -> r.getEquipo().getId()));
+        Map<Long, List<LecturaHorasEntity>> lecturas = lecturaHorasRepository.deEquipos(ids).stream()
+                .collect(Collectors.groupingBy(l -> l.getEquipo().getId()));
+
+        // Visitas de cada equipo: las que le marcaron algo, le cambiaron un repuesto o le leyeron horas.
+        Map<Long, Map<Long, EjecucionEntity>> porEquipo = new HashMap<>();
+        marcas.forEach((eq, lista) -> lista.forEach(m -> agregar(porEquipo, eq, m.getEjecucion())));
+        repuestos.forEach((eq, lista) -> lista.forEach(r -> agregar(porEquipo, eq, r.getEjecucion())));
+        lecturas.forEach((eq, lista) -> lista.stream().filter(l -> deLaDisciplina.test(l.getEjecucion()))
+                .forEach(l -> agregar(porEquipo, eq, l.getEjecucion())));
+        Map<Long, List<EjecucionEntity>> visitas = porEquipo.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, en -> new ArrayList<>(en.getValue().values())));
+
+        List<Long> ejecucionIds = visitas.values().stream().flatMap(List::stream).map(EjecucionEntity::getId).distinct().toList();
+        Map<Long, HallazgoSeguimientoEntity> seguimientos = ejecucionIds.isEmpty() ? Map.of()
+                : hallazgoSeguimientoRepository.findByEjecucion_IdIn(ejecucionIds).stream()
+                        .filter(HallazgoSeguimientoEntity::getStatus)
+                        .collect(Collectors.toMap(s -> s.getEjecucion().getId(), Function.identity(), (a, b) -> a));
+        Map<Long, OrdenTrabajoEntity> ordenes = seguimientos.isEmpty() ? Map.of()
+                : ordenTrabajoRepository.vigentesDeHallazgos(List.copyOf(seguimientos.keySet())).stream()
+                        .collect(Collectors.toMap(o -> o.getEjecucionOrigen().getId(), Function.identity(), (a, b) -> a));
+        return new Datos(marcas, repuestos, lecturas, visitas, seguimientos, ordenes);
+    }
+
+    private static void agregar(Map<Long, Map<Long, EjecucionEntity>> porEquipo, Long equipoId, EjecucionEntity v) {
+        porEquipo.computeIfAbsent(equipoId, k -> new LinkedHashMap<>()).putIfAbsent(v.getId(), v);
+    }
+
+    /** Lo que se calcula de un equipo para la tabla, el modal y el Excel. */
+    private record Resumen(String estado, LocalDate ultimaVisita, Set<Long> visitasAnio, List<EjecucionEntity> hallazgosAbiertos,
+            List<EjecucionRepuestoEntity> vigentes, HojaVidaProximoCambio proximo, Integer horas) {
+    }
+
+    private Resumen resumen(EquipoEntity e, Datos datos, int año) {
+        List<EjecucionEntity> visitas = datos.visitas().getOrDefault(e.getId(), List.of());
+        LocalDate ultimaVisita = visitas.stream().map(EjecucionEntity::getFecha).max(Comparator.naturalOrder()).orElse(null);
+        Set<Long> delAnio = visitas.stream().filter(v -> v.getFecha().getYear() == año).map(EjecucionEntity::getId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        List<EjecucionEntity> abiertos = visitas.stream()
+                .filter(v -> {
+                    HallazgoSeguimientoEntity s = datos.seguimientos().get(v.getId());
+                    return s != null && !"RESUELTO".equals(s.getEstado()) && problemaEn(v, e, datos);
+                })
+                .sorted(POR_FECHA_DESC)
+                .toList();
+        List<LecturaHorasEntity> lecturas = datos.lecturas().getOrDefault(e.getId(), List.of());
+        Integer horas = lecturas.isEmpty() ? null : lecturas.get(0).getHoras();
+
+        // El último cambio de cada repuesto es el que manda; los anteriores ya se reemplazaron.
+        Map<String, EjecucionRepuestoEntity> vigentes = new LinkedHashMap<>();
+        for (EjecucionRepuestoEntity r : datos.repuestos().getOrDefault(e.getId(), List.of())) {
+            vigentes.putIfAbsent(claveRepuesto(r), r);
+        }
+        HojaVidaProximoCambio proximo = vigentes.values().stream()
+                .filter(r -> r.getProximoCambioFecha() != null || r.getProximoCambioHoras() != null)
+                .sorted(Comparator.comparingInt((EjecucionRepuestoEntity r) -> prioridadRepuesto(estadoRepuesto(r, horas)))
+                        .thenComparing(EjecucionRepuestoEntity::getProximoCambioFecha, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(EjecucionRepuestoEntity::getProximoCambioHoras, Comparator.nullsLast(Comparator.naturalOrder())))
+                .findFirst()
+                .map(r -> {
+                    String estado = estadoRepuesto(r, horas);
+                    return new HojaVidaProximoCambio(r.getRepuestoNombre(), r.getElemento().getNombre(),
+                            r.getProximoCambioFecha(), r.getProximoCambioHoras(), "VENCIDO".equals(estado), "ESTE_MES".equals(estado));
+                })
+                .orElse(null);
+
+        String estado = !abiertos.isEmpty() ? HojaVidaEquipoFila.HALLAZGO_ABIERTO
+                : proximo != null && (proximo.vencido() || proximo.esteMes()) ? HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR
+                : delAnio.isEmpty() ? HojaVidaEquipoFila.SIN_VISITAS
+                : HojaVidaEquipoFila.SIN_NOVEDAD;
+        return new Resumen(estado, ultimaVisita, delAnio, abiertos, new ArrayList<>(vigentes.values()), proximo, horas);
+    }
+
+    /**
+     * ¿El hallazgo de esta visita es de este equipo? Si el operario señaló dónde está el problema (V57),
+     * solo de los equipos señalados; si no lo señaló (visitas anteriores), de todos los que tocó.
+     */
+    private static boolean problemaEn(EjecucionEntity v, EquipoEntity e, Datos datos) {
+        boolean señalado = v.getElementos().stream().anyMatch(m -> Boolean.TRUE.equals(m.getConHallazgo()));
+        return !señalado || !problemasDe(v, e, datos).isEmpty();
+    }
+
+    /** «Hallazgo en otro equipo: Motor eléctrico 4»: la visita tuvo hallazgo, pero no en este equipo. */
+    private static String enOtroEquipo(EjecucionEntity v) {
+        String donde = unir(v.getElementos().stream()
+                .filter(m -> Boolean.TRUE.equals(m.getConHallazgo()))
+                .map(m -> m.getEquipo() != null ? m.getEquipo().getNombre() : m.getConjunto().getNombre())
+                .distinct());
+        return "Hallazgo en otro equipo" + (donde != null ? ": " + donde : "");
+    }
+
+    /** Los elementos de este equipo donde se señaló el problema de la visita. */
+    private static List<EjecucionElementoEntity> problemasDe(EjecucionEntity v, EquipoEntity e, Datos datos) {
+        return datos.marcas().getOrDefault(e.getId(), List.of()).stream()
+                .filter(m -> m.getEjecucion().getId().equals(v.getId()) && Boolean.TRUE.equals(m.getConHallazgo()))
+                .toList();
+    }
+
+    /** «en «Borneras de potencia»: borne T2 recalentado» o «: <observaciones>» si no se señaló el elemento. */
+    private static String dondeYQue(EjecucionEntity v, List<EjecucionElementoEntity> problemas) {
+        if (problemas.isEmpty()) {
+            return ": " + frase(v.getObservaciones());
+        }
+        String donde = problemas.stream().map(m -> "«" + m.getElemento().getNombre() + "»").distinct()
+                .collect(Collectors.joining(" y "));
+        String que = problemas.stream().map(EjecucionElementoEntity::getHallazgoDetalle).filter(Objects::nonNull)
+                .collect(Collectors.joining("; "));
+        return " en " + donde + ": " + (que.isBlank() ? frase(v.getObservaciones()) : frase(que));
+    }
+
+    /** El mismo repuesto del mismo elemento: por catálogo, o por nombre si fue «Se cambió completo». */
+    private static String claveRepuesto(EjecucionRepuestoEntity r) {
+        return r.getElemento().getId() + ":" + (r.getRepuesto() != null ? "r" + r.getRepuesto().getId()
+                : "n" + SubstationCatalogAdminService.claveNombre(r.getRepuestoNombre()));
+    }
+
+    /** VENCIDO, ESTE_MES, AL_DIA o SIN_FECHA según el próximo cambio guardado y las horas actuales. */
+    private String estadoRepuesto(EjecucionRepuestoEntity r, Integer horasActuales) {
+        LocalDate hoy = calendario.hoy();
+        if (r.getProximoCambioFecha() != null) {
+            if (!r.getProximoCambioFecha().isAfter(hoy)) {
+                return "VENCIDO";
+            }
+            return r.getProximoCambioFecha().getYear() == hoy.getYear()
+                    && r.getProximoCambioFecha().getMonth() == hoy.getMonth() ? "ESTE_MES" : "AL_DIA";
+        }
+        if (r.getProximoCambioHoras() != null) {
+            return horasActuales != null && horasActuales >= r.getProximoCambioHoras() ? "VENCIDO" : "AL_DIA";
+        }
+        return "SIN_FECHA";
+    }
+
+    private static int prioridadRepuesto(String estado) {
+        return switch (estado) {
+            case "VENCIDO" -> 0;
+            case "ESTE_MES" -> 1;
+            case "AL_DIA" -> 2;
+            default -> 3;
+        };
+    }
+
+    private static int prioridad(String estado) {
+        return switch (estado) {
+            case HojaVidaEquipoFila.HALLAZGO_ABIERTO -> 0;
+            case HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR -> 1;
+            case HojaVidaEquipoFila.SIN_VISITAS -> 2;
+            default -> 3;
+        };
+    }
+
+    private static final Comparator<EjecucionEntity> POR_FECHA_DESC =
+            Comparator.comparing(EjecucionEntity::getFecha).thenComparing(EjecucionEntity::getId).reversed();
+
+    // ---------------------------------------------------------------------
+    // Textos (los mismos en la web y en el Excel)
+    // ---------------------------------------------------------------------
+
+    /** «Cronograma», «Imprevisto» u «Orden OT-EB-00231». */
+    static String origen(EjecucionEntity v) {
+        if (v.getOrden() != null) {
+            return "Orden " + v.getOrden().getConsecutivo();
+        }
+        return v.getProgramacion() != null ? "Cronograma" : "Imprevisto";
+    }
+
+    static String responsable(EjecucionEntity v) {
+        var u = v.getUsuario();
+        return u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername();
+    }
+
+    private static String textoOrden(OrdenTrabajoEntity orden) {
+        if (orden == null) {
+            return "Sin orden de trabajo.";
+        }
+        String estado = switch (orden.getEstado()) {
+            case OrdenTrabajoEntity.ASIGNADA -> orden.getAsignadoA() != null
+                    ? "asignada a " + nombre(orden.getAsignadoA().getFullName(), orden.getAsignadoA().getUsername())
+                    : "asignada a cualquier operario";
+            case OrdenTrabajoEntity.POR_VERIFICAR -> "por verificar";
+            case OrdenTrabajoEntity.CERRADA -> "cerrada";
+            default -> orden.getEstado().toLowerCase().replace('_', ' ');
+        };
+        return "Orden " + orden.getConsecutivo() + " " + estado + ".";
+    }
+
+    private static String textoSeguimiento(HallazgoSeguimientoEntity s, OrdenTrabajoEntity orden) {
+        if (s == null) {
+            return null;
+        }
+        String base = "RESUELTO".equals(s.getEstado()) ? "Hallazgo cerrado" : "Hallazgo abierto";
+        return orden == null ? base : base + " · " + textoOrden(orden).replace(".", "");
+    }
+
+    /** «6 meses», «2 años», «2.000 horas»: la del repuesto, o la del elemento si fue «Se cambió completo» (V58). */
+    private String vidaUtil(EjecucionRepuestoEntity r) {
+        CatalogoRepuestos.Vida vida = catalogoRepuestos.vidaDe(r);
+        if (vida.meses() != null) {
+            int m = vida.meses();
+            return m % 12 == 0 ? (m / 12) + (m == 12 ? " año" : " años") : m + (m == 1 ? " mes" : " meses");
+        }
+        return vida.horas() != null ? miles(vida.horas()) + " horas" : null;
+    }
+
+    /** «22.500» (separador de miles, como la web y el móvil). */
+    static String miles(Integer n) {
+        return n == null ? "—" : String.format(java.util.Locale.forLanguageTag("es-CO"), "%,d", n);
+    }
+
+    private String vidaUtilEntreParentesis(EjecucionRepuestoEntity r) {
+        String vida = vidaUtil(r);
+        return vida == null ? "" : " (se cambia cada " + vida + ")";
+    }
+
+    private static String frase(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return "sin observaciones.";
+        }
+        String limpio = texto.trim().replaceAll("\\s+", " ");
+        if (limpio.length() > LARGO_FRASE) {
+            limpio = limpio.substring(0, LARGO_FRASE).trim() + "…";
+        }
+        return limpio.endsWith(".") || limpio.endsWith("…") ? limpio : limpio + ".";
+    }
+
+    private static String nombre(String completo, String usuario) {
+        return completo != null && !completo.isBlank() ? completo : usuario;
+    }
+
+    private static String unir(Stream<String> textos) {
+        String unido = textos.filter(Objects::nonNull).distinct().collect(Collectors.joining(", "));
+        return unido.isEmpty() ? null : unido;
+    }
+
+    private static boolean deDisciplina(EquipoEntity e, String disciplina) {
+        return disciplina == null || e.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).anyMatch(disciplina::equals);
+    }
+
+    private EquipoEntity buscarEquipo(Long id) {
+        return equipoRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Equipo no encontrado: " + id));
+    }
+
+    /** Para el Excel: las hojas de vida de los equipos de una estación (o de uno), en el orden de la tabla. */
+    @Transactional(readOnly = true)
+    public List<HojaVidaEquipoResponse> hojasDeVida(Long estacionId, String disciplina, Integer anio, Long equipoId) {
+        Collection<Long> ids = equipoId != null ? List.of(equipoId)
+                : hojaVidaEstacion(estacionId, disciplina, anio).equipos().stream().map(HojaVidaEquipoFila::equipoId).toList();
+        return ids.stream().map(id -> hojaVidaEquipo(id, disciplina, anio)).toList();
+    }
+}

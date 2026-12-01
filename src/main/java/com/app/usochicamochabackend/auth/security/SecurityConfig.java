@@ -101,8 +101,10 @@ public class SecurityConfig {
                     // 4b. Subestaciones (mantenimiento Civil/Eléctrico/Electromecánico)
                     // Lecturas del móvil (el OPERARIO solo usa la app; ver ApiService.kt del móvil).
                     http.requestMatchers(HttpMethod.GET,
+                            "/api/v1/substation/disciplinas",
                             "/api/v1/substation/estaciones", "/api/v1/substation/actividades",
                             "/api/v1/substation/conjuntos", "/api/v1/substation/elementos",
+                            "/api/v1/substation/equipos",
                             "/api/v1/substation/observaciones/frecuentes", "/api/v1/substation/programacion",
                             "/api/v1/substation/indicadores/cumplimiento",
                             "/api/v1/substation/ejecuciones", "/api/v1/substation/ejecuciones/*",
@@ -192,6 +194,8 @@ public class SecurityConfig {
                     http.requestMatchers("/api/v1/tire/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
 
                     // Cualquier otra petición: solo ADMIN
+                    // Descargas a Excel: el motor revisa el rol de cada reporte (403 si no le toca).
+                    http.requestMatchers(HttpMethod.GET, "/api/v1/reportes", "/api/v1/reportes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.anyRequest().hasRole("ADMIN");
                 })
                 .exceptionHandling(ex -> ex
@@ -221,6 +225,8 @@ public class SecurityConfig {
         configuration.addAllowedHeader("*");
         configuration.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         configuration.setAllowCredentials(true);
+        // La web lee el nombre del archivo que pone el motor de reportes a Excel.
+        configuration.setExposedHeaders(List.of("Content-Disposition"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);

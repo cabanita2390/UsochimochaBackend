@@ -13,8 +13,10 @@ import com.app.usochicamochabackend.substation.application.port.SubstationIndica
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEdicionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EvidenciaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
@@ -23,6 +25,7 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenEvento
 import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenTrabajoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.CumplimientoViewRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ElementoRepository;
@@ -57,6 +60,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -90,6 +94,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private final SubstationEventosPort eventos;
     private final ConjuntoRepository conjuntoRepository;
     private final ElementoRepository elementoRepository;
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final CatalogoElementos catalogoElementos;
+    private final CatalogoEquipos catalogoEquipos;
+    private final HojaVidaVisita hojaVidaVisita;
 
     // NO_PROGRAMADO en tipoMantenimiento / tipoActividad es obsoleto: si un trabajo estaba en el
     // cronograma lo dice esProgramada (registro desde una cita), y la web y el móvil ya no lo
@@ -100,23 +108,11 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private static final Set<String> RESULTADO_VALIDOS =
             Set.of("CONFORME", "CON_HALLAZGOS", "REQUIERE_INTERVENCION");
 
-    /** Valores que acepta cada disciplina según su formulario. */
-    private record ReglasDisciplina(Set<String> tiposActividad, Set<String> motivosNoCatalogado) {
-    }
-
-    // Civil y Eléctrico piden lo mismo en el formulario (Inspección / Mantenimiento / No programado).
-    private static final ReglasDisciplina REGLAS_FORMULARIO =
-            new ReglasDisciplina(Set.of("INSPECCION", "MANTENIMIENTO", "NO_PROGRAMADO"), Set.of("NO_PROGRAMADO"));
-    // Disciplinas sin formulario definido todavía (Electromecánico): lo amplio de V34, incluido OTRO.
-    private static final ReglasDisciplina REGLAS_POR_DEFECTO = new ReglasDisciplina(
-            Set.of("INSPECCION", "MANTENIMIENTO", "NO_PROGRAMADO", "OTRO"), Set.of("NO_PROGRAMADO", "OTRO"));
-    private static final Map<String, ReglasDisciplina> REGLAS_POR_DISCIPLINA =
-            Map.of("CIVIL", REGLAS_FORMULARIO, "ELECTRICO", REGLAS_FORMULARIO);
-
-    private static ReglasDisciplina reglas(String disciplina) {
-        return disciplina == null ? REGLAS_POR_DEFECTO
-                : REGLAS_POR_DISCIPLINA.getOrDefault(disciplina, REGLAS_POR_DEFECTO);
-    }
+    // Los formularios de todas las disciplinas piden lo mismo (Inspección / Mantenimiento / No
+    // programado). OTRO (V34) ya no se acepta en ninguna: se quitó "Otros" (D9 de Electromecánico).
+    // Lo que sí cambia por disciplina (conjuntos, elementos, equipos, controles) está en mant_disciplina.
+    private static final Set<String> TIPO_ACTIVIDAD_VALIDOS = Set.of("INSPECCION", "MANTENIMIENTO", "NO_PROGRAMADO");
+    private static final Set<String> MOTIVO_NO_CATALOGADO_VALIDOS = Set.of("NO_PROGRAMADO");
 
     /** Tope de los textos "Otros" (columna VARCHAR(200)). */
     static final int LARGO_MAXIMO_OTRO = 200;
@@ -161,9 +157,22 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         ActividadEntity actividad = null;
         ProgramacionEntity programacion = null;
+        String motivoNoCatalogado = request.motivoNoCatalogado();
+        String descripcionLibre = request.descripcionLibre();
         if (request.actividadId() != null) {
             actividad = actividadRepository.findById(request.actividadId())
                     .orElseThrow(() -> new ResourceNotFoundException("Actividad no encontrada: id=" + request.actividadId()));
+            // Una actividad de otra disciplina descuadra los indicadores por disciplina. Rechazarla
+            // dejaría al móvil reintentando para siempre (catálogo viejo, sin señal): la visita se
+            // guarda como un trabajo no programado, con el nombre de la actividad como descripción.
+            if (!actividad.getDisciplina().getId().equals(disciplina.getId())) {
+                log.warn("Visita {} de {} con la actividad {} ({}) de otra disciplina: se guarda como no programada",
+                        request.uuidCliente(), disciplina.getCodigo(), actividad.getId(),
+                        actividad.getDisciplina().getCodigo());
+                motivoNoCatalogado = "NO_PROGRAMADO";
+                descripcionLibre = actividad.getNombre();
+                actividad = null;
+            }
         }
         if (request.programacionId() != null && orden == null) {
             programacion = programacionRepository.findById(request.programacionId())
@@ -187,6 +196,15 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         UserEntity usuarioEntity = userRepositoryJpa.getUserEntityById(usuario.id());
 
+        // Qué se intervino: conjuntos y, dentro de cada uno, sus elementos. Desde el móvil nunca se
+        // rechaza (pudo registrarse sin señal con un catálogo viejo): lo que no cuadra se guarda igual.
+        Set<ConjuntoEntity> conjuntos = conjuntosDe(request.conjuntoIds(), disciplina, false);
+        List<Marca> marcas = soloConHallazgo(marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(),
+                request.elementoIds(), conjuntos, disciplina, estacion, false, List.of()), request.resultado());
+        if (conjuntoObligatorio(disciplina) && conjuntos.isEmpty() && textoOtro(request.conjuntoOtro()) == null) {
+            log.warn("Visita {} de {} sin conjunto: se guarda igual", request.uuidCliente(), disciplina.getCodigo());
+        }
+
         EjecucionEntity entity = EjecucionEntity.builder()
                 .fecha(request.fecha())
                 .mesEjecucion(request.mesEjecucion())
@@ -199,17 +217,25 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .actividad(actividad)
                 .programacion(programacion)
                 .esProgramada(programacion != null)
-                .motivoNoCatalogado(actividad == null ? request.motivoNoCatalogado() : null)
+                .motivoNoCatalogado(actividad == null ? motivoNoCatalogado : null)
                 .resultado(request.resultado())
                 .observaciones(request.observaciones())
-                .descripcionLibre(actividad == null ? request.descripcionLibre() : null)
+                .descripcionLibre(actividad == null ? descripcionLibre : null)
                 .uuidCliente(request.uuidCliente())
                 .orden(orden)
-                .conjuntos(conjuntosDe(request.conjuntoIds(), disciplina, false))
-                .elementos(elementosDe(request.elementoIds(), disciplina, false))
+                .conjuntos(conjuntos)
                 .conjuntoOtro(textoOtro(request.conjuntoOtro()))
                 .elementoOtro(textoOtro(request.elementoOtro()))
                 .build();
+        aplicarMarcas(entity, marcas);
+        // Hoja de vida: primero las horas (el próximo cambio por horas parte de ellas), luego los repuestos.
+        if (Boolean.TRUE.equals(disciplina.getUsaRepuestos())) {
+            hojaVidaVisita.aplicarLecturas(entity, request.lecturasHoras(), false);
+            hojaVidaVisita.aplicarRepuestos(entity, request.repuestos(), false);
+        } else if (request.repuestos() != null && !request.repuestos().isEmpty()) {
+            log.warn("Visita {} de {} con repuestos: la disciplina no los usa, se ignoran",
+                    request.uuidCliente(), disciplina.getCodigo());
+        }
 
         EjecucionEntity guardada = ejecucionRepository.save(entity);
         if (orden != null) {
@@ -267,8 +293,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             String tomada = "";
             if (orden.getAsignadoA() == null) {
                 orden.setAsignadoA(operario);
-                tomada = "Tomada por " + (operario.getFullName() != null && !operario.getFullName().isBlank()
-                        ? operario.getFullName() : operario.getUsername()) + ". ";
+                tomada = "Tomada por " + nombreDe(operario) + ". ";
+            } else if (!orden.getAsignadoA().getId().equals(operario.getId())) {
+                // Sin señal pudo hacerla otro (p. ej. se reasignó mientras tanto): se acepta, pero queda dicho.
+                tomada = "La hizo " + nombreDe(operario) + "; estaba asignada a " + nombreDe(orden.getAsignadoA()) + ". ";
             }
             orden.setEstado(OrdenTrabajoEntity.POR_VERIFICAR);
             orden.setEjecucionCierre(visita);
@@ -286,6 +314,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .orden(orden).tipo(tipo).comentario(comentario).ejecucion(visita).usuario(operario).creadoEn(ahora)
                 .build());
         eventos.ordenCambio(orden.getEstacion().getId(), orden.getId(), tipo);
+    }
+
+    private static String nombreDe(UserEntity u) {
+        return u.getFullName() != null && !u.getFullName().isBlank() ? u.getFullName() : u.getUsername();
     }
 
     @Override
@@ -408,6 +440,202 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 e -> e.getDisciplina().getId().equals(disciplina.getId()), "elemento", disciplina, estricto);
     }
 
+    /**
+     * Un elemento marcado en la visita, con su conjunto (null = "sin conjunto"), su texto y el equipo
+     * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
+     */
+    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
+            boolean conHallazgo, String hallazgoDetalle) {
+        Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
+            this(conjunto, elemento, detalle, equipo, false, null);
+        }
+
+        /** En una visita Conforme no hay problema que señalar. */
+        Marca sinHallazgo() {
+            return new Marca(conjunto, elemento, detalle, equipo, false, null);
+        }
+
+        String clave() {
+            return (conjunto != null ? conjunto.getId() : 0) + ":" + (equipo != null ? equipo.getId() : 0) + ":"
+                    + elemento.getId();
+        }
+
+        static Marca de(EjecucionElementoEntity fila) {
+            return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo(),
+                    Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle());
+        }
+    }
+
+    /** En una visita Conforme ningún elemento queda con hallazgo (V57). */
+    private static List<Marca> soloConHallazgo(List<Marca> marcas, String resultado) {
+        return "CONFORME".equals(resultado) ? marcas.stream().map(Marca::sinHallazgo).toList() : marcas;
+    }
+
+    private static boolean conjuntoObligatorio(DisciplinaEntity disciplina) {
+        return DisciplinaEntity.CONJUNTOS_OBLIGATORIO.equals(disciplina.getConjuntos());
+    }
+
+    /**
+     * Elementos marcados en la visita, cada uno dentro de su conjunto. {@code conjuntos} son los
+     * conjuntos marcados y puede crecer.
+     * <ul>
+     *   <li>Registro desde el móvil ({@code estricto = false}): nada se rechaza. Un elemento que ya no
+     *   existe o es de otra disciplina se ignora; uno cuyo conjunto no se marcó agrega ese conjunto;
+     *   uno cuyo conjunto no sirve queda "sin conjunto".</li>
+     *   <li>Edición ({@code estricto = true}): cualquiera de esos casos es un 400, y el elemento debe
+     *   pertenecer al conjunto (aunque después se haya quitado de él).</li>
+     * </ul>
+     * {@code elementoIdsSinConjunto} es lo que mandan los clientes anteriores al ajuste: conserva el
+     * conjunto que el elemento ya tenía en {@code anteriores}. Si viene junto con la lista nueva (el
+     * móvil al editar una visita vieja), son los elementos "sin conjunto" que esa visita conserva.
+     */
+    private List<Marca> marcasDeLaVisita(List<ElementoMarcadoRequest> marcados, List<ElementoOtroRequest> otros,
+            List<Long> elementoIdsSinConjunto, Set<ConjuntoEntity> conjuntos, DisciplinaEntity disciplina,
+            EstacionEntity estacion, boolean estricto, List<EjecucionElementoEntity> anteriores) {
+        Map<String, Marca> marcas = new LinkedHashMap<>();
+        boolean conConjunto = marcados != null || otros != null;
+
+        for (ElementoEntity e : elementosDe(elementoIdsSinConjunto, disciplina, estricto)) {
+            List<EjecucionElementoEntity> previos = anteriores.stream()
+                    .filter(a -> a.getElemento().getId().equals(e.getId()))
+                    // Junto con la lista nueva solo vienen los "sin conjunto" de una visita vieja.
+                    .filter(a -> !conConjunto || a.getConjunto() == null)
+                    .toList();
+            if (previos.isEmpty()) {
+                Marca m = new Marca(null, e, null, null);
+                marcas.put(m.clave(), m);
+            } else {
+                previos.forEach(a -> {
+                    Marca m = Marca.de(a);
+                    marcas.put(m.clave(), m);
+                });
+            }
+        }
+        if (!conConjunto) {
+            return new ArrayList<>(marcas.values());
+        }
+
+        for (ElementoMarcadoRequest r : marcados == null ? List.<ElementoMarcadoRequest>of() : marcados) {
+            if (r == null) {
+                continue;
+            }
+            ElementoEntity elemento = r.elementoId() == null ? null
+                    : elementoRepository.findById(r.elementoId())
+                            .filter(e -> e.getDisciplina().getId().equals(disciplina.getId()))
+                            .orElse(null);
+            if (elemento == null) {
+                if (estricto) {
+                    throw new BadRequestException("elemento inválido para disciplina " + disciplina.getCodigo()
+                            + ": id=" + r.elementoId());
+                }
+                log.warn("Elemento {} ignorado: no existe o no es de {}", r.elementoId(), disciplina.getCodigo());
+                continue;
+            }
+            ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
+            if (estricto && conjuntoElementoRepository
+                    .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId()).isEmpty()) {
+                throw new BadRequestException("\"" + elemento.getNombre() + "\" no es un elemento de \""
+                        + conjunto.getNombre() + "\"");
+            }
+            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
+            boolean conHallazgo = Boolean.TRUE.equals(r.conHallazgo());
+            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo,
+                    conHallazgo, conHallazgo ? textoDetalle(r.hallazgoDetalle()) : null);
+            marcas.put(m.clave(), m);
+        }
+
+        // "Otro": el texto pasa a ser un elemento de ese conjunto (provisional) y el siguiente ya lo encuentra.
+        for (ElementoOtroRequest r : otros == null ? List.<ElementoOtroRequest>of() : otros) {
+            String texto = r == null ? null : textoOtro(r.texto());
+            if (texto == null) {
+                continue;
+            }
+            ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
+            ElementoEntity elemento = catalogoElementos.elementoPorNombre(disciplina, texto, true);
+            if (conjunto != null) {
+                catalogoElementos.agregarAConjunto(conjunto, elemento, true);
+            }
+            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
+            Marca m = new Marca(conjunto, elemento, null, equipo);
+            marcas.putIfAbsent(m.clave(), m);
+        }
+        return new ArrayList<>(marcas.values());
+    }
+
+    /** El conjunto de un elemento marcado (ver {@link #marcasDeLaVisita}); null = "sin conjunto". */
+    private ConjuntoEntity conjuntoDeLaMarca(Long conjuntoId, Set<ConjuntoEntity> conjuntos,
+            DisciplinaEntity disciplina, boolean estricto) {
+        ConjuntoEntity conjunto = conjuntoId == null ? null
+                : conjuntos.stream().filter(c -> c.getId().equals(conjuntoId)).findFirst()
+                        .orElseGet(() -> conjuntoRepository.findById(conjuntoId)
+                                .filter(c -> c.getDisciplina().getId().equals(disciplina.getId()))
+                                .orElse(null));
+        if (estricto) {
+            if (conjunto == null) {
+                throw new BadRequestException("conjunto inválido para disciplina " + disciplina.getCodigo()
+                        + ": id=" + conjuntoId);
+            }
+            if (!conjuntos.contains(conjunto)) {
+                throw new BadRequestException("Para marcar sus elementos hay que marcar el conjunto \""
+                        + conjunto.getNombre() + "\"");
+            }
+        } else if (conjunto != null) {
+            conjuntos.add(conjunto);
+        } else if (conjuntoId != null) {
+            log.warn("Conjunto {} ignorado: no existe o no es de {}", conjuntoId, disciplina.getCodigo());
+        }
+        return conjunto;
+    }
+
+    /**
+     * Deja en la visita exactamente {@code marcas}. Cambia la misma lista (no la reemplaza) y conserva
+     * las filas que siguen: borrar y volver a insertar la misma fila chocaría con el índice único,
+     * porque Hibernate inserta antes de borrar.
+     */
+    private static void aplicarMarcas(EjecucionEntity entity, List<Marca> marcas) {
+        Map<String, Marca> deseadas = new LinkedHashMap<>();
+        marcas.forEach(m -> deseadas.put(m.clave(), m));
+        List<EjecucionElementoEntity> filas = entity.getElementos();
+        filas.removeIf(f -> !deseadas.containsKey(Marca.de(f).clave()));
+        for (EjecucionElementoEntity f : filas) {
+            Marca m = deseadas.remove(Marca.de(f).clave());
+            f.setDetalle(m.detalle());
+            f.setConHallazgo(m.conHallazgo());
+            f.setHallazgoDetalle(m.hallazgoDetalle());
+        }
+        deseadas.values().forEach(m -> filas.add(EjecucionElementoEntity.builder()
+                .ejecucion(entity)
+                .conjunto(m.conjunto())
+                .elemento(m.elemento())
+                .detalle(m.detalle())
+                .equipo(m.equipo())
+                .conHallazgo(m.conHallazgo())
+                .hallazgoDetalle(m.hallazgoDetalle())
+                .build()));
+    }
+
+    /** "Transformador › Estado físico: con óxido, Motores › Motor 3 › Breaker" para el historial; null si no hay ninguno. */
+    private static String describir(List<Marca> marcas) {
+        return marcas.isEmpty() ? null : marcas.stream()
+                .map(m -> (m.conjunto() != null ? m.conjunto().getNombre() + " › " : "")
+                        + (m.equipo() != null && (m.conjunto() == null || !m.equipo().getNombre().equals(m.conjunto().getNombre()))
+                                ? m.equipo().getNombre() + " › " : "")
+                        + m.elemento().getNombre()
+                        + (m.detalle() != null ? ": " + m.detalle() : "")
+                        + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : ""))
+                .sorted()
+                .collect(Collectors.joining(", "));
+    }
+
+    /** Texto de un elemento que lo pide: sin espacios sobrantes, vacío → null, máximo 500. */
+    private static String textoDetalle(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        String limpio = texto.trim().replaceAll("\\s+", " ");
+        return limpio.length() > 500 ? limpio.substring(0, 500) : limpio;
+    }
+
     private static List<Long> idsSinNulos(List<Long> ids) {
         return ids == null ? List.of() : ids.stream().filter(Objects::nonNull).distinct().toList();
     }
@@ -423,6 +651,15 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             });
         }
         return validos;
+    }
+
+    /** Texto sin espacios sobrantes, vacío → null, recortado a {@code largo}. */
+    static String textoCorto(String texto, int largo) {
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        String limpio = texto.trim().replaceAll("\\s+", " ");
+        return limpio.length() > largo ? limpio.substring(0, largo) : limpio;
     }
 
     /** Texto de "Otros": sin espacios sobrantes, vacío → null, recortado al largo de la columna. */
@@ -491,8 +728,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         if (resultado == null || !RESULTADO_VALIDOS.contains(resultado)) {
             throw new BadRequestException("resultado inválido: " + resultado);
         }
-        ReglasDisciplina reglas = reglas(disciplina);
-        if (tipoActividad == null || !reglas.tiposActividad().contains(tipoActividad)) {
+        if (tipoActividad == null || !TIPO_ACTIVIDAD_VALIDOS.contains(tipoActividad)) {
             throw new BadRequestException(
                     "tipoActividad inválido para disciplina " + disciplina + ": " + tipoActividad);
         }
@@ -507,7 +743,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             if (motivoNoCatalogado == null) {
                 throw new BadRequestException("motivoNoCatalogado es obligatorio cuando actividadId es null.");
             }
-            if (!reglas.motivosNoCatalogado().contains(motivoNoCatalogado)) {
+            if (!MOTIVO_NO_CATALOGADO_VALIDOS.contains(motivoNoCatalogado)) {
                 throw new BadRequestException(
                         "motivoNoCatalogado inválido para disciplina " + disciplina + ": " + motivoNoCatalogado);
             }
@@ -559,26 +795,48 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         if (request.actividadId() != null) {
             actividad = actividadRepository.findById(request.actividadId())
                     .orElseThrow(() -> new ResourceNotFoundException("Actividad no encontrada: id=" + request.actividadId()));
+            // Solo al cambiarla: un registro viejo que ya la tiene se puede seguir corrigiendo.
+            if (!actividad.getId().equals(actividadActualId)
+                    && !actividad.getDisciplina().getId().equals(entity.getDisciplina().getId())) {
+                throw new BadRequestException("actividad inválida para disciplina " + disciplina + ": id="
+                        + actividad.getId() + " es de " + actividad.getDisciplina().getCodigo());
+            }
         }
 
         // null = el cliente no los envía (Civil, móvil anterior): se dejan como estaban.
         Set<ConjuntoEntity> conjuntos = request.conjuntoIds() == null ? entity.getConjuntos()
                 : conjuntosDe(request.conjuntoIds(), entity.getDisciplina(), true);
-        Set<ElementoEntity> elementos = request.elementoIds() == null ? entity.getElementos()
-                : elementosDe(request.elementoIds(), entity.getDisciplina(), true);
+        if (request.conjuntoIds() != null && conjuntoObligatorio(entity.getDisciplina()) && conjuntos.isEmpty()
+                && textoOtro(request.conjuntoOtro() != null ? request.conjuntoOtro() : entity.getConjuntoOtro()) == null) {
+            throw new BadRequestException("En " + disciplina + " hay que marcar al menos un conjunto");
+        }
+        conjuntos = new HashSet<>(conjuntos);
+        boolean tocaElementos = request.elementosMarcados() != null || request.elementosOtros() != null
+                || request.elementoIds() != null;
+        List<Marca> marcas = tocaElementos
+                ? marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(), request.elementoIds(),
+                        conjuntos, entity.getDisciplina(), entity.getEstacion(), true, entity.getElementos())
+                : entity.getElementos().stream().map(Marca::de).toList();
+        // Un conjunto que se quita se lleva sus elementos.
+        if (request.conjuntoIds() != null && !tocaElementos) {
+            Set<ConjuntoEntity> finales = conjuntos;
+            marcas = marcas.stream().filter(m -> m.conjunto() == null || finales.contains(m.conjunto())).toList();
+        }
+        marcas = soloConHallazgo(marcas, request.resultado());
         String conjuntoOtro = request.conjuntoOtro() == null ? entity.getConjuntoOtro() : textoOtro(request.conjuntoOtro());
         String elementoOtro = request.elementoOtro() == null ? entity.getElementoOtro() : textoOtro(request.elementoOtro());
 
         List<CambioCampo> cambios = calcularCambios(entity, request, actividad);
         agregarSiCambio(cambios, "conjuntos", nombres(entity.getConjuntos(), ConjuntoEntity::getNombre),
                 nombres(conjuntos, ConjuntoEntity::getNombre));
-        agregarSiCambio(cambios, "elementos", nombres(entity.getElementos(), ElementoEntity::getNombre),
-                nombres(elementos, ElementoEntity::getNombre));
+        agregarSiCambio(cambios, "elementos",
+                describir(entity.getElementos().stream().map(Marca::de).toList()),
+                describir(marcas));
         agregarSiCambio(cambios, "conjuntoOtro", entity.getConjuntoOtro(), conjuntoOtro);
         agregarSiCambio(cambios, "elementoOtro", entity.getElementoOtro(), elementoOtro);
-        if (cambios.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La edición no modifica ningún campo");
-        }
+        String repuestosAntes = HojaVidaVisita.describirRepuestos(entity.getRepuestos());
+        String horasAntes = HojaVidaVisita.describirLecturas(entity.getLecturasHoras());
+        LocalDate fechaAntes = entity.getFecha();
 
         String resultadoAnterior = entity.getResultado();
 
@@ -593,9 +851,29 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         entity.setObservaciones(request.observaciones());
         entity.setDescripcionLibre(actividad == null ? request.descripcionLibre() : null);
         entity.setConjuntos(new HashSet<>(conjuntos));
-        entity.setElementos(new HashSet<>(elementos));
+        aplicarMarcas(entity, marcas);
         entity.setConjuntoOtro(conjuntoOtro);
         entity.setElementoOtro(elementoOtro);
+
+        // Hoja de vida (null = el cliente no los envía: se dejan como estaban). Si la edición falla más
+        // abajo, la transacción se deshace y nada de esto queda.
+        if (Boolean.TRUE.equals(entity.getDisciplina().getUsaRepuestos())) {
+            if (request.lecturasHoras() != null) {
+                hojaVidaVisita.aplicarLecturas(entity, request.lecturasHoras(), true);
+            }
+            if (request.repuestos() != null) {
+                hojaVidaVisita.aplicarRepuestos(entity, request.repuestos(), true);
+            } else if (!fechaAntes.equals(entity.getFecha())) {
+                hojaVidaVisita.recalcularProximos(entity);
+            }
+        } else if (request.repuestos() != null && !request.repuestos().isEmpty()) {
+            throw new BadRequestException("En " + disciplina + " no se registran repuestos");
+        }
+        agregarSiCambio(cambios, "repuestos", repuestosAntes, HojaVidaVisita.describirRepuestos(entity.getRepuestos()));
+        agregarSiCambio(cambios, "horas", horasAntes, HojaVidaVisita.describirLecturas(entity.getLecturasHoras()));
+        if (cambios.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La edición no modifica ningún campo");
+        }
         ejecucionRepository.save(entity);
 
         UserEntity usuarioEntity = userRepositoryJpa.getUserEntityById(usuario.id());

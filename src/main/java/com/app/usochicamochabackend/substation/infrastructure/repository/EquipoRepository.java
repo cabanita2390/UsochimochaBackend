@@ -1,0 +1,58 @@
+package com.app.usochicamochabackend.substation.infrastructure.repository;
+
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
+
+    /** Equipos de una estación (activos o todos), en el orden de Configuración. */
+    @Query("""
+        SELECT e FROM EquipoEntity e
+        WHERE e.estacion.id = :estacionId AND (:incluirInactivos = TRUE OR e.status = TRUE)
+        ORDER BY e.conjunto.nombre, e.orden, e.nombre
+        """)
+    List<EquipoEntity> deEstacion(@Param("estacionId") Long estacionId,
+            @Param("incluirInactivos") boolean incluirInactivos);
+
+    /** Equipos activos que ve una disciplina (lo que guarda el móvil para trabajar sin señal). */
+    @Query("""
+        SELECT DISTINCT e FROM EquipoEntity e JOIN e.disciplinas d
+        WHERE e.status = TRUE AND d.codigo = :disciplina
+        ORDER BY e.estacion.id, e.conjunto.id, e.orden, e.nombre
+        """)
+    List<EquipoEntity> activosDeDisciplina(@Param("disciplina") String disciplina);
+
+    /** Todos (Configuración), opcionalmente de una estación. */
+    @Query("""
+        SELECT e FROM EquipoEntity e
+        WHERE (:estacionId IS NULL OR e.estacion.id = :estacionId)
+        ORDER BY e.estacion.nombre, e.conjunto.nombre, e.orden, e.nombre
+        """)
+    List<EquipoEntity> paraConfiguracion(@Param("estacionId") Long estacionId);
+
+    List<EquipoEntity> findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(Long estacionId, Long conjuntoId);
+
+    /**
+     * Estaciones con más de un equipo activo del conjunto, con cuántos tiene cada una (la que más primero).
+     * Mientras haya alguna, el conjunto no puede pasar a «uno por estación».
+     */
+    @Query("""
+        SELECT e.estacion.nombre, COUNT(e) FROM EquipoEntity e
+        WHERE e.conjunto.id = :conjuntoId AND e.status = TRUE
+        GROUP BY e.estacion.nombre
+        HAVING COUNT(e) > 1
+        ORDER BY COUNT(e) DESC, e.estacion.nombre
+        """)
+    List<Object[]> estacionesConVarios(@Param("conjuntoId") Long conjuntoId);
+
+    @Query("""
+        SELECT e FROM EquipoEntity e
+        WHERE e.estacion.id = :estacionId AND e.status = TRUE AND LOWER(e.nombre) = LOWER(:nombre)
+        """)
+    Optional<EquipoEntity> activoPorNombre(@Param("estacionId") Long estacionId, @Param("nombre") String nombre);
+}

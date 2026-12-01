@@ -5,18 +5,23 @@ import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.ActividadRequest;
 import com.app.usochicamochabackend.substation.application.dto.ActividadResponse;
+import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
+import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
 import com.app.usochicamochabackend.substation.application.dto.EstacionRequest;
 import com.app.usochicamochabackend.substation.application.dto.EstacionResponse;
 import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoRequest;
 import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationCatalogAdminUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
@@ -30,9 +35,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.text.Normalizer;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -51,6 +58,22 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final EjecucionRepository ejecucionRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final ElementoRepository elementoRepository;
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final CatalogoElementos catalogoElementos;
+    private final CatalogoRepuestos catalogoRepuestos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository equipoRepository;
+
+    // ---------------------------------------------------------------------
+    // Disciplinas
+    // ---------------------------------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<DisciplinaResponse> listarDisciplinas() {
+        return disciplinaRepository.findAllByOrderByOrdenAscCodigoAsc().stream()
+                .map(DisciplinaResponse::fromEntity)
+                .toList();
+    }
 
     // ---------------------------------------------------------------------
     // Estaciones
@@ -227,8 +250,11 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                     ? conjuntoRepository.findByStatusTrueOrderByNombreAsc()
                     : conjuntoRepository.findByDisciplina_CodigoAndStatusTrueOrderByNombreAsc(disciplina);
         }
+        Map<Long, List<ElementoDeConjuntoResponse>> elementos =
+                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList());
         return conjuntos.stream()
-                .map(c -> ItemCatalogoResponse.fromEntity(c, conjuntoRepository.enUso(c.getId())))
+                .map(c -> ItemCatalogoResponse.fromEntity(c, conjuntoRepository.enUso(c.getId()),
+                        elementos.getOrDefault(c.getId(), List.of())))
                 .toList();
     }
 
@@ -236,6 +262,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     @Transactional
     public ItemCatalogoResponse crearConjunto(ItemCatalogoRequest request, UserPrincipal usuario) {
         DisciplinaEntity disciplina = buscarDisciplina(request.disciplina());
+        validarUsaConjuntos(disciplina);
         String nombre = normalizarNombre(request.nombre());
         validarUnico(conjuntoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()),
                 ConjuntoEntity::getId, ConjuntoEntity::getNombre, nombre, null, "el conjunto", disciplina);
@@ -244,11 +271,13 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .nombre(nombre)
                 .disciplina(disciplina)
                 .icono(validarIcono(request.icono()))
+                .variosEquipos(Boolean.TRUE.equals(request.variosEquipos()))
+                .llevaHoras(Boolean.TRUE.equals(request.llevaHoras()))
                 .build());
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");
-        return ItemCatalogoResponse.fromEntity(guardado, false);
+        return ItemCatalogoResponse.fromEntity(guardado, false, List.of());
     }
 
     @Override
@@ -260,20 +289,45 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         String nombre = normalizarNombre(request.nombre());
         validarUnico(conjuntoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()),
                 ConjuntoEntity::getId, ConjuntoEntity::getNombre, nombre, id, "el conjunto", disciplina);
+        verificarVersion(conjunto, request.version());
+        if (!conjunto.getDisciplina().getId().equals(disciplina.getId())) {
+            validarUsaConjuntos(disciplina);
+        }
         boolean enUso = conjuntoRepository.enUso(id);
         // Ya marcado en visitas: cambiarlo de disciplina dejaría esas visitas con un conjunto ajeno.
         if (!conjunto.getDisciplina().getId().equals(disciplina.getId()) && enUso) {
             throw conflicto("No se puede cambiar la disciplina: el conjunto ya está registrado en visitas");
         }
+        // Con varios equipos en una estación, pasar a «uno por estación» haría que el móvil deje de preguntar
+        // «¿Cuál?» y que todas las visitas caigan en el primer equipo sin que nadie lo note.
+        if (Boolean.TRUE.equals(conjunto.getVariosEquipos()) && Boolean.FALSE.equals(request.variosEquipos())) {
+            List<Object[]> conVarios = equipoRepository.estacionesConVarios(id);
+            if (!conVarios.isEmpty()) {
+                Object[] primera = conVarios.get(0);
+                int mas = conVarios.size() - 1;
+                String otras = mas > 0 ? " (y " + mas + (mas == 1 ? " estación más)" : " estaciones más)") : "";
+                throw conflicto("No se puede desmarcar «Hay varios por estación»: " + primera[0] + " tiene " + primera[1]
+                        + " equipos activos de «" + conjunto.getNombre() + "»" + otras
+                        + ". Si se desmarcara, todas las visitas irían al primer equipo. Primero da de baja los que sobran.");
+            }
+        }
 
         conjunto.setNombre(nombre);
         conjunto.setDisciplina(disciplina);
         conjunto.setIcono(validarIcono(request.icono()));
+        // null = el cliente no los envía (web anterior a la hoja de vida): se dejan como estaban.
+        if (request.variosEquipos() != null) {
+            conjunto.setVariosEquipos(request.variosEquipos());
+        }
+        if (request.llevaHoras() != null) {
+            conjunto.setLlevaHoras(request.llevaHoras());
+        }
+        subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");
-        return ItemCatalogoResponse.fromEntity(guardado, enUso);
+        return ItemCatalogoResponse.fromEntity(guardado, enUso, catalogoElementos.elementosDe(id));
     }
 
     @Override
@@ -282,11 +336,80 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         ConjuntoEntity conjunto = conjuntoRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
         conjunto.setStatus(activa);
+        subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha "
                 + (activa ? "reactivado" : "desactivado") + " el conjunto " + conjunto.getNombre());
-        return ItemCatalogoResponse.fromEntity(guardado, conjuntoRepository.enUso(id));
+        return ItemCatalogoResponse.fromEntity(guardado, conjuntoRepository.enUso(id), catalogoElementos.elementosDe(id));
+    }
+
+    @Override
+    @Transactional
+    public ItemCatalogoResponse guardarElementosConjunto(Long id, ConjuntoElementosRequest request, UserPrincipal usuario) {
+        ConjuntoEntity conjunto = conjuntoRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
+        verificarVersion(conjunto, request.version());
+        DisciplinaEntity disciplina = conjunto.getDisciplina();
+        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id);
+        subirVersion(conjunto);
+        conjuntoRepository.save(conjunto);
+
+        Set<Long> quedan = new HashSet<>();
+        int orden = 0;
+        int recalculados = 0;
+        for (ConjuntoElementosRequest.Item item : request.elementos()) {
+            ElementoEntity elemento;
+            if (item.elementoId() != null) {
+                elemento = elementoRepository.findById(item.elementoId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Elemento no encontrado: " + item.elementoId()));
+                if (!elemento.getDisciplina().getId().equals(disciplina.getId())) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El elemento \"" + elemento.getNombre()
+                            + "\" es de " + elemento.getDisciplina().getCodigo() + ", no de " + disciplina.getCodigo());
+                }
+            } else if (item.nombre() != null && !item.nombre().isBlank()) {
+                // Reutiliza el nombre si ya existe escrito igual (sin mayúsculas ni tildes); si no, lo crea.
+                elemento = catalogoElementos.elementoPorNombre(disciplina, item.nombre(), false);
+            } else {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cada elemento necesita elementoId o nombre");
+            }
+            if (!quedan.add(elemento.getId())) {
+                continue; // repetido en la lista: cuenta una vez
+            }
+            // Elegido por el administrador: el nombre y su lugar en el conjunto quedan revisados.
+            if (!elemento.getStatus() || elemento.getProvisional()) {
+                elemento.setStatus(true);
+                elemento.setProvisional(false);
+                elementoRepository.save(elemento);
+            }
+            ConjuntoElementoEntity ce = actuales.stream()
+                    .filter(x -> x.getElemento().getId().equals(elemento.getId()))
+                    .findFirst()
+                    .orElseGet(() -> ConjuntoElementoEntity.builder().conjunto(conjunto).elemento(elemento).build());
+            ce.setOrden(++orden);
+            ce.setPideDetalle(Boolean.TRUE.equals(item.pideDetalle()));
+            ce.setProvisional(false);
+            ce.setStatus(true);
+            ConjuntoElementoEntity guardadoCe = conjuntoElementoRepository.save(ce);
+            // null = el cliente no los envía (web anterior a la hoja de vida): los repuestos no se tocan.
+            if (item.repuestos() != null) {
+                catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
+                // La vida útil de «Se cambió completo» viaja con los repuestos (V58); si cambia, se recalcula lo ya registrado.
+                recalculados += catalogoRepuestos.guardarVidaCompleto(guardadoCe, item.vidaUtilMeses(), item.vidaUtilHoras());
+            }
+        }
+        // Lo que no vino se quita del conjunto; no se borra: las visitas viejas lo siguen mostrando.
+        actuales.stream()
+                .filter(x -> x.getStatus() && !quedan.contains(x.getElemento().getId()))
+                .forEach(x -> {
+                    x.setStatus(false);
+                    conjuntoElementoRepository.save(x);
+                });
+
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha actualizado los elementos del conjunto "
+                + conjunto.getNombre() + " (" + quedan.size() + " elementos)"
+                + (recalculados > 0 ? "; se recalculó el próximo cambio de " + recalculados + " «Se cambió completo»" : ""));
+        return ItemCatalogoResponse.fromEntity(conjunto, conjuntoRepository.enUso(id), catalogoElementos.elementosDe(id));
     }
 
     // ---------------------------------------------------------------------
@@ -381,6 +504,14 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .orElseThrow(() -> new ResourceNotFoundException("Actividad no encontrada: " + id));
     }
 
+    /** Un conjunto en una disciplina sin «¿Qué se intervino?» (Civil) nunca lo vería el operario. */
+    private static void validarUsaConjuntos(DisciplinaEntity disciplina) {
+        if (DisciplinaEntity.CONJUNTOS_NO.equals(disciplina.getConjuntos())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    disciplina.getNombre() + " no usa conjuntos: el operario no los vería en la visita.");
+        }
+    }
+
     private DisciplinaEntity buscarDisciplina(String codigo) {
         return disciplinaRepository.findByCodigo(codigo)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Disciplina inexistente: " + codigo));
@@ -453,7 +584,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
      * mayúscula ("  dren   Cuche " → "Dren Cuche"): así el mismo nombre escrito de dos formas no
      * queda guardado distinto. El resto se respeta tal cual (siglas, tildes).
      */
-    private String normalizarNombre(String nombre) {
+    static String normalizarNombre(String nombre) {
         String limpio = nombre.trim().replaceAll("\\s+", " ");
         return limpio.isEmpty() ? limpio : limpio.substring(0, 1).toUpperCase(ES) + limpio.substring(1);
     }
@@ -515,5 +646,17 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
     private ResponseStatusException conflicto(String mensaje) {
         return new ResponseStatusException(HttpStatus.CONFLICT, mensaje);
+    }
+
+    /** La web manda la versión que vio: si otra persona guardó después, se avisa en vez de borrar lo suyo. */
+    private void verificarVersion(ConjuntoEntity conjunto, Integer vista) {
+        if (vista != null && !vista.equals(conjunto.getVersion())) {
+            throw conflicto("Otra persona guardó cambios en «" + conjunto.getNombre() + "» mientras lo editabas. "
+                    + "Recarga para ver la versión nueva y vuelve a aplicar tus cambios.");
+        }
+    }
+
+    private static void subirVersion(ConjuntoEntity conjunto) {
+        conjunto.setVersion((conjunto.getVersion() == null ? 0 : conjunto.getVersion()) + 1);
     }
 }

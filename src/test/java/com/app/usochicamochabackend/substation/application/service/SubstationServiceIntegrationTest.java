@@ -341,7 +341,7 @@ class SubstationServiceIntegrationTest {
         assertNotNull(guardada.id());
         assertTrue(guardada.esProgramada());
         assertEquals(estacionUno.getNombre(), guardada.estacionNombre());
-        assertEquals("tecnico.test", guardada.responsable());
+        assertEquals("Técnico de Prueba", guardada.responsable());
 
         EjecucionResponse recuperada = ejecucionUseCase.obtenerEjecucion(guardada.id());
         assertEquals(guardada.id(), recuperada.id());
@@ -488,7 +488,7 @@ class SubstationServiceIntegrationTest {
         assertEquals("CONFORME", editada.resultado());
         assertEquals("obs corregida tras revisar de nuevo", editada.observaciones());
         assertEquals(1, editada.ediciones().size());
-        assertEquals("tecnico.test", editada.ediciones().get(0).usuario());
+        assertEquals("Técnico de Prueba", editada.ediciones().get(0).usuario());
         assertTrue(editada.ediciones().get(0).motivo().contains("hallazgos por error"));
     }
 
