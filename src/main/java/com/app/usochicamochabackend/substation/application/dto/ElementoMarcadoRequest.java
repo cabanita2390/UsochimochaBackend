@@ -2,6 +2,8 @@ package com.app.usochicamochabackend.substation.application.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.util.List;
+
 /** Un elemento marcado en la visita, dentro de su conjunto. */
 public record ElementoMarcadoRequest(
         @Schema(description = "Conjunto donde se trabajó (debe ir también en conjuntoIds)", example = "7") Long conjuntoId,
@@ -13,15 +15,25 @@ public record ElementoMarcadoRequest(
         @Schema(description = "Con hallazgo: aquí se encontró el problema (V57). null o false en Conforme y en móviles anteriores")
         Boolean conHallazgo,
         @Schema(description = "Lo que se le encontró a este elemento (opcional, máx. 500)", example = "Borne T2 recalentado")
-        String hallazgoDetalle
+        String hallazgoDetalle,
+        @Schema(description = "Pregunta 21: es un componente crítico (V59). Solo cuenta en disciplinas con usaCriticos; null = no")
+        Boolean critico,
+        @Schema(description = "Lo medido en el elemento (D13); null o vacío = nada. Una medida que no es del elemento o no cuadra "
+                + "con su tipo y rango se descarta desde el móvil y es un 400 al editar")
+        List<MedidaValorRequest> medidas
 ) {
+    /** Sin componentes críticos ni medidas (móviles anteriores a V59). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
+            String hallazgoDetalle) {
+        this(conjuntoId, elementoId, detalle, equipoId, conHallazgo, hallazgoDetalle, null, null);
+    }
     /** Sin equipo (móviles anteriores a la hoja de vida). */
     public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle) {
-        this(conjuntoId, elementoId, detalle, null, null, null);
+        this(conjuntoId, elementoId, detalle, null, null, null, null, null);
     }
 
     /** Sin decir dónde está el problema (móviles anteriores a V57). */
     public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId) {
-        this(conjuntoId, elementoId, detalle, equipoId, null, null);
+        this(conjuntoId, elementoId, detalle, equipoId, null, null, null, null);
     }
 }

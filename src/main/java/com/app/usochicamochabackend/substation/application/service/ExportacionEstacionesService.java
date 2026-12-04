@@ -109,6 +109,11 @@ public class ExportacionEstacionesService {
                 col("elementos", true, ColumnaExcel.texto("Elementos", ExportacionEstacionesService::elementos)),
                 col("observaciones", true, ColumnaExcel.texto("Observaciones", EjecucionResponse::observaciones)),
                 col("fotos", true, ColumnaExcel.numero("Fotos", e -> e.evidencias() == null ? 0 : e.evidencias().size())),
+                col("equipos", false, ColumnaExcel.texto("Equipos", ExportacionEstacionesService::equipos)),
+                col("repuestos", false, ColumnaExcel.texto("Repuestos", ExportacionEstacionesService::repuestos)),
+                col("horas", false, ColumnaExcel.texto("Horas", ExportacionEstacionesService::horas)),
+                col("criticos", false, ColumnaExcel.texto("Componentes críticos", ExportacionEstacionesService::criticos)),
+                col("medidas", false, ColumnaExcel.texto("Medidas", ExportacionEstacionesService::medidas)),
                 col("mesSemana", false, ColumnaExcel.texto("Mes / semana", e -> e.mesEjecucion() + " / " + e.semanaEjecucion())),
                 col("seguimiento", false, ColumnaExcel.texto("Seguimiento del hallazgo",
                         e -> e.seguimiento() == null ? "" : etiqueta(e.seguimiento().estado())))),
@@ -396,8 +401,54 @@ public class ExportacionEstacionesService {
     }
 
     private static String elemento(ElementoMarcadoResponse m) {
-        return (m.conjuntoNombre() != null ? m.conjuntoNombre() + " › " : "") + m.nombre()
-                + (m.detalle() != null ? " (" + m.detalle() + ")" : "");
+        return dondeEsta(m) + m.nombre() + (m.detalle() != null ? " (" + m.detalle() + ")" : "");
+    }
+
+    /** «Motores › Motor 3 › »: el conjunto y, si es otro nombre, el equipo. */
+    private static String dondeEsta(ElementoMarcadoResponse m) {
+        return (m.conjuntoNombre() != null ? m.conjuntoNombre() + " › " : "")
+                + (m.equipoNombre() != null && !m.equipoNombre().equals(m.conjuntoNombre()) ? m.equipoNombre() + " › " : "");
+    }
+
+    /** Los equipos donde se trabajó, sin repetir: «Motor 1, Transformador». */
+    private static String equipos(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .map(ElementoMarcadoResponse::equipoNombre).filter(java.util.Objects::nonNull).distinct()
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** «Motor 1 › Borneras: Se cambió completo · 1 unidad». «Completo» no repite el nombre del elemento. */
+    private static String repuestos(EjecucionResponse e) {
+        return e.repuestos() == null ? "" : e.repuestos().stream()
+                .map(r -> (r.equipoNombre() != null ? r.equipoNombre() + " › " : "") + r.elementoNombre() + ": "
+                        + (Boolean.TRUE.equals(r.elementoCompleto()) ? "Se cambió completo" : r.repuestoNombre())
+                        + " · " + HojaVidaVisita.cantidadTexto(r.cantidad(), r.unidad()))
+                .collect(java.util.stream.Collectors.joining("; "));
+    }
+
+    /** «Motor 1: 1.240 h». */
+    private static String horas(EjecucionResponse e) {
+        return e.lecturasHoras() == null ? "" : e.lecturasHoras().stream()
+                .map(l -> l.equipoNombre() + ": " + SubstationHojaVidaService.miles(l.horas()) + " h")
+                .collect(java.util.stream.Collectors.joining("; "));
+    }
+
+    /** Elementos marcados como componente crítico (pregunta 21). */
+    private static String criticos(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> Boolean.TRUE.equals(m.critico()))
+                .map(m -> dondeEsta(m) + m.nombre())
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** «Motor 1 › Alineación láser: Pata coja SI; Resultado Dentro de tolerancia» (D13). */
+    private static String medidas(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> m.medidas() != null && !m.medidas().isEmpty())
+                .map(m -> dondeEsta(m) + m.nombre() + ": " + m.medidas().stream()
+                        .map(x -> x.nombre() + " " + x.valor() + (x.unidad() != null ? " " + x.unidad() : ""))
+                        .collect(java.util.stream.Collectors.joining("; ")))
+                .collect(java.util.stream.Collectors.joining(" | "));
     }
 
     private static Long diasAbierto(EjecucionResponse e) {

@@ -56,7 +56,7 @@ public class ExportacionHojaVidaService {
     private final EquipoRepository equipoRepository;
     private final CalendarioMantenimiento calendario;
 
-    /** Filtros pedidos: estación (obligatoria), disciplina (Eléctrico si no viene), año (el actual) y equipo (opcional). */
+    /** Filtros pedidos: estación (obligatoria), disciplina (la primera con equipos si no viene), año (el actual) y equipo (opcional). */
     record Pedido(Long estacionId, String disciplina, String disciplinaNombre, int anio, Long equipoId) {
     }
 
@@ -65,7 +65,13 @@ public class ExportacionHojaVidaService {
         if (estacionId == null) {
             throw new BadRequestException("Elija la estación");
         }
-        String disciplina = p.filtro("disciplina") != null ? p.filtro("disciplina") : "ELECTRICO";
+        // Sin disciplina: la primera que usa equipos, según el orden de mant_disciplina (nunca un código escrito aquí).
+        String disciplina = p.filtro("disciplina") != null ? p.filtro("disciplina")
+                : disciplinaRepository.findAllByOrderByOrdenAscCodigoAsc().stream()
+                        .filter(d -> Boolean.TRUE.equals(d.getUsaEquipos()))
+                        .map(com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity::getCodigo)
+                        .findFirst()
+                        .orElseThrow(() -> new BadRequestException("Elija la disciplina"));
         String nombre = disciplinaRepository.findByCodigo(disciplina)
                 .map(d -> d.getNombre() != null ? d.getNombre() : d.getCodigo())
                 .orElseThrow(() -> new BadRequestException("Disciplina desconocida: " + disciplina));
@@ -174,16 +180,19 @@ public class ExportacionHojaVidaService {
                 + "Calidad confirme los vigentes. Las filas vacías al final de cada bloque son para escribir a mano.");
 
         List<String[]> preventivoCronograma = preventivoDelCronograma(q);
-        // Por conjunto (como en el original, por tipo de equipo) y por nombre; una ficha debajo de otra.
+        // Por subsistema (D12, como el original: «SUBSISTEMA 1» con su bomba, motor y válvulas); los que no son de
+        // una línea, al final por conjunto. Dentro, por conjunto y nombre; una ficha debajo de otra.
         Map<String, List<FormatoF18.Ficha>> porConjunto = new LinkedHashMap<>();
         filas.stream()
-                .sorted(Comparator.comparing(HojaVidaEquipoFila::conjuntoNombre).thenComparing(HojaVidaEquipoFila::nombre))
+                .sorted(Comparator.comparing(HojaVidaEquipoFila::subsistemaNombre, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(HojaVidaEquipoFila::conjuntoNombre).thenComparing(HojaVidaEquipoFila::nombre))
                 .forEach(f -> {
                     HojaVidaEquipoResponse e = hojaVida.hojaVidaEquipo(f.equipoId(), q.disciplina(), q.anio());
                     List<HojaVidaVisitaResponse> visitas = new ArrayList<>(hojaVida.visitasDeEquipo(f.equipoId(), q.disciplina(),
                             q.anio(), false, false, TODAS).getContent());
                     visitas.sort(Comparator.comparing(HojaVidaVisitaResponse::fecha)); // en papel va de la más vieja a la más nueva
-                    porConjunto.computeIfAbsent(f.conjuntoNombre(), k -> new ArrayList<>())
+                    porConjunto.computeIfAbsent(f.subsistemaNombre() != null ? f.subsistemaNombre() : f.conjuntoNombre(),
+                                    k -> new ArrayList<>())
                             .add(fichaF18(e, visitas, preventivoCronograma));
                 });
         FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
@@ -214,14 +223,15 @@ public class ExportacionHojaVidaService {
                         + (v.seguimiento() != null ? " · " + v.seguimiento() : ""), v.responsable()});
             }
             if (v.horas() != null) {
-                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), "Horas de motor: " + SubstationHojaVidaService.miles(v.horas())
+                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), "Horas: " + SubstationHojaVidaService.miles(v.horas())
                         + (Boolean.TRUE.equals(v.horasSospechosas()) ? " (no cuadra con la lectura anterior: revisar)" : ""), v.responsable()});
             }
         }
         String marca = String.join(" ", java.util.stream.Stream.of(eq.marca(), eq.potencia())
                 .filter(x -> x != null && !x.isBlank()).toList());
         return new FormatoF18.Ficha(
-                (eq.conjuntoNombre() + " · " + eq.nombre()).toUpperCase() + (eq.compartido() ? " (compartido)" : ""),
+                ((eq.subsistemaNombre() != null ? eq.subsistemaNombre() : eq.conjuntoNombre()) + " · " + eq.nombre()).toUpperCase()
+                        + (eq.compartido() ? " (compartido)" : ""),
                 eq.nombre().toUpperCase(), eq.codigo(), eq.cargoResponsable(), eq.estacionNombre().toUpperCase(),
                 marca.isEmpty() ? null : marca.toUpperCase(), eq.modelo(), eq.serie(),
                 eq.anioAdquisicion() != null ? eq.anioAdquisicion().toString() : null, eq.tieneManual(),

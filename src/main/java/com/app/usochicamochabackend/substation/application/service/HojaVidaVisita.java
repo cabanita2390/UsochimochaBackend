@@ -76,8 +76,9 @@ public class HojaVidaVisita {
                 rechazar(estricto, "El equipo " + r.equipoId() + " no es de " + visita.getEstacion().getNombre());
                 continue;
             }
-            if (!Boolean.TRUE.equals(equipo.getConjunto().getLlevaHoras())) {
-                rechazar(estricto, "«" + equipo.getNombre() + "» no tiene horómetro: su conjunto no registra horas");
+            // El horómetro es del equipo: lo lleva si alguno de sus conjuntos lo pide (D10, un motor compartido).
+            if (!equipo.llevaHoras()) {
+                rechazar(estricto, "«" + equipo.getNombre() + "» no tiene horómetro: ninguno de sus conjuntos registra horas");
                 continue;
             }
             deseadas.put(equipo.getId(), r.horas());
@@ -234,7 +235,7 @@ public class HojaVidaVisita {
     public static String describirRepuestos(List<EjecucionRepuestoEntity> repuestos) {
         return repuestos.isEmpty() ? null : repuestos.stream()
                 .map(r -> (r.getEquipo() != null ? r.getEquipo().getNombre() + " › " : "")
-                        + r.getElemento().getNombre() + ": " + r.getRepuestoNombre()
+                        + r.getElemento().getNombre() + ": " + nombreRepuesto(r)
                         + " (" + cantidadTexto(r.getCantidad(), r.getUnidad()) + ")")
                 .sorted()
                 .collect(Collectors.joining(", "));
@@ -246,6 +247,25 @@ public class HojaVidaVisita {
                 .map(l -> l.getEquipo().getNombre() + ": " + l.getHoras() + " h")
                 .sorted()
                 .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * Lo que se cambió, para mostrarlo al lado del elemento: el repuesto, o «Se cambió completo» (con «completo» el
+     * nombre guardado es el del elemento mismo, y repetirlo decía «Borneras de potencia: Borneras de potencia»).
+     */
+    public static String nombreRepuesto(EjecucionRepuestoEntity r) {
+        return Boolean.TRUE.equals(r.getElementoCompleto()) ? "Se cambió completo" : r.getRepuestoNombre();
+    }
+
+    /** En una lista sin columna de elemento: «Terminal de ojo 4/0», o «Borneras de potencia (completo)». */
+    public static String etiquetaRepuesto(EjecucionRepuestoEntity r) {
+        return Boolean.TRUE.equals(r.getElementoCompleto()) ? r.getElemento().getNombre() + " (completo)" : r.getRepuestoNombre();
+    }
+
+    /** Para avisos sueltos (sin columna de elemento): «Terminal de ojo 4/0» (Borneras) o «Borneras» completo. */
+    public static String queSeCambio(EjecucionRepuestoEntity r) {
+        return Boolean.TRUE.equals(r.getElementoCompleto()) ? "«" + r.getElemento().getNombre() + "» completo"
+                : "«" + r.getRepuestoNombre() + "» (" + r.getElemento().getNombre() + ")";
     }
 
     /** «1 unidad», «2 unidades», «1,5 kg». */

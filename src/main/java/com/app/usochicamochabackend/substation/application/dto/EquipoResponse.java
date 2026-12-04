@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.dto;
 
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -17,7 +18,7 @@ public record EquipoResponse(
         @Schema(example = "Motor eléctrico 3") String nombre,
         @Schema(description = "SCRIPT, ADMIN o PRIMERA_VISITA") String origen,
         @Schema(description = "Disciplinas que lo ven; más de una = equipo compartido") List<String> disciplinas,
-        @Schema(description = "Sus visitas registran horas (lo dice su conjunto)") Boolean llevaHoras,
+        @Schema(description = "Sus visitas registran horas (lo pide alguno de sus conjuntos)") Boolean llevaHoras,
         String codigo,
         String marca,
         String modelo,
@@ -32,7 +33,11 @@ public record EquipoResponse(
         @Schema(description = "Última lectura de horas; null si nunca se ha leído") Integer ultimaLecturaHoras,
         LocalDate ultimaLecturaFecha,
         @Schema(description = "La última lectura no cuadra con la anterior (menor, o más horas de las que caben): revisar")
-        Boolean ultimaLecturaSospechosa
+        Boolean ultimaLecturaSospechosa,
+        @Schema(description = "Todos los conjuntos donde aparece (D10), el de origen incluido. El móvil busca aquí, no en conjuntoId")
+        List<Long> conjuntoIds,
+        @Schema(description = "Subsistema (línea de bombeo), D12; null si no es de una línea") Long subsistemaId,
+        @Schema(example = "Subsistema 1") String subsistemaNombre
 ) {
     public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha) {
         return fromEntity(e, ultimaLecturaHoras, ultimaLecturaFecha, false);
@@ -43,10 +48,13 @@ public record EquipoResponse(
         return new EquipoResponse(e.getId(), e.getEstacion().getId(), e.getEstacion().getNombre(),
                 e.getConjunto().getId(), e.getConjunto().getNombre(), e.getNombre(), e.getOrigen(),
                 e.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
-                e.getConjunto().getLlevaHoras(),
+                e.llevaHoras(),
                 e.getCodigo(), e.getMarca(), e.getModelo(), e.getPotencia(), e.getSerie(), e.getAnioAdquisicion(),
                 e.getTieneManual(), e.getCargoResponsable(), e.getObservaciones(), e.getOrden(), e.getStatus(),
-                ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa);
+                ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa,
+                e.conjuntosVigentes().stream().map(ConjuntoEntity::getId).sorted().toList(),
+                e.getSubsistema() != null ? e.getSubsistema().getId() : null,
+                e.getSubsistema() != null ? e.getSubsistema().getNombre() : null);
     }
 
     /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */

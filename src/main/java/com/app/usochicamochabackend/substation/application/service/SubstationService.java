@@ -17,6 +17,8 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntit
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEdicionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.MedidaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EvidenciaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
@@ -97,6 +99,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
     private final CatalogoEquipos catalogoEquipos;
+    private final CatalogoMedidas catalogoMedidas;
     private final HojaVidaVisita hojaVidaVisita;
 
     // NO_PROGRAMADO en tipoMantenimiento / tipoActividad es obsoleto: si un trabajo estaba en el
@@ -445,14 +448,14 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
      * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
      */
     private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
-            boolean conHallazgo, String hallazgoDetalle) {
+            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas) {
         Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
-            this(conjunto, elemento, detalle, equipo, false, null);
+            this(conjunto, elemento, detalle, equipo, false, null, false, List.of());
         }
 
-        /** En una visita Conforme no hay problema que señalar. */
+        /** En una visita Conforme no hay problema que señalar (lo crítico y lo medido se quedan: no son hallazgos). */
         Marca sinHallazgo() {
-            return new Marca(conjunto, elemento, detalle, equipo, false, null);
+            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas);
         }
 
         String clave() {
@@ -462,8 +465,14 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         static Marca de(EjecucionElementoEntity fila) {
             return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo(),
-                    Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle());
+                    Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle(), Boolean.TRUE.equals(fila.getCritico()),
+                    fila.getMedidas() == null ? List.of()
+                            : fila.getMedidas().stream().map(x -> new Medido(x.getMedida(), x.getValor())).toList());
         }
+    }
+
+    /** Un valor medido en un elemento (D13), ya normalizado. */
+    private record Medido(MedidaEntity medida, String valor) {
     }
 
     /** En una visita Conforme ningún elemento queda con hallazgo (V57). */
@@ -539,8 +548,11 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             }
             EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
             boolean conHallazgo = Boolean.TRUE.equals(r.conHallazgo());
+            // Pregunta 21: solo cuenta donde la disciplina la hace (Eléctrico no la ve).
+            boolean critico = Boolean.TRUE.equals(disciplina.getUsaCriticos()) && Boolean.TRUE.equals(r.critico());
             Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo,
-                    conHallazgo, conHallazgo ? textoDetalle(r.hallazgoDetalle()) : null);
+                    conHallazgo, conHallazgo ? textoDetalle(r.hallazgoDetalle()) : null, critico,
+                    medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto));
             marcas.put(m.clave(), m);
         }
 
@@ -560,6 +572,61 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             marcas.putIfAbsent(m.clave(), m);
         }
         return new ArrayList<>(marcas.values());
+    }
+
+    /**
+     * Lo medido en un elemento marcado (D13), normalizado. Solo valen las medidas de ese elemento en ese conjunto
+     * (también una quitada después: se midió cuando valía). Desde el móvil una que no es del elemento o no cuadra
+     * con su tipo o rango se descarta con un aviso en el log; al editar es un 400. Vacío = no se midió.
+     */
+    private List<Medido> medidasDeLaMarca(List<MedidaValorRequest> pedidas, ConjuntoEntity conjunto,
+            ElementoEntity elemento, boolean estricto) {
+        if (pedidas == null || pedidas.isEmpty()) {
+            return List.of();
+        }
+        if (conjunto == null) {
+            if (estricto) {
+                throw new BadRequestException("\"" + elemento.getNombre() + "\" sin conjunto no lleva medidas");
+            }
+            log.warn("Medidas de {} ignoradas: quedó sin conjunto", elemento.getNombre());
+            return List.of();
+        }
+        Map<Long, MedidaEntity> suyas = conjuntoElementoRepository
+                .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                .map(ce -> catalogoMedidas.delConjuntoElemento(ce.getId()))
+                .orElse(List.of()).stream()
+                .collect(Collectors.toMap(MedidaEntity::getId, Function.identity()));
+        Map<Long, Medido> medidas = new LinkedHashMap<>();
+        for (MedidaValorRequest p : pedidas) {
+            if (p == null) {
+                continue;
+            }
+            MedidaEntity medida = p.medidaId() == null ? null : suyas.get(p.medidaId());
+            if (medida == null) {
+                if (estricto) {
+                    throw new BadRequestException("La medida " + p.medidaId() + " no es de \"" + elemento.getNombre()
+                            + "\" en \"" + conjunto.getNombre() + "\"");
+                }
+                log.warn("Medida {} ignorada: no es de {} en {}", p.medidaId(), elemento.getNombre(), conjunto.getNombre());
+                continue;
+            }
+            String valor;
+            try {
+                valor = CatalogoMedidas.normalizar(medida, p.valor());
+            } catch (IllegalArgumentException e) {
+                if (estricto) {
+                    throw new BadRequestException(e.getMessage());
+                }
+                log.warn("Medida descartada en {} › {}: {}", conjunto.getNombre(), elemento.getNombre(), e.getMessage());
+                continue;
+            }
+            if (valor == null) {
+                medidas.remove(medida.getId());
+            } else {
+                medidas.put(medida.getId(), new Medido(medida, valor)); // repetida: vale la última
+            }
+        }
+        return List.copyOf(medidas.values());
     }
 
     /** El conjunto de un elemento marcado (ver {@link #marcasDeLaVisita}); null = "sin conjunto". */
@@ -602,15 +669,43 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             f.setDetalle(m.detalle());
             f.setConHallazgo(m.conHallazgo());
             f.setHallazgoDetalle(m.hallazgoDetalle());
+            f.setCritico(m.critico());
+            aplicarMedidas(f, m.medidas());
         }
-        deseadas.values().forEach(m -> filas.add(EjecucionElementoEntity.builder()
-                .ejecucion(entity)
-                .conjunto(m.conjunto())
-                .elemento(m.elemento())
-                .detalle(m.detalle())
-                .equipo(m.equipo())
-                .conHallazgo(m.conHallazgo())
-                .hallazgoDetalle(m.hallazgoDetalle())
+        deseadas.values().forEach(m -> {
+            EjecucionElementoEntity nueva = EjecucionElementoEntity.builder()
+                    .ejecucion(entity)
+                    .conjunto(m.conjunto())
+                    .elemento(m.elemento())
+                    .detalle(m.detalle())
+                    .equipo(m.equipo())
+                    .conHallazgo(m.conHallazgo())
+                    .hallazgoDetalle(m.hallazgoDetalle())
+                    .critico(m.critico())
+                    .build();
+            aplicarMedidas(nueva, m.medidas());
+            filas.add(nueva);
+        });
+    }
+
+    /**
+     * Deja en el elemento exactamente esas medidas. Como con las marcas, cambia la lista y conserva las filas que
+     * siguen (el índice único por elemento y medida chocaría si se borra e inserta la misma).
+     */
+    private static void aplicarMedidas(EjecucionElementoEntity fila, List<Medido> medidas) {
+        Map<Long, Medido> deseadas = new LinkedHashMap<>();
+        medidas.forEach(x -> deseadas.put(x.medida().getId(), x));
+        List<EjecucionMedidaEntity> actuales = fila.getMedidas();
+        actuales.removeIf(a -> !deseadas.containsKey(a.getMedida().getId()));
+        for (EjecucionMedidaEntity a : actuales) {
+            a.setValor(deseadas.remove(a.getMedida().getId()).valor());
+        }
+        deseadas.values().forEach(x -> actuales.add(EjecucionMedidaEntity.builder()
+                .ejecucionElemento(fila)
+                .medida(x.medida())
+                .nombre(x.medida().getNombre())
+                .unidad(x.medida().getUnidad())
+                .valor(x.valor())
                 .build()));
     }
 
@@ -622,7 +717,12 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                                 ? m.equipo().getNombre() + " › " : "")
                         + m.elemento().getNombre()
                         + (m.detalle() != null ? ": " + m.detalle() : "")
-                        + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : ""))
+                        + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : "")
+                        + (m.critico() ? " (crítico)" : "")
+                        + (m.medidas().isEmpty() ? "" : " [" + m.medidas().stream()
+                                .map(x -> x.medida().getNombre() + " " + x.valor()
+                                        + (x.medida().getUnidad() != null ? " " + x.medida().getUnidad() : ""))
+                                .collect(Collectors.joining("; ")) + "]"))
                 .sorted()
                 .collect(Collectors.joining(", "));
     }

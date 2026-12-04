@@ -52,7 +52,8 @@ public class CatalogoEquipos {
             EquipoEntity elegido = equipoRepository.findById(equipoId)
                     // Uno dado de baja después sí vale: era válido cuando se marcó (sin señal).
                     .filter(e -> e.getEstacion().getId().equals(estacion.getId()))
-                    .filter(e -> e.getConjunto().getId().equals(conjunto.getId()))
+                    // El de origen o uno compartido con esta disciplina (D10).
+                    .filter(e -> e.estaEn(conjunto.getId()))
                     .orElse(null);
             if (elegido != null) {
                 return elegido;
@@ -63,8 +64,7 @@ public class CatalogoEquipos {
             }
             log.warn("Equipo {} ignorado: no es de {} en {}", equipoId, conjunto.getNombre(), estacion.getNombre());
         }
-        List<EquipoEntity> activos = equipoRepository
-                .findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(estacion.getId(), conjunto.getId());
+        List<EquipoEntity> activos = equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId());
         if (Boolean.TRUE.equals(conjunto.getVariosEquipos())) {
             // Con varios hay que saber cuál: sin decirlo, la marca queda en el conjunto.
             return activos.size() == 1 ? activos.get(0) : null;

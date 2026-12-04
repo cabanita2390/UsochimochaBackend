@@ -14,7 +14,8 @@ public record ElementoDeConjuntoResponse(
         @Schema(description = "Repuestos de este elemento en este conjunto, en orden (V55)") List<RepuestoResponse> repuestos,
         @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica (V58)", example = "24")
         Integer vidaUtilMeses,
-        @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica (V58)") Integer vidaUtilHoras
+        @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica (V58)") Integer vidaUtilHoras,
+        @Schema(description = "Lo que se mide al marcarlo (D13), en orden; vacío si nada") List<MedidaResponse> medidas
 ) {
     /** Sin repuestos (clientes anteriores a la hoja de vida). */
     public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional) {
@@ -24,7 +25,12 @@ public record ElementoDeConjuntoResponse(
     /** Sin vida útil del elemento (anterior a V58). */
     public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
             List<RepuestoResponse> repuestos) {
-        this(id, nombre, pideDetalle, provisional, repuestos, null, null);
+        this(id, nombre, pideDetalle, provisional, repuestos, null, null, List.of());
+    }
+    /** Sin medidas (anterior a V59). */
+    public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
+            List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras) {
+        this(id, nombre, pideDetalle, provisional, repuestos, vidaUtilMeses, vidaUtilHoras, List.of());
     }
 
     public static ElementoDeConjuntoResponse fromEntity(ConjuntoElementoEntity ce) {
@@ -32,7 +38,11 @@ public record ElementoDeConjuntoResponse(
     }
 
     public static ElementoDeConjuntoResponse fromEntity(ConjuntoElementoEntity ce, List<RepuestoResponse> repuestos) {
+        return fromEntity(ce, repuestos, List.of());
+    }
+    public static ElementoDeConjuntoResponse fromEntity(ConjuntoElementoEntity ce, List<RepuestoResponse> repuestos,
+            List<MedidaResponse> medidas) {
         return new ElementoDeConjuntoResponse(ce.getElemento().getId(), ce.getElemento().getNombre(),
-                ce.getPideDetalle(), ce.getProvisional(), repuestos, ce.getVidaUtilMeses(), ce.getVidaUtilHoras());
+                ce.getPideDetalle(), ce.getProvisional(), repuestos, ce.getVidaUtilMeses(), ce.getVidaUtilHoras(), medidas);
     }
 }

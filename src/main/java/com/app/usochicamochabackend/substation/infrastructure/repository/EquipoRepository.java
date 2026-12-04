@@ -35,20 +35,32 @@ public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
         """)
     List<EquipoEntity> paraConfiguracion(@Param("estacionId") Long estacionId);
 
-    List<EquipoEntity> findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(Long estacionId, Long conjuntoId);
+    /**
+     * Equipos activos de una estación que aparecen en el conjunto (V59, D10): el de origen o uno compartido.
+     * El Motor 1, creado en «Motores» de Eléctrico, sale también en «Motor» de Electromecánico.
+     */
+    @Query("""
+        SELECT e FROM EquipoEntity e JOIN e.conjuntos c
+        WHERE e.estacion.id = :estacionId AND c.id = :conjuntoId AND e.status = TRUE
+        ORDER BY e.orden, e.nombre
+        """)
+    List<EquipoEntity> activosEnConjunto(@Param("estacionId") Long estacionId, @Param("conjuntoId") Long conjuntoId);
 
     /**
      * Estaciones con más de un equipo activo del conjunto, con cuántos tiene cada una (la que más primero).
      * Mientras haya alguna, el conjunto no puede pasar a «uno por estación».
      */
     @Query("""
-        SELECT e.estacion.nombre, COUNT(e) FROM EquipoEntity e
-        WHERE e.conjunto.id = :conjuntoId AND e.status = TRUE
+        SELECT e.estacion.nombre, COUNT(e) FROM EquipoEntity e JOIN e.conjuntos c
+        WHERE c.id = :conjuntoId AND e.status = TRUE
         GROUP BY e.estacion.nombre
         HAVING COUNT(e) > 1
         ORDER BY COUNT(e) DESC, e.estacion.nombre
         """)
     List<Object[]> estacionesConVarios(@Param("conjuntoId") Long conjuntoId);
+
+    /** Equipos activos de un subsistema (D12): mientras haya, no se puede quitar. */
+    long countBySubsistema_IdAndStatusTrue(Long subsistemaId);
 
     @Query("""
         SELECT e FROM EquipoEntity e

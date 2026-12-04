@@ -27,8 +27,9 @@ public class CatalogoElementos {
     private final ElementoRepository elementoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final CatalogoMedidas catalogoMedidas;
 
-    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos. */
+    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos y medidas. */
     public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds) {
         if (conjuntoIds.isEmpty()) {
             return Map.of();
@@ -37,13 +38,16 @@ public class CatalogoElementos {
                 .stream()
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
                 .toList();
-        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(
-                vigentes.stream().map(ConjuntoElementoEntity::getId).toList());
+        List<Long> ids = vigentes.stream().map(ConjuntoElementoEntity::getId).toList();
+        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(ids);
+        Map<Long, List<com.app.usochicamochabackend.substation.application.dto.MedidaResponse>> medidas =
+                catalogoMedidas.vigentesPorConjuntoElemento(ids);
         return vigentes.stream()
                 .collect(Collectors.groupingBy(ce -> ce.getConjunto().getId(),
                         java.util.LinkedHashMap::new,
                         Collectors.mapping(ce -> ElementoDeConjuntoResponse.fromEntity(ce,
-                                repuestos.getOrDefault(ce.getId(), List.of())), Collectors.toList())));
+                                repuestos.getOrDefault(ce.getId(), List.of()), medidas.getOrDefault(ce.getId(), List.of())),
+                                Collectors.toList())));
     }
 
     public List<ElementoDeConjuntoResponse> elementosDe(Long conjuntoId) {

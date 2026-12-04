@@ -61,6 +61,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final CatalogoMedidas catalogoMedidas;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository equipoRepository;
 
     // ---------------------------------------------------------------------
@@ -396,6 +397,10 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
                 // La vida útil de «Se cambió completo» viaja con los repuestos (V58); si cambia, se recalcula lo ya registrado.
                 recalculados += catalogoRepuestos.guardarVidaCompleto(guardadoCe, item.vidaUtilMeses(), item.vidaUtilHoras());
+            }
+            // null = el cliente no las envía (web anterior a V59): las medidas no se tocan.
+            if (item.medidas() != null) {
+                catalogoMedidas.guardarMedidas(guardadoCe, item.medidas());
             }
         }
         // Lo que no vino se quita del conjunto; no se borra: las visitas viejas lo siguen mostrando.

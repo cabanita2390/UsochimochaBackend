@@ -16,7 +16,9 @@ public record HojaVidaEquipoFila(
         @Schema(description = "Última visita de la disciplina que lo tocó (cualquier año); null si ninguna") LocalDate ultimaVisita,
         @Schema(description = "Visitas de la disciplina en el año consultado") Integer visitasAnio,
         @Schema(description = "Próximo cambio de repuesto; null si no tiene ninguno con vida útil") HojaVidaProximoCambio proximoCambio,
-        @Schema(description = "Última lectura de horas; null si no lleva o nunca se leyó") Integer horas
+        @Schema(description = "Última lectura de horas; null si no lleva o nunca se leyó") Integer horas,
+        @Schema(description = "Subsistema (línea de bombeo), D12; null si no es de una línea") Long subsistemaId,
+        @Schema(example = "Subsistema 1") String subsistemaNombre
 ) {
     public static final String HALLAZGO_ABIERTO = "HALLAZGO_ABIERTO";
     public static final String REPUESTO_POR_CAMBIAR = "REPUESTO_POR_CAMBIAR";

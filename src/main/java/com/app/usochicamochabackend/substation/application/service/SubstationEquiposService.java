@@ -6,11 +6,14 @@ import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.EquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaRequest;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationEquiposUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.SubsistemaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
@@ -23,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -31,6 +35,7 @@ import java.util.Set;
 public class SubstationEquiposService implements SubstationEquiposUseCase {
 
     private final EquipoRepository equipoRepository;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository subsistemaRepository;
     private final EstacionRepository estacionRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final DisciplinaRepository disciplinaRepository;
@@ -82,7 +87,9 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         EquipoEntity equipo = buscar(id);
         if (activo && !equipo.getStatus()) {
             validarNombreLibre(equipo.getEstacion().getId(), equipo.getNombre(), equipo.getId());
-            validarUnoPorEstacion(equipo.getEstacion(), equipo.getConjunto(), equipo.getId());
+            for (ConjuntoEntity c : equipo.conjuntosVigentes()) {
+                validarUnoPorEstacion(equipo.getEstacion(), c, equipo.getId());
+            }
         }
         equipo.setStatus(activo);
         equipo.setActualizadoEn(LocalDateTime.now());
@@ -99,6 +106,96 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         saveActionUseCase.save("El usuario " + usuario.username() + " ha unido el repuesto " + origenId
                 + " con «" + destino.getNombre() + "»");
         return RepuestoResponse.fromEntity(destino);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SubsistemaResponse> subsistemas(Long estacionId) {
+        return subsistemaRepository.findByEstacion_IdOrderByOrdenAscNombreAsc(estacionId).stream()
+                .map(s -> SubsistemaResponse.fromEntity(s, equipoRepository.countBySubsistema_IdAndStatusTrue(s.getId())))
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public SubsistemaResponse crearSubsistema(SubsistemaRequest request, UserPrincipal usuario) {
+        EstacionEntity estacion = estacionRepository.findById(request.estacionId())
+                .orElseThrow(() -> new ResourceNotFoundException("Estación no encontrada: " + request.estacionId()));
+        String nombre = nombreSubsistema(request.nombre());
+        validarSubsistemaLibre(estacion.getId(), nombre, null);
+        int orden = request.orden() != null ? request.orden()
+                : subsistemaRepository.findByEstacion_IdOrderByOrdenAscNombreAsc(estacion.getId()).stream()
+                        .mapToInt(SubsistemaEntity::getOrden).max().orElse(0) + 1;
+        SubsistemaEntity guardado = subsistemaRepository.save(SubsistemaEntity.builder()
+                .estacion(estacion).nombre(nombre).orden(orden).build());
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el subsistema " + nombre
+                + " en la estación " + estacion.getNombre());
+        return SubsistemaResponse.fromEntity(guardado, 0);
+    }
+
+    @Override
+    @Transactional
+    public SubsistemaResponse actualizarSubsistema(Long id, SubsistemaRequest request, UserPrincipal usuario) {
+        SubsistemaEntity s = buscarSubsistema(id);
+        if (!s.getEstacion().getId().equals(request.estacionId())) {
+            // Sus equipos son de esa estación: cambiarlo de estación los dejaría en una línea ajena.
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Un subsistema no se cambia de estación");
+        }
+        String nombre = nombreSubsistema(request.nombre());
+        if (Boolean.TRUE.equals(s.getStatus())) {
+            validarSubsistemaLibre(s.getEstacion().getId(), nombre, s.getId());
+        }
+        s.setNombre(nombre);
+        if (request.orden() != null) {
+            s.setOrden(request.orden());
+        }
+        SubsistemaEntity guardado = subsistemaRepository.save(s);
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el subsistema " + nombre
+                + " de la estación " + s.getEstacion().getNombre());
+        return SubsistemaResponse.fromEntity(guardado, equipoRepository.countBySubsistema_IdAndStatusTrue(id));
+    }
+
+    @Override
+    @Transactional
+    public SubsistemaResponse cambiarEstadoSubsistema(Long id, boolean activo, UserPrincipal usuario) {
+        SubsistemaEntity s = buscarSubsistema(id);
+        long equipos = equipoRepository.countBySubsistema_IdAndStatusTrue(id);
+        if (!activo && equipos > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + s.getNombre() + "» tiene " + equipos
+                    + (equipos == 1 ? " equipo activo" : " equipos activos") + ": pásalos a otro subsistema o a ninguno antes de quitarlo.");
+        }
+        if (activo && !Boolean.TRUE.equals(s.getStatus())) {
+            validarSubsistemaLibre(s.getEstacion().getId(), s.getNombre(), s.getId());
+        }
+        s.setStatus(activo);
+        SubsistemaEntity guardado = subsistemaRepository.save(s);
+        saveActionUseCase.save("El usuario " + usuario.username() + (activo ? " ha reactivado" : " ha quitado")
+                + " el subsistema " + s.getNombre() + " de la estación " + s.getEstacion().getNombre());
+        return SubsistemaResponse.fromEntity(guardado, equipos);
+    }
+
+    private static String nombreSubsistema(String texto) {
+        String nombre = SubstationCatalogAdminService.normalizarNombre(texto == null ? "" : texto);
+        if (nombre.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El nombre es obligatorio");
+        }
+        return nombre;
+    }
+
+    /** Único por estación entre los activos, sin mayúsculas ni tildes. */
+    private void validarSubsistemaLibre(Long estacionId, String nombre, Long propioId) {
+        String clave = SubstationCatalogAdminService.claveNombre(nombre);
+        subsistemaRepository.findByEstacion_IdOrderByOrdenAscNombreAsc(estacionId).stream()
+                .filter(o -> Boolean.TRUE.equals(o.getStatus()) && !o.getId().equals(propioId)
+                        && SubstationCatalogAdminService.claveNombre(o.getNombre()).equals(clave))
+                .findFirst()
+                .ifPresent(o -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un subsistema «" + o.getNombre() + "» en esta estación");
+                });
+    }
+
+    private SubsistemaEntity buscarSubsistema(Long id) {
+        return subsistemaRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Subsistema no encontrado: " + id));
     }
 
     private void aplicar(EquipoEntity equipo, EquipoRequest request) {
@@ -124,22 +221,35 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                     + (cambiaEstacion ? "estación" : "conjunto") + " porque su historia quedaría en el lugar equivocado. "
                     + "Si lo trasladaron, dalo de baja aquí y créalo donde está ahora.");
         }
+        Set<ConjuntoEntity> conjuntos = conjuntosPedidos(equipo, conjunto, request.otrosConjuntoIds());
         if (equipo.getStatus() == null || equipo.getStatus()) {
             validarNombreLibre(estacion.getId(), nombre, equipo.getId());
-            validarUnoPorEstacion(estacion, conjunto, equipo.getId());
+            for (ConjuntoEntity c : conjuntos) {
+                validarUnoPorEstacion(estacion, c, equipo.getId());
+            }
+        }
+        // Clientes anteriores a V59 no mandan otrosConjuntoIds: tampoco saben del subsistema y no se toca.
+        SubsistemaEntity subsistema = request.otrosConjuntoIds() == null ? equipo.getSubsistema()
+                : subsistemaPedido(request.subsistemaId(), estacion);
+        if (subsistema != null && !subsistema.getEstacion().getId().equals(estacion.getId())) {
+            subsistema = null; // se llevó a otra estación: el subsistema era de la anterior
         }
         if (request.anioAdquisicion() != null && (request.anioAdquisicion() < 1900 || request.anioAdquisicion() > 2100)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El año de adquisición no es válido");
         }
-        // La disciplina del conjunto siempre lo ve; las demás son las que se compartan (un motor en Electromecánico).
+        // La disciplina de cada conjunto donde aparece siempre lo ve; las demás son las que se compartan sin
+        // conjunto propio todavía (un motor en Electromecánico antes de cargar sus conjuntos).
         Set<DisciplinaEntity> disciplinas = new HashSet<>();
-        disciplinas.add(conjunto.getDisciplina());
+        conjuntos.forEach(c -> disciplinas.add(c.getDisciplina()));
         for (String codigo : request.disciplinas() == null ? List.<String>of() : request.disciplinas()) {
             disciplinas.add(disciplinaRepository.findByCodigo(codigo)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Disciplina desconocida: " + codigo)));
         }
         equipo.setEstacion(estacion);
         equipo.setConjunto(conjunto);
+        equipo.getConjuntos().clear();
+        equipo.getConjuntos().addAll(conjuntos);
+        equipo.setSubsistema(subsistema);
         equipo.setNombre(nombre);
         equipo.getDisciplinas().clear();
         equipo.getDisciplinas().addAll(disciplinas);
@@ -155,6 +265,53 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         if (request.orden() != null) {
             equipo.setOrden(request.orden());
         }
+    }
+
+    /**
+     * Conjuntos donde aparece (D10): el de origen más los otros pedidos. Con {@code otros} null (clientes
+     * anteriores a V59) conserva los compartidos que ya tenía.
+     */
+    private Set<ConjuntoEntity> conjuntosPedidos(EquipoEntity equipo, ConjuntoEntity origen, List<Long> otros) {
+        Set<ConjuntoEntity> conjuntos = new LinkedHashSet<>();
+        conjuntos.add(origen);
+        if (otros == null) {
+            Long origenAnterior = equipo.getConjunto() != null ? equipo.getConjunto().getId() : null;
+            equipo.getConjuntos().stream()
+                    .filter(c -> !c.getId().equals(origenAnterior))
+                    .forEach(conjuntos::add);
+            return conjuntos;
+        }
+        Set<Long> yaTenia = new HashSet<>();
+        equipo.getConjuntos().forEach(c -> yaTenia.add(c.getId()));
+        for (Long id : otros) {
+            if (id == null) {
+                continue;
+            }
+            ConjuntoEntity c = conjuntoRepository.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Conjunto no encontrado: " + id));
+            // Uno inactivo solo se conserva si ya estaba: agregarlo no serviría (nadie lo marca).
+            if (!Boolean.TRUE.equals(c.getStatus()) && !yaTenia.contains(id)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El conjunto «" + c.getNombre() + "» está inactivo");
+            }
+            conjuntos.add(c);
+        }
+        return conjuntos;
+    }
+
+    /** El subsistema pedido (D12), que debe ser de la estación y estar activo; null = ninguno. */
+    private SubsistemaEntity subsistemaPedido(Long subsistemaId, EstacionEntity estacion) {
+        if (subsistemaId == null) {
+            return null;
+        }
+        SubsistemaEntity s = subsistemaRepository.findById(subsistemaId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Subsistema no encontrado: " + subsistemaId));
+        if (!s.getEstacion().getId().equals(estacion.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + s.getNombre() + "» no es de " + estacion.getNombre());
+        }
+        if (!Boolean.TRUE.equals(s.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + s.getNombre() + "» está quitado");
+        }
+        return s;
     }
 
     /** Único por estación entre los activos (decisión 1: se llame igual en otra estación no importa). */
@@ -175,7 +332,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         if (Boolean.TRUE.equals(conjunto.getVariosEquipos())) {
             return;
         }
-        equipoRepository.findByEstacion_IdAndConjunto_IdAndStatusTrueOrderByOrdenAscNombreAsc(estacion.getId(), conjunto.getId())
+        equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId())
                 .stream()
                 .filter(otro -> !otro.getId().equals(propioId))
                 .findFirst()

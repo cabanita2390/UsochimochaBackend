@@ -65,4 +65,9 @@ public class DisciplinaEntity {
     @Builder.Default
     @Column(name = "usa_repuestos", nullable = false)
     private Boolean usaRepuestos = false;
+
+    /** El paso Resultado pregunta «¿Se intervino algún componente crítico?» sobre lo marcado (V59). */
+    @Builder.Default
+    @Column(name = "usa_criticos", nullable = false)
+    private Boolean usaCriticos = false;
 }

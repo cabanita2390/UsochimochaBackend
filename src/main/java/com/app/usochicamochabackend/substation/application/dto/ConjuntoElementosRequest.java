@@ -33,8 +33,16 @@ public record ConjuntoElementosRequest(
             @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica. "
                     + "Solo se toma cuando vienen los repuestos", example = "24") Integer vidaUtilMeses,
             @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica. Solo se toma cuando vienen los repuestos")
-            Integer vidaUtilHoras
+            Integer vidaUtilHoras,
+            @Schema(description = "Lo que se mide al marcarlo (D13), en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todas")
+            @Valid List<MedidaItem> medidas
     ) {
+        /** Sin medidas (clientes anteriores a V59): las medidas no se tocan. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
+                Integer vidaUtilMeses, Integer vidaUtilHoras) {
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, null);
+        }
+
         /** Sin repuestos (clientes anteriores a la hoja de vida): los repuestos no se tocan. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle) {
             this(elementoId, nombre, pideDetalle, null);
@@ -42,8 +50,21 @@ public record ConjuntoElementosRequest(
 
         /** Sin vida útil del elemento (clientes anteriores a V58): queda sin fecha. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos) {
-            this(elementoId, nombre, pideDetalle, repuestos, null, null);
+            this(elementoId, nombre, pideDetalle, repuestos, null, null, null);
         }
+    }
+
+    /** Una medida existente (id) o una nueva por nombre (se reutiliza si ya existe escrita igual en ese elemento). */
+    public record MedidaItem(
+            @Schema(description = "ID de una medida existente; null para crear o reutilizar por nombre", example = "41") Long id,
+            @Schema(example = "Desalineación horizontal inicial") @Size(max = 120) String nombre,
+            @Schema(description = "NUMERO, SI_NO u OPCION", example = "NUMERO") String tipo,
+            @Schema(description = "Solo NUMERO", example = "mm") @Size(max = 30) String unidad,
+            @Schema(description = "Solo NUMERO; null = sin tope", example = "-10") java.math.BigDecimal minimo,
+            @Schema(description = "Solo NUMERO; null = sin tope", example = "10") java.math.BigDecimal maximo,
+            @Schema(description = "Solo NUMERO: sin decimales") Boolean entero,
+            @Schema(description = "Solo OPCION: las opciones en su orden (al menos dos)") List<String> opciones
+    ) {
     }
 
     /** Un repuesto existente (id) o uno nuevo por nombre (se reutiliza si ya existe escrito igual en ese elemento). */

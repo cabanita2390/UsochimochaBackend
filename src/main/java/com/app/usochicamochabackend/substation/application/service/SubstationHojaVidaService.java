@@ -10,6 +10,7 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCa
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
@@ -85,7 +86,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<EquipoEntity> equipos = equipoRepository.deEstacion(estacionId, false).stream()
                 .filter(e -> deDisciplina(e, disciplina))
                 .toList();
-        Tabla t = tabla(equipos, cargar(equipos, disciplina, false), año);
+        Tabla t = tabla(equipos, cargar(equipos, disciplina, false), año, disciplina);
         return new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año, t.cifras(), t.filas());
     }
 
@@ -101,7 +102,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         return porEstacion.values().stream()
                 .map(grupo -> {
                     EstacionEntity estacion = grupo.get(0).getEstacion();
-                    Tabla t = tabla(grupo, datos, año);
+                    Tabla t = tabla(grupo, datos, año, disciplina);
                     int atencion = (int) t.filas().stream().filter(f -> prioridad(f.estado()) <= 1).count();
                     int sinVisitas = (int) t.filas().stream().filter(f -> f.visitasAnio() == 0).count();
                     return new HojaVidaResumenEstacion(estacion.getId(), estacion.getNombre(), t.cifras(), atencion, sinVisitas);
@@ -114,15 +115,18 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
     }
 
     /** Filas de equipos (lo que necesita atención primero) y cifras de un grupo de equipos de una estación. */
-    private Tabla tabla(List<EquipoEntity> equipos, Datos datos, int año) {
+    private Tabla tabla(List<EquipoEntity> equipos, Datos datos, int año, String disciplina) {
         List<HojaVidaEquipoFila> filas = new ArrayList<>();
         Set<Long> visitasAnio = new LinkedHashSet<>();
         LocalDate ultimaVisita = null;
         for (EquipoEntity e : equipos) {
             Resumen r = resumen(e, datos, año);
-            filas.add(new HojaVidaEquipoFila(e.getId(), e.getNombre(), e.getConjunto().getId(), e.getConjunto().getNombre(),
+            // El conjunto con el que lo ve esta disciplina (D10): el Motor 1 sale en «Motor» en Electromecánico.
+            ConjuntoEntity c = e.conjuntoDe(disciplina) != null ? e.conjuntoDe(disciplina) : e.getConjunto();
+            filas.add(new HojaVidaEquipoFila(e.getId(), e.getNombre(), c.getId(), c.getNombre(),
                     e.getDisciplinas().size() > 1, r.estado(), r.ultimaVisita(), r.visitasAnio().size(), r.proximo(),
-                    r.horas()));
+                    r.horas(), e.getSubsistema() != null ? e.getSubsistema().getId() : null,
+                    e.getSubsistema() != null ? e.getSubsistema().getNombre() : null));
             visitasAnio.addAll(r.visitasAnio());
             if (r.ultimaVisita() != null && (ultimaVisita == null || r.ultimaVisita().isAfter(ultimaVisita))) {
                 ultimaVisita = r.ultimaVisita();
@@ -165,23 +169,24 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         for (EjecucionRepuestoEntity rep : r.vigentes()) {
             String estado = estadoRepuesto(rep, r.horas());
             if ("VENCIDO".equals(estado)) {
-                atencion.add("«" + rep.getRepuestoNombre() + "» (" + rep.getElemento().getNombre() + ") "
+                atencion.add(HojaVidaVisita.queSeCambio(rep) + " "
                         + (rep.getProximoCambioFecha() != null
                                 ? "tocaba cambiarlo el " + rep.getProximoCambioFecha().format(DD_MM_YYYY)
                                 : "tocaba cambiarlo al llegar a " + miles(rep.getProximoCambioHoras()) + " horas (lleva " + miles(r.horas()) + ")")
                         + vidaUtilEntreParentesis(rep) + ".");
             } else if ("ESTE_MES".equals(estado)) {
-                atencion.add("«" + rep.getRepuestoNombre() + "» (" + rep.getElemento().getNombre() + ") toca cambiarlo el "
+                atencion.add(HojaVidaVisita.queSeCambio(rep) + " toca cambiarlo el "
                         + rep.getProximoCambioFecha().format(DD_MM_YYYY) + ".");
             }
         }
 
-        // Elementos del conjunto (los vigentes en Configuración) más los que se marcaron y ya no están.
+        // Elementos de sus conjuntos de esta disciplina (los vigentes en Configuración) más los que se marcaron y
+        // ya no están. Un motor compartido (D10) muestra en cada disciplina los elementos de esa especialidad.
         List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
         List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
         Map<Long, String> nombres = new LinkedHashMap<>();
-        catalogoElementos.elementosDe(equipo.getConjunto().getId())
-                .forEach((ElementoDeConjuntoResponse el) -> nombres.put(el.id(), el.nombre()));
+        conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> catalogoElementos.elementosDe(c.getId())
+                .forEach((ElementoDeConjuntoResponse el) -> nombres.putIfAbsent(el.id(), el.nombre())));
         Stream.concat(marcas.stream().map(EjecucionElementoEntity::getElemento),
                         repuestos.stream().map(EjecucionRepuestoEntity::getElemento))
                 .forEach(el -> nombres.putIfAbsent(el.getId(), el.getNombre()));
@@ -194,7 +199,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         Set<Long> vigentesIds = r.vigentes().stream().map(EjecucionRepuestoEntity::getId).collect(Collectors.toSet());
         List<HojaVidaEquipoResponse.Repuesto> listaRepuestos = repuestos.stream()
                 .map(rep -> new HojaVidaEquipoResponse.Repuesto(rep.getEjecucion().getFecha(), rep.getEjecucion().getId(),
-                        origen(rep.getEjecucion()), rep.getRepuestoNombre(), rep.getElemento().getNombre(),
+                        origen(rep.getEjecucion()), HojaVidaVisita.nombreRepuesto(rep), rep.getElemento().getNombre(),
                         HojaVidaVisita.cantidadTexto(rep.getCantidad(), rep.getUnidad()), vidaUtil(rep),
                         rep.getProximoCambioFecha(), rep.getProximoCambioHoras(),
                         vigentesIds.contains(rep.getId()) ? estadoRepuesto(rep, r.horas()) : "REEMPLAZADO",
@@ -221,7 +226,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                         suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
                                 .map(EjecucionElementoEntity::getDetalle).filter(Objects::nonNull).findFirst().orElse(null),
                         unir(susRepuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
-                                .map(r -> r.getRepuestoNombre() + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad()))),
+                                .map(r -> HojaVidaVisita.etiquetaRepuesto(r) + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad()))),
                         responsable(v),
                         suyas.stream().anyMatch(m -> m.getEjecucion().getId().equals(v.getId()) && Boolean.TRUE.equals(m.getConHallazgo())),
                         suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
@@ -275,7 +280,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 !problemaEn(v, equipo, datos),
                 unir(repuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
                         // Cada repuesto con su próximo cambio entre paréntesis: «Rodamiento · 2 unidades (próximo a las 22.500 h)».
-                        .map(r -> r.getRepuestoNombre() + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad())
+                        .map(r -> HojaVidaVisita.etiquetaRepuesto(r) + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad())
                                 + (r.getProximoCambioFecha() != null ? " (próximo " + r.getProximoCambioFecha().format(DD_MM_YYYY) + ")"
                                         : r.getProximoCambioHoras() != null ? " (próximo a las " + miles(r.getProximoCambioHoras()) + " h)" : ""))),
                 lecturas.stream().filter(l -> l.getEjecucion().getId().equals(v.getId()))
@@ -373,7 +378,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 .findFirst()
                 .map(r -> {
                     String estado = estadoRepuesto(r, horas);
-                    return new HojaVidaProximoCambio(r.getRepuestoNombre(), r.getElemento().getNombre(),
+                    return new HojaVidaProximoCambio(HojaVidaVisita.nombreRepuesto(r), r.getElemento().getNombre(),
                             r.getProximoCambioFecha(), r.getProximoCambioHoras(), "VENCIDO".equals(estado), "ESTE_MES".equals(estado));
                 })
                 .orElse(null);
@@ -543,6 +548,18 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
     private static String unir(Stream<String> textos) {
         String unido = textos.filter(Objects::nonNull).distinct().collect(Collectors.joining(", "));
         return unido.isEmpty() ? null : unido;
+    }
+
+    /** Sus conjuntos de la disciplina, en orden; sin disciplina, el de origen (como antes de V59). */
+    private static List<ConjuntoEntity> conjuntosDeLaDisciplina(EquipoEntity e, String disciplina) {
+        if (disciplina == null) {
+            return List.of(e.getConjunto());
+        }
+        return e.conjuntosVigentes().stream()
+                .filter(c -> disciplina.equals(c.getDisciplina().getCodigo()))
+                .sorted(Comparator.comparing((ConjuntoEntity c) -> !c.getId().equals(e.getConjunto().getId()))
+                        .thenComparing(ConjuntoEntity::getId))
+                .toList();
     }
 
     private static boolean deDisciplina(EquipoEntity e, String disciplina) {

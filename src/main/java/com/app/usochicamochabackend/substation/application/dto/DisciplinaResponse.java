@@ -14,15 +14,17 @@ public record DisciplinaResponse(
         String conjuntos,
         @Schema(description = "\"¿Qué se intervino?\" pide también elementos") Boolean usaElementos,
         @Schema(description = "La visita marca equipos (Electromecánico)") Boolean usaEquipos,
-        @Schema(description = "La visita lleva controles de alineación, sellos y rodamientos (Electromecánico)")
+        @Schema(description = "Sin uso desde V59: los controles son medidas de los elementos (D13)")
         Boolean usaControles,
         @Schema(description = "La visita pregunta por repuestos cambiados y horas de funcionamiento (hoja de vida)")
-        Boolean usaRepuestos
+        Boolean usaRepuestos,
+        @Schema(description = "El paso Resultado pregunta «¿Se intervino algún componente crítico?» (V59)")
+        Boolean usaCriticos
 ) {
     public static DisciplinaResponse fromEntity(DisciplinaEntity d) {
         return new DisciplinaResponse(d.getCodigo(), d.getNombre() != null ? d.getNombre() : d.getCodigo(),
                 d.getSigla() != null ? d.getSigla() : d.getCodigo().substring(0, 1),
                 d.getOrden(), d.getCapturaMovil(), d.getConjuntos(), d.getUsaElementos(), d.getUsaEquipos(),
-                d.getUsaControles(), d.getUsaRepuestos());
+                d.getUsaControles(), d.getUsaRepuestos(), d.getUsaCriticos());
     }
 }
