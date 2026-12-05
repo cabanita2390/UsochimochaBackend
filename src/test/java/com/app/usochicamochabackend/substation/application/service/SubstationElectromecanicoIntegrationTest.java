@@ -292,6 +292,14 @@ class SubstationElectromecanicoIntegrationTest {
         assertEquals("mm", marca(v, alineacion).medidas().get(0).unidad());
         assertTrue(marca(v, rodamientos).medidas().isEmpty());
 
+        // La hoja de vida del equipo las muestra, legibles, en la visita y en la historia del elemento.
+        String elementos = hojaVidaUseCase.visitasDeEquipo(m1.id(), "ELECTROMECANICO", 2026, false, false,
+                org.springframework.data.domain.PageRequest.of(0, 10)).getContent().get(0).elementos();
+        assertTrue(elementos.contains("Alineación láser [Desalineación horizontal inicial 0.12 mm; Pata coja Sí; Resultado Dentro de tolerancia]"), elementos);
+        HojaVidaEquipoResponse.Elemento enHoja = hojaVidaUseCase.hojaVidaEquipo(m1.id(), "ELECTROMECANICO", 2026).elementos().stream()
+                .filter(e -> e.nombre().equals("Alineación láser")).findFirst().orElseThrow();
+        assertTrue(enHoja.historia().get(0).nota().contains("Pata coja Sí"), enHoja.historia().get(0).nota());
+
         // Fuera de rango desde el móvil: se descarta esa medida y la visita se guarda igual.
         EjecucionResponse fuera = ejecucionUseCase.registrarEjecucion(visitaMecanica("CONFORME", List.of(motor.getId()), List.of(
                 new ElementoMarcadoRequest(motor.getId(), alineacion.getId(), null, m1.id(), null, null, null, List.of(

@@ -257,6 +257,26 @@ public class HojaVidaVisita {
         return Boolean.TRUE.equals(r.getElementoCompleto()) ? "Se cambió completo" : r.getRepuestoNombre();
     }
 
+    /**
+     * Lo medido en un elemento marcado (D13), para leerlo: «Desalineación horizontal inicial 0.12 mm; Pata coja Sí».
+     * null si no se midió nada.
+     */
+    public static String medidasTexto(com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity m) {
+        if (m.getMedidas() == null || m.getMedidas().isEmpty()) {
+            return null;
+        }
+        return m.getMedidas().stream()
+                .sorted(java.util.Comparator.comparing((com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity x) -> x.getMedida().getOrden())
+                        .thenComparing(x -> x.getMedida().getId()))
+                .map(x -> x.getNombre() + " " + valorLegible(x.getValor()) + (x.getUnidad() != null ? " " + x.getUnidad() : ""))
+                .collect(Collectors.joining("; "));
+    }
+
+    /** «SI» / «NO» guardados se leen «Sí» / «No»; lo demás tal cual. */
+    static String valorLegible(String valor) {
+        return CatalogoMedidas.SI.equals(valor) ? "Sí" : CatalogoMedidas.NO.equals(valor) ? "No" : valor;
+    }
+
     /** En una lista sin columna de elemento: «Terminal de ojo 4/0», o «Borneras de potencia (completo)». */
     public static String etiquetaRepuesto(EjecucionRepuestoEntity r) {
         return Boolean.TRUE.equals(r.getElementoCompleto()) ? r.getElemento().getNombre() + " (completo)" : r.getRepuestoNombre();

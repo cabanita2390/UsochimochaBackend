@@ -223,8 +223,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 .forEach(v -> visitas.putIfAbsent(v.getId(), v));
         List<HojaVidaEquipoResponse.Historia> historia = visitas.values().stream()
                 .map(v -> new HojaVidaEquipoResponse.Historia(v.getFecha(), v.getId(), origen(v),
+                        // La nota del elemento: lo que se escribió y lo que se midió (D13).
                         suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
-                                .map(EjecucionElementoEntity::getDetalle).filter(Objects::nonNull).findFirst().orElse(null),
+                                .map(m -> unir(Stream.of(m.getDetalle(), HojaVidaVisita.medidasTexto(m)).filter(Objects::nonNull)))
+                                .filter(Objects::nonNull).findFirst().orElse(null),
                         unir(susRepuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
                                 .map(r -> HojaVidaVisita.etiquetaRepuesto(r) + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad()))),
                         responsable(v),
@@ -271,6 +273,9 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 v.getTipoActividad(), v.getTipoMantenimiento(),
                 unir(marcas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
                         .map(m -> m.getElemento().getNombre() + (m.getDetalle() != null ? " (" + m.getDetalle() + ")" : "")
+                                // Lo medido (D13) y si es componente crítico (pregunta 21).
+                                + (HojaVidaVisita.medidasTexto(m) != null ? " [" + HojaVidaVisita.medidasTexto(m) + "]" : "")
+                                + (Boolean.TRUE.equals(m.getCritico()) ? " · crítico" : "")
                                 + (Boolean.TRUE.equals(m.getConHallazgo())
                                         ? " · hallazgo" + (m.getHallazgoDetalle() != null ? ": " + m.getHallazgoDetalle() : "") : ""))),
                 v.getResultado(), v.getObservaciones(),
