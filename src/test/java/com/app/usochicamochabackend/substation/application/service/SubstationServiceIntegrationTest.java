@@ -1140,6 +1140,40 @@ class SubstationServiceIntegrationTest {
     }
 
     @Test
+    void ejecucionDelMovil_paraUnaCitaRetiradaDeEstacionDesactivada_seGuardaSinRevivirLaCita() {
+        // Revivirla la dejaría contada en el cumplimiento pero invisible en el Cronograma.
+        ProgramacionEntity retirada = programarEnEstado(estacionUno, actividadUno, 2030, 4, ProgramacionEntity.RETIRADA);
+        estacionUno.setStatus(false);
+        estacionRepository.save(estacionUno);
+
+        EjecucionResponse guardada = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionUno.getId(), "CIVIL",
+                "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), retirada.getId(), null,
+                "CONFORME", "Ejecutada sin señal.", null,
+                UUID.randomUUID()), usuario);
+        entityManager.flush();
+
+        assertNotNull(guardada.id());
+        assertFalse(guardada.esProgramada());
+        assertEquals(ProgramacionEntity.RETIRADA, programacionRepository.findById(retirada.getId()).orElseThrow().getEstado());
+    }
+
+    @Test
+    void restaurarCita_deEstacionDesactivada_esConflicto() {
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 7);
+        cita.setPendienteRetiro(true);
+        programacionRepository.save(cita);
+        estacionUno.setStatus(false);
+        estacionRepository.save(estacionUno);
+
+        var error = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> cronogramaUseCase.restaurar(cita.getId(), usuario));
+        assertEquals(409, error.getStatusCode().value());
+    }
+
+    @Test
     void segundaEjecucionDeLaMismaCita_seGuardaComoNoProgramada_yLaCitaQuedaConUna() {
         // Una cita = una ejecución. Dos técnicos (o dos teléfonos sin señal) registran la misma
         // cita: el segundo trabajo no se pierde, pero no infla el conteo de la cita.

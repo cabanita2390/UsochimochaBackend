@@ -129,6 +129,11 @@ public class GlobalExceptionHandler {
         Throwable cause = ex.getMostSpecificCause();
         String raw = cause != null && cause.getMessage() != null ? cause.getMessage() : ex.getMessage();
         String lower = raw != null ? raw.toLowerCase(Locale.ROOT) : "";
+        // Dos personas creando a la vez la orden del mismo hallazgo: no es un nombre repetido.
+        if (lower.contains("ux_mant_orden_vigente_por_hallazgo")) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body("Ese hallazgo ya tiene una orden de trabajo vigente. Actualice la página.");
+        }
         if (lower.contains("unique")
                 || lower.contains("duplicate")
                 || lower.contains("violates unique constraint")

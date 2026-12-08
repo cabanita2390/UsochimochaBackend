@@ -42,6 +42,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
     private final CatalogoEquipos catalogoEquipos;
     private final CatalogoRepuestos catalogoRepuestos;
     private final SaveActionUseCase saveActionUseCase;
+    private final CalendarioMantenimiento calendario;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionElementoRepository ejecucionElementoRepository;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository ejecucionRepuestoRepository;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository lecturaHorasRepository;
@@ -74,7 +75,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
     public EquipoResponse actualizarEquipo(Long id, EquipoRequest request, UserPrincipal usuario) {
         EquipoEntity equipo = buscar(id);
         aplicar(equipo, request);
-        equipo.setActualizadoEn(LocalDateTime.now());
+        equipo.setActualizadoEn(calendario.ahora());
         EquipoEntity guardado = equipoRepository.save(equipo);
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el equipo " + guardado.getNombre()
                 + " en la estación " + guardado.getEstacion().getNombre());
@@ -92,7 +93,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
             }
         }
         equipo.setStatus(activo);
-        equipo.setActualizadoEn(LocalDateTime.now());
+        equipo.setActualizadoEn(calendario.ahora());
         EquipoEntity guardado = equipoRepository.save(equipo);
         saveActionUseCase.save("El usuario " + usuario.username() + (activo ? " ha reactivado" : " ha dado de baja")
                 + " el equipo " + guardado.getNombre() + " en la estación " + guardado.getEstacion().getNombre());

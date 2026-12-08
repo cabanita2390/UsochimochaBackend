@@ -456,7 +456,7 @@ public class ExportacionEstacionesService {
             return null;
         }
         LocalDate fin = e.seguimiento() != null && e.seguimiento().cerradoEn() != null
-                ? e.seguimiento().cerradoEn().toLocalDate() : LocalDate.now();
+                ? e.seguimiento().cerradoEn().toLocalDate() : LocalDate.now(CalendarioMantenimiento.ZONA);
         return Math.max(0, ChronoUnit.DAYS.between(e.fecha(), fin));
     }
 

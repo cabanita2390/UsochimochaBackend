@@ -188,12 +188,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             // Una cita = una ejecución. Si otro técnico (u otro teléfono, sin señal) ya la
             // registró, este trabajo se guarda igual pero como no programado: no se pierde y no
             // infla el conteo de la cita. Rechazarlo no sirve: el móvil lo reintentaría siempre.
-            // El bloqueo de la cita serializa dos registros simultáneos de la misma cita.
-            if (programacion != null) {
-                programacionRepository.findByIdParaActualizar(programacion.getId());
-                if (ejecucionRepository.existsByProgramacion_Id(programacion.getId())) {
-                    programacion = null;
-                }
+            // citaVigenteParaEjecucion ya tomó el bloqueo de la cita: dos registros simultáneos
+            // de la misma cita quedan en fila.
+            if (programacion != null && ejecucionRepository.existsByProgramacion_Id(programacion.getId())) {
+                programacion = null;
             }
         }
 
@@ -336,16 +334,27 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
      * se deshacía su publicación (BORRADOR) o se descartaba: sin esto la ejecución se guardaba
      * pero no aparecía en el móvil, ni en el Cronograma ni en el cumplimiento.
      * Si ya existe otra cita vigente igual (estación, actividad, mes), la ejecución se enlaza a
-     * esa. Nunca lanza: si este POST fallara, el móvil marcaría el registro como fallido.
+     * esa. Devuelve null (la visita se guarda sin enlazar) si habría que revivir una cita cuya
+     * estación o actividad ya está desactivada. Nunca lanza: si este POST fallara, el móvil
+     * marcaría el registro como fallido.
      */
     private ProgramacionEntity citaVigenteParaEjecucion(ProgramacionEntity cita) {
         boolean vigente = cita.getStatus() && !ProgramacionEntity.RETIRADA.equals(cita.getEstado());
-        ProgramacionEntity destino = vigente ? cita
+        ProgramacionEntity candidata = vigente ? cita
                 : programacionRepository.findFirstByAnioAndMesAndEstacion_IdAndActividad_IdAndStatusTrueAndEstadoNot(
                         cita.getAnio(), cita.getMes(), cita.getEstacion().getId(), cita.getActividad().getId(),
                         ProgramacionEntity.RETIRADA).orElse(cita);
+        // Bloquear antes de mirar o cambiar la cita: serializa dos visitas simultáneas a la misma.
+        ProgramacionEntity destino = programacionRepository.findByIdParaActualizar(candidata.getId()).orElse(candidata);
         if (destino.getStatus() && ProgramacionEntity.PUBLICADA.equals(destino.getEstado())) {
             return destino;
+        }
+        // Revivir una cita retirada o en borrador solo tiene sentido si su estación y su actividad
+        // siguen activas: si no, quedaría contada en el cumplimiento pero invisible en el Cronograma.
+        // En ese caso la visita se guarda igual, como no programada.
+        if (!destino.getEstacion().getStatus() || !destino.getActividad().getStatus()) {
+            log.warn("Visita a la cita {} de una estación o actividad desactivada: se guarda sin enlazar", destino.getId());
+            return null;
         }
         destino.setStatus(true);
         destino.setEstado(ProgramacionEntity.PUBLICADA);
@@ -353,6 +362,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         destino.setPendienteRetiro(false);
         return programacionRepository.save(destino);
     }
+
 
     /**
      * Compara el registro guardado con lo que llega en la edición, campo por campo, con los
@@ -405,7 +415,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             existente.ifPresent(seguimiento -> {
                 seguimiento.setStatus(false);
                 seguimiento.setActualizadoPor(usuario);
-                seguimiento.setActualizadoEn(LocalDateTime.now());
+                seguimiento.setActualizadoEn(calendario.ahora());
                 hallazgoSeguimientoRepository.save(seguimiento);
             });
             return;
@@ -421,7 +431,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         seguimiento.setCerradoPor(null);
         seguimiento.setCerradoEn(null);
         seguimiento.setActualizadoPor(usuario);
-        seguimiento.setActualizadoEn(LocalDateTime.now());
+        seguimiento.setActualizadoEn(calendario.ahora());
         hallazgoSeguimientoRepository.save(seguimiento);
     }
 

@@ -156,6 +156,12 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
         if (!cita.getPendienteRetiro()) {
             throw conflicto("La cita no está marcada para quitar");
         }
+        if (!cita.getEstacion().getStatus()) {
+            throw conflicto("La estación " + cita.getEstacion().getNombre() + " está desactivada: actívela antes de restaurar la cita");
+        }
+        if (!cita.getActividad().getStatus()) {
+            throw conflicto("La actividad " + cita.getActividad().getNombre() + " está desactivada: actívela antes de restaurar la cita");
+        }
         cita.setPendienteRetiro(false);
         programacionRepository.save(cita);
         saveActionUseCase.save("El usuario " + usuario.username() + " ha restaurado en el cronograma "

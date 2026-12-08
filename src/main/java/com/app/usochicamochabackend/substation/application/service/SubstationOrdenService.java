@@ -15,6 +15,7 @@ import com.app.usochicamochabackend.substation.application.dto.EvidenciaResponse
 import com.app.usochicamochabackend.substation.application.dto.OperarioResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenDetalleResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenEventoResponse;
+import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenMovilResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenResumenResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationEjecucionUseCase;
@@ -334,7 +335,20 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
                         OrdenResumenResponse.fromEntity(o, hoy),
                         evidenciaRepository.findByEjecucion_Id(o.getEjecucionOrigen().getId()).stream()
                                 .map(EvidenciaResponse::fromEntity).toList(),
-                        ultimaDevolucion(o.getId())))
+                        ultimaDevolucion(o.getId()),
+                        dondeProblema(o)))
+                .toList();
+    }
+
+    /** Lo que el técnico marcó como «aquí está el problema» en la visita que originó la orden (V57). */
+    private static List<ElementoMarcadoResponse> dondeProblema(OrdenTrabajoEntity orden) {
+        var elementos = orden.getEjecucionOrigen().getElementos();
+        if (elementos == null) {
+            return List.of();
+        }
+        return elementos.stream()
+                .filter(m -> Boolean.TRUE.equals(m.getConHallazgo()))
+                .map(ElementoMarcadoResponse::fromEntity)
                 .toList();
     }
 

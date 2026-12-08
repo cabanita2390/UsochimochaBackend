@@ -368,6 +368,7 @@ class SubstationOrdenIntegrationTest {
         assertThat(mias).extracting(o -> o.orden().id()).containsExactly(alta.id(), media.id());
         assertThat(mias.get(0).evidenciasHallazgo()).isEmpty();
         assertThat(mias.get(0).motivoDevolucion()).isNull();
+        assertThat(mias.get(0).dondeProblema()).isEmpty(); // Civil: sin elementos marcados
         assertThat(mias.get(0).orden().instrucciones()).isEqualTo("Sellar la fisura con mortero epóxico.");
     }
 
