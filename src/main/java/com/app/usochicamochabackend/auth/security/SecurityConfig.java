@@ -73,8 +73,12 @@ public class SecurityConfig {
                     http.requestMatchers(HttpMethod.POST, "/api/v1/moto/*/oil-change").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.POST, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
-                    http.requestMatchers(HttpMethod.PUT, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
+                    // Corregir o eliminar un cambio de aceite ya registrado ("en caso de error"): solo ADMIN.
+                    // La web solo le muestra Editar/Eliminar al ADMIN y el móvil nunca corrige.
+                    http.requestMatchers(HttpMethod.PUT, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasRole("ADMIN");
                     http.requestMatchers(HttpMethod.DELETE, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasRole("ADMIN");
+                    http.requestMatchers(HttpMethod.PUT, "/api/v1/vehicle/oil-change/**").hasRole("ADMIN");
+                    http.requestMatchers(HttpMethod.DELETE, "/api/v1/vehicle/oil-change/**").hasRole("ADMIN");
 
                     // 2b. Catálogos y marcas
                     http.requestMatchers(HttpMethod.GET, "/api/v1/catalog/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");

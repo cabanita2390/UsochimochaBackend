@@ -11,7 +11,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -55,7 +54,6 @@ public class OilChangeController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     @Operation(
             summary = "Corregir un cambio de aceite de maquinaria ya registrado",
             description = "Actualiza cualquier registro del historial (no solo el más reciente), en caso de error de captura. El tipo (motor/hidráulico) del registro no cambia.")
@@ -65,7 +63,6 @@ public class OilChangeController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Eliminar un cambio de aceite de maquinaria (soft-delete)")
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         manageMachineOilChangeHistoryUseCase.eliminarCambioAceite(id);

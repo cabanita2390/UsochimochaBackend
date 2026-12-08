@@ -11,7 +11,6 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +34,6 @@ public class RefuelingRecordController {
     private final RegisterRefuelingRecordUseCase registerRefuelingRecordUseCase;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('OPERARIO', 'SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<RefuelingRecordResponse> registrar(
             @RequestPart(value = "vehicleId", required = false) String vehicleId,
             @RequestPart(value = "machineId", required = false) String machineId,
@@ -60,7 +58,6 @@ public class RefuelingRecordController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('OPERARIO', 'SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<Page<RefuelingRecordResponse>> listar(
             @PageableDefault(size = 20) Pageable pageable,
             @RequestParam(required = false) Boolean activo) {
@@ -68,7 +65,6 @@ public class RefuelingRecordController {
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<RefuelingRecordResponse> actualizar(
             @PathVariable Long id,
             @RequestPart(value = "vehicleId", required = false) String vehicleId,
@@ -93,7 +89,6 @@ public class RefuelingRecordController {
     @DeleteMapping("/{id}")
     // SUPERVISOR_OPERATIVO también elimina: maneja mucha información de combustibles y
     // necesita corregir sus propios errores (CRUD completo en combustibles). Es soft-delete.
-    @PreAuthorize("hasAnyRole('SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         registerRefuelingRecordUseCase.eliminar(id);
         return ResponseEntity.noContent().build();

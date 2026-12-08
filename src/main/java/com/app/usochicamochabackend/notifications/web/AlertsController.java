@@ -12,7 +12,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -34,7 +33,6 @@ public class AlertsController {
      * @return Page de PreventiveAlertDTO
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Page<PreventiveAlertDTO>> getAllAlerts(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size,
@@ -68,7 +66,6 @@ public class AlertsController {
      * @return PreventiveAlertDTO
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<PreventiveAlertDTO> getAlert(@PathVariable Long id) {
         log.debug("📋 Obteniendo alerta con ID: {}", id);
 
@@ -92,7 +89,6 @@ public class AlertsController {
      * @return Page de PreventiveAlertDTO
      */
     @GetMapping("/by-asset/{assetId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Page<PreventiveAlertDTO>> getAlertsByAsset(
             @PathVariable String assetId,
             @RequestParam(defaultValue = "0") int page,
@@ -115,7 +111,6 @@ public class AlertsController {
      * @return JSON con conteos: {amarillo: X, rojo: Y, verde: Z, total: W}
      */
     @GetMapping("/count")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<AlertCountDTO> getAlertCounts() {
         log.debug("📊 Obteniendo conteo de alertas");
 
@@ -138,7 +133,6 @@ public class AlertsController {
      * @return Mensaje indicando cuántas alertas se limpiaron
      */
     @DeleteMapping("/cleanup")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CleanupResultDTO> cleanupOldAlerts() {
         log.info("🧹 Limpiando alertas antiguas con IDs numéricos...");
 
@@ -174,7 +168,6 @@ public class AlertsController {
      * @return Mensaje indicando que el cálculo fue completado
      */
     @PostMapping("/refresh")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CalculationResultDTO> refreshAlerts() {
         log.info("🔄 Refrescando alertas para usuario autenticado...");
 
@@ -215,7 +208,6 @@ public class AlertsController {
      * @return Mensaje indicando que el cálculo fue completado
      */
     @PostMapping("/calculate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CalculationResultDTO> manuallyCalculateAlerts() {
         log.info("🔄 Disparando cálculo manual de alertas...");
 
@@ -256,7 +248,6 @@ public class AlertsController {
      * @return Respuesta indicando éxito
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Void> deleteAlert(@PathVariable Long id) {
         log.debug("🗑️ Eliminando alerta con ID: {}", id);
 
@@ -295,7 +286,6 @@ public class AlertsController {
      * GET /api/v1/alerts/debug/oil-changes - DIAGNÓSTICO: Ver datos de cambios de aceite en BD
      */
     @GetMapping("/debug/oil-changes")
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<String> debugOilChanges() {
         log.info("🔍 [DEBUG] Consultando oil_changes en BD...");
         try {
