@@ -39,7 +39,10 @@ public record EjecucionResponse(
         @Schema(description = "Eléctrico: texto de \"Otros\" en conjuntos; null si no se usó") String conjuntoOtro,
         @Schema(description = "Eléctrico: texto de \"Otros\" en elementos; null si no se usó") String elementoOtro,
         @Schema(description = "Hoja de vida: repuestos cambiados en la visita") List<RepuestoVisitaResponse> repuestos,
-        @Schema(description = "Hoja de vida: horas de funcionamiento leídas") List<LecturaHorasResponse> lecturasHoras
+        @Schema(description = "Hoja de vida: horas de funcionamiento leídas") List<LecturaHorasResponse> lecturasHoras,
+        @Schema(description = "Cita vencida: id del motivo de la lista; null si fue «Otro» o no aplica") Long motivoRetrasoId,
+        @Schema(description = "Cita vencida: nombre del motivo de la lista", example = "Faltaron repuestos o materiales") String motivoRetraso,
+        @Schema(description = "Cita vencida: texto de «Otro motivo»") String motivoRetrasoDetalle
 ) {
     public static EjecucionResponse fromEntity(
             EjecucionEntity entity, List<EvidenciaResponse> evidencias, List<EjecucionEdicionResponse> ediciones,
@@ -84,6 +87,9 @@ public record EjecucionResponse(
                 entity.getConjuntoOtro(),
                 entity.getElementoOtro(),
                 entity.getRepuestos().stream().map(RepuestoVisitaResponse::fromEntity).toList(),
-                entity.getLecturasHoras().stream().map(LecturaHorasResponse::fromEntity).toList());
+                entity.getLecturasHoras().stream().map(LecturaHorasResponse::fromEntity).toList(),
+                entity.getMotivoRetraso() != null ? entity.getMotivoRetraso().getId() : null,
+                entity.getMotivoRetraso() != null ? entity.getMotivoRetraso().getNombre() : null,
+                entity.getMotivoRetrasoDetalle());
     }
 }

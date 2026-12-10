@@ -38,8 +38,26 @@ public record EjecucionEditRequest(
         @Schema(description = "Hoja de vida: repuestos cambiados. null = no se cambian; lista vacía = se quitan todos")
         List<RepuestoVisitaRequest> repuestos,
         @Schema(description = "Hoja de vida: horas leídas. null = no se cambian; lista vacía = se quitan todas")
-        List<LecturaHorasRequest> lecturasHoras
+        List<LecturaHorasRequest> lecturasHoras,
+        @Schema(description = "Cita vencida: motivo de la lista. Con motivoRetrasoDetalle: ambos null = no se cambia; "
+                + "id = ese motivo; id null + texto = «Otro motivo»; id null + texto vacío = se quita.")
+        Long motivoRetrasoId,
+        @Schema(description = "Cita vencida: texto de «Otro motivo» (máx. 300). Ver motivoRetrasoId.")
+        String motivoRetrasoDetalle
 ) {
+    /** Sin motivo de retraso (clientes anteriores a la pregunta de citas vencidas): no lo cambia. */
+    public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
+            String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,
+            String resultado, String observaciones, String descripcionLibre, String motivoEdicion,
+            List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro, String elementoOtro,
+            List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturasHoras) {
+        this(fecha, mesEjecucion, semanaEjecucion, tipoMantenimiento, tipoActividad, actividadId,
+                motivoNoCatalogado, resultado, observaciones, descripcionLibre, motivoEdicion,
+                conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados, elementosOtros,
+                repuestos, lecturasHoras, null, null);
+    }
+
     /** Sin repuestos ni horas (clientes anteriores a la hoja de vida): no los cambia. */
     public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
             String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,

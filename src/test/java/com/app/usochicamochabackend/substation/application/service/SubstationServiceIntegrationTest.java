@@ -36,6 +36,10 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEnt
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.PublicacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.MotivoRetrasoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.entity.MotivoRetrasoEntity;
+import com.app.usochicamochabackend.substation.application.dto.MotivoRetrasoRequest;
+import com.app.usochicamochabackend.substation.application.port.SubstationMotivoRetrasoUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.HallazgoSeguimientoRepository;
@@ -144,6 +148,12 @@ class SubstationServiceIntegrationTest {
 
     @Autowired
     private DataSource dataSource;
+
+    @Autowired
+    private MotivoRetrasoRepository motivoRetrasoRepository;
+
+    @Autowired
+    private SubstationMotivoRetrasoUseCase motivoRetrasoUseCase;
 
     @Autowired
     private EntityManager entityManager;
@@ -465,6 +475,141 @@ class SubstationServiceIntegrationTest {
                 UUID.randomUUID());
 
         assertThrows(BadRequestException.class, () -> ejecucionUseCase.registrarEjecucion(request, usuario));
+    }
+
+    // --- Motivo de retraso de una cita vencida (V60) -------------------------------------------------
+
+    /** Visita de una cita con el motivo de retraso (los demás campos opcionales en null). */
+    private EjecucionRequest conMotivoRetraso(ProgramacionEntity cita, Long motivoId, String detalle) {
+        return new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionUno.getId(), "CIVIL",
+                "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), cita.getId(), null,
+                "CONFORME", "Se hizo tarde.", null,
+                UUID.randomUUID(), null, null, null, null, null, null, null, null, null,
+                motivoId, detalle);
+    }
+
+    private EjecucionEditRequest edicionMotivo(EjecucionResponse e, Long motivoId, String detalle) {
+        return new EjecucionEditRequest(
+                e.fecha(), e.mesEjecucion(), e.semanaEjecucion(), e.tipoMantenimiento(), e.tipoActividad(),
+                e.actividadId(), e.motivoNoCatalogado(), e.resultado(), e.observaciones(), e.descripcionLibre(),
+                "Se corrigió el motivo del retraso de la cita.",
+                null, null, null, null, null, null, null, null, motivoId, detalle);
+    }
+
+    @Test
+    void registrarEjecucion_guardaElMotivoDeRetrasoDeLaLista() {
+        MotivoRetrasoEntity repuestos = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("Faltaron repuestos o materiales").orden(1).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+
+        EjecucionResponse guardada = ejecucionUseCase.registrarEjecucion(
+                conMotivoRetraso(cita, repuestos.getId(), "texto que sobra"), usuario);
+
+        assertEquals(repuestos.getId(), guardada.motivoRetrasoId());
+        assertEquals("Faltaron repuestos o materiales", guardada.motivoRetraso());
+        assertNull(guardada.motivoRetrasoDetalle(), "con un motivo de la lista el texto de «Otro» no se guarda");
+    }
+
+    @Test
+    void registrarEjecucion_otroMotivoGuardaElTextoYUnMotivoInexistenteNoRechaza() {
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse otro = ejecucionUseCase.registrarEjecucion(
+                conMotivoRetraso(cita, null, "  Se dañó   la motobomba  "), usuario);
+        assertNull(otro.motivoRetrasoId());
+        assertEquals("Se dañó la motobomba", otro.motivoRetrasoDetalle());
+
+        // Lista vieja en el teléfono: el motivo ya no existe. Se guarda la visita, sin motivo.
+        ProgramacionEntity otraCita = programar(estacionDos, actividadUno, 2030, 2);
+        EjecucionRequest viejo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionDos.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), otraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID(),
+                null, null, null, null, null, null, null, null, null, 999_999L, null);
+        EjecucionResponse sinMotivo = ejecucionUseCase.registrarEjecucion(viejo, usuario);
+        assertNull(sinMotivo.motivoRetrasoId());
+        assertNull(sinMotivo.motivoRetrasoDetalle());
+
+        // Texto de más de 300 desde el móvil: se recorta, no se rechaza.
+        ProgramacionEntity terceraCita = programar(estacionTres, actividadUno, 2030, 2);
+        EjecucionRequest largo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionTres.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), terceraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID(),
+                null, null, null, null, null, null, null, null, null, null, "x".repeat(400));
+        assertEquals(300, ejecucionUseCase.registrarEjecucion(largo, usuario).motivoRetrasoDetalle().length());
+    }
+
+    @Test
+    void editarEjecucion_cambiaQuitaYConservaElMotivoDeRetraso() {
+        MotivoRetrasoEntity clima = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("Clima o vía de acceso").orden(2).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(conMotivoRetraso(cita, null, "Sin transporte"), usuario);
+
+        EjecucionResponse aLista = ejecucionUseCase.editarEjecucion(creada.id(), edicionMotivo(creada, clima.getId(), null), usuario);
+        assertEquals("Clima o vía de acceso", aLista.motivoRetraso());
+        assertNull(aLista.motivoRetrasoDetalle());
+        var cambio = aLista.ediciones().get(0).cambios().stream()
+                .filter(c -> c.campo().equals("motivoRetraso")).findFirst().orElseThrow();
+        assertEquals("Otro: Sin transporte", cambio.antes());
+        assertEquals("Clima o vía de acceso", cambio.despues());
+
+        // Ambos null (cliente anterior): no lo toca, aunque cambie otra cosa.
+        var otraCosa = new EjecucionEditRequest(
+                aLista.fecha(), aLista.mesEjecucion(), aLista.semanaEjecucion(), aLista.tipoMantenimiento(),
+                aLista.tipoActividad(), aLista.actividadId(), aLista.motivoNoCatalogado(), aLista.resultado(),
+                "Observación corregida.", aLista.descripcionLibre(), "Se corrigió la observación de la visita.");
+        assertEquals(clima.getId(), ejecucionUseCase.editarEjecucion(creada.id(), otraCosa, usuario).motivoRetrasoId());
+
+        // Texto vacío sin motivo: se quita.
+        EjecucionResponse actual = ejecucionUseCase.obtenerEjecucion(creada.id());
+        EjecucionResponse sinMotivo = ejecucionUseCase.editarEjecucion(creada.id(), edicionMotivo(actual, null, ""), usuario);
+        assertNull(sinMotivo.motivoRetrasoId());
+        assertNull(sinMotivo.motivoRetrasoDetalle());
+    }
+
+    @Test
+    void editarEjecucion_rechazaMotivoQuitadoDeLaListaSalvoQueYaFueraElDeLaVisita() {
+        MotivoRetrasoEntity viejo = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("No hubo transporte").orden(3).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(conMotivoRetraso(cita, viejo.getId(), null), usuario);
+        motivoRetrasoUseCase.cambiarEstado(viejo.getId(), false, usuario);
+
+        // Era el de la visita: se puede seguir corrigiendo lo demás con el mismo motivo.
+        var mismo = new EjecucionEditRequest(
+                creada.fecha(), creada.mesEjecucion(), creada.semanaEjecucion(), creada.tipoMantenimiento(),
+                creada.tipoActividad(), creada.actividadId(), creada.motivoNoCatalogado(), creada.resultado(),
+                "Observación corregida.", creada.descripcionLibre(), "Se corrigió la observación de la visita.",
+                null, null, null, null, null, null, null, null, viejo.getId(), null);
+        assertEquals(viejo.getId(), ejecucionUseCase.editarEjecucion(creada.id(), mismo, usuario).motivoRetrasoId());
+
+        ProgramacionEntity otraCita = programar(estacionDos, actividadUno, 2030, 2);
+        EjecucionRequest sinMotivo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionDos.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), otraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID());
+        EjecucionResponse otra = ejecucionUseCase.registrarEjecucion(sinMotivo, usuario);
+        assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.editarEjecucion(otra.id(), edicionMotivo(otra, viejo.getId(), null), usuario));
+        assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.editarEjecucion(otra.id(), edicionMotivo(otra, null, "x".repeat(301)), usuario));
+    }
+
+    @Test
+    void motivosRetraso_crearListarQuitarYNombreRepetido() {
+        var creado = motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("  estación   en operación ", null), usuario);
+        assertEquals("Estación en operación", creado.nombre());
+        assertTrue(creado.activo());
+
+        ResponseStatusException repetido = assertThrows(ResponseStatusException.class,
+                () -> motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("ESTACION EN OPERACION", null), usuario));
+        assertEquals(409, repetido.getStatusCode().value());
+
+        motivoRetrasoUseCase.cambiarEstado(creado.id(), false, usuario);
+        assertTrue(motivoRetrasoUseCase.listar(false).stream().noneMatch(m -> m.id().equals(creado.id())));
+        assertTrue(motivoRetrasoUseCase.listar(true).stream().anyMatch(m -> m.id().equals(creado.id()) && !m.activo()));
+        // Quitado, su nombre queda libre.
+        assertNotNull(motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("Estación en operación", null), usuario).id());
     }
 
     @Test

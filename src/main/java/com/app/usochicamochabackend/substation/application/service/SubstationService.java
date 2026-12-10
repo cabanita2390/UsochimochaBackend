@@ -20,6 +20,7 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEl
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.MedidaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.MotivoRetrasoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EvidenciaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.HallazgoSeguimientoEntity;
@@ -34,6 +35,7 @@ import com.app.usochicamochabackend.substation.infrastructure.repository.Element
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionEdicionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.MotivoRetrasoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionSpecifications;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EvidenciaRepository;
@@ -101,6 +103,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private final CatalogoEquipos catalogoEquipos;
     private final CatalogoMedidas catalogoMedidas;
     private final HojaVidaVisita hojaVidaVisita;
+    private final MotivoRetrasoRepository motivoRetrasoRepository;
 
     // NO_PROGRAMADO en tipoMantenimiento / tipoActividad es obsoleto: si un trabajo estaba en el
     // cronograma lo dice esProgramada (registro desde una cita), y la web y el móvil ya no lo
@@ -119,6 +122,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
     /** Tope de los textos "Otros" (columna VARCHAR(200)). */
     static final int LARGO_MAXIMO_OTRO = 200;
+
+    /** Tope del texto de «Otro motivo» de retraso (columna VARCHAR(300)). */
+    static final int LARGO_MAXIMO_MOTIVO_RETRASO = 300;
 
 
 
@@ -206,6 +212,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             log.warn("Visita {} de {} sin conjunto: se guarda igual", request.uuidCliente(), disciplina.getCodigo());
         }
 
+        MotivoRetraso motivoRetraso = motivoRetrasoDelMovil(request.uuidCliente(), request.motivoRetrasoId(),
+                request.motivoRetrasoDetalle());
+
         EjecucionEntity entity = EjecucionEntity.builder()
                 .fecha(request.fecha())
                 .mesEjecucion(request.mesEjecucion())
@@ -227,6 +236,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .conjuntos(conjuntos)
                 .conjuntoOtro(textoOtro(request.conjuntoOtro()))
                 .elementoOtro(textoOtro(request.elementoOtro()))
+                .motivoRetraso(motivoRetraso.motivo())
+                .motivoRetrasoDetalle(motivoRetraso.detalle())
                 .build();
         aplicarMarcas(entity, marcas);
         // Hoja de vida: primero las horas (el próximo cambio por horas parte de ellas), luego los repuestos.
@@ -773,6 +784,74 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     }
 
     /** Texto de "Otros": sin espacios sobrantes, vacío → null, recortado al largo de la columna. */
+    /**
+     * Por qué no se hizo a tiempo una cita vencida: un motivo de la lista, o «Otro motivo» (sin motivo y con
+     * texto). Ninguno de los dos = no aplica.
+     */
+    private record MotivoRetraso(MotivoRetrasoEntity motivo, String detalle) {
+        static final MotivoRetraso NINGUNO = new MotivoRetraso(null, null);
+
+        /** Para el historial de ediciones; null si no hay. */
+        String describir() {
+            if (motivo != null) {
+                return motivo.getNombre();
+            }
+            return detalle != null ? "Otro: " + detalle : null;
+        }
+    }
+
+    /**
+     * Desde el móvil nunca se rechaza (pudo registrarse sin señal con una lista vieja): un motivo que ya no
+     * existe se pierde, pero el texto de «Otro» se guarda; uno quitado de la lista se guarda igual (el operario
+     * lo eligió). El servidor no lo exige: las colas de móviles anteriores a esta pregunta no lo traen.
+     */
+    private MotivoRetraso motivoRetrasoDelMovil(java.util.UUID uuidCliente, Long motivoId, String detalle) {
+        if (motivoId != null) {
+            var motivo = motivoRetrasoRepository.findById(motivoId);
+            if (motivo.isPresent()) {
+                return new MotivoRetraso(motivo.get(), null);
+            }
+            log.warn("Visita {} con el motivo de retraso {} que no existe: se guarda sin él", uuidCliente, motivoId);
+        }
+        String texto = textoMotivoRetraso(detalle);
+        return texto == null ? MotivoRetraso.NINGUNO : new MotivoRetraso(null, texto);
+    }
+
+    /**
+     * Edición: ambos null = no se cambia; id = ese motivo (uno quitado de la lista solo si ya era el de la
+     * visita); id null + texto = «Otro motivo»; id null + texto vacío = se quita.
+     */
+    private MotivoRetraso motivoRetrasoEditado(EjecucionEntity actual, Long motivoId, String detalle) {
+        if (motivoId == null && detalle == null) {
+            return new MotivoRetraso(actual.getMotivoRetraso(), actual.getMotivoRetrasoDetalle());
+        }
+        if (motivoId != null) {
+            MotivoRetrasoEntity motivo = motivoRetrasoRepository.findById(motivoId)
+                    .orElseThrow(() -> new BadRequestException("Motivo de retraso desconocido: id=" + motivoId));
+            boolean eraElDeLaVisita = actual.getMotivoRetraso() != null && actual.getMotivoRetraso().getId().equals(motivoId);
+            if (!Boolean.TRUE.equals(motivo.getStatus()) && !eraElDeLaVisita) {
+                throw new BadRequestException("El motivo «" + motivo.getNombre() + "» ya no está en la lista");
+            }
+            return new MotivoRetraso(motivo, null);
+        }
+        if (detalle.isBlank()) {
+            return MotivoRetraso.NINGUNO;
+        }
+        String texto = detalle.trim().replaceAll("\\s+", " ");
+        if (texto.length() > LARGO_MAXIMO_MOTIVO_RETRASO) {
+            throw new BadRequestException("El motivo del retraso admite máximo " + LARGO_MAXIMO_MOTIVO_RETRASO + " caracteres");
+        }
+        return new MotivoRetraso(null, texto);
+    }
+
+    private static String textoMotivoRetraso(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return null;
+        }
+        String limpio = texto.trim().replaceAll("\\s+", " ");
+        return limpio.length() > LARGO_MAXIMO_MOTIVO_RETRASO ? limpio.substring(0, LARGO_MAXIMO_MOTIVO_RETRASO) : limpio;
+    }
+
     private static String textoOtro(String texto) {
         if (texto == null || texto.isBlank()) {
             return null;
@@ -933,6 +1012,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             marcas = marcas.stream().filter(m -> m.conjunto() == null || finales.contains(m.conjunto())).toList();
         }
         marcas = soloConHallazgo(marcas, request.resultado());
+        MotivoRetraso motivoRetraso = motivoRetrasoEditado(entity, request.motivoRetrasoId(), request.motivoRetrasoDetalle());
         String conjuntoOtro = request.conjuntoOtro() == null ? entity.getConjuntoOtro() : textoOtro(request.conjuntoOtro());
         String elementoOtro = request.elementoOtro() == null ? entity.getElementoOtro() : textoOtro(request.elementoOtro());
 
@@ -944,6 +1024,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 describir(marcas));
         agregarSiCambio(cambios, "conjuntoOtro", entity.getConjuntoOtro(), conjuntoOtro);
         agregarSiCambio(cambios, "elementoOtro", entity.getElementoOtro(), elementoOtro);
+        agregarSiCambio(cambios, "motivoRetraso",
+                new MotivoRetraso(entity.getMotivoRetraso(), entity.getMotivoRetrasoDetalle()).describir(),
+                motivoRetraso.describir());
         String repuestosAntes = HojaVidaVisita.describirRepuestos(entity.getRepuestos());
         String horasAntes = HojaVidaVisita.describirLecturas(entity.getLecturasHoras());
         LocalDate fechaAntes = entity.getFecha();
@@ -964,6 +1047,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         aplicarMarcas(entity, marcas);
         entity.setConjuntoOtro(conjuntoOtro);
         entity.setElementoOtro(elementoOtro);
+        entity.setMotivoRetraso(motivoRetraso.motivo());
+        entity.setMotivoRetrasoDetalle(motivoRetraso.detalle());
 
         // Hoja de vida (null = el cliente no los envía: se dejan como estaban). Si la edición falla más
         // abajo, la transacción se deshace y nada de esto queda.

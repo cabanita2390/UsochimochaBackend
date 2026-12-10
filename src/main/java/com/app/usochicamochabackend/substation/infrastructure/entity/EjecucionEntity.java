@@ -130,4 +130,13 @@ public class EjecucionEntity {
 
     @Column(name = "elemento_otro", length = 200)
     private String elementoOtro;
+
+    /** Por qué no se hizo a tiempo (V60): un motivo de la lista; null si fue «Otro» o la cita no estaba vencida. */
+    @ManyToOne
+    @JoinColumn(name = "motivo_retraso_id")
+    private MotivoRetrasoEntity motivoRetraso;
+
+    /** Texto de «Otro motivo» (solo cuando motivoRetraso es null). */
+    @Column(name = "motivo_retraso_detalle", length = 300)
+    private String motivoRetrasoDetalle;
 }

@@ -27,6 +27,13 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
 
     boolean existsByActividad_Id(Long actividadId);
 
+    /** Visitas por motivo de retraso: [motivoId, cuántas] (Configuración muestra cuántas usaron cada uno). */
+    @Query(
+            "select e.motivoRetraso.id, count(e) from EjecucionEntity e where e.motivoRetraso is not null group by e.motivoRetraso.id")
+    List<Object[]> contarPorMotivoRetraso();
+
+    long countByMotivoRetraso_Id(Long motivoRetrasoId);
+
     /** Actividades con al menos una ejecución (su disciplina ya no se puede cambiar). */
     @Query("SELECT DISTINCT e.actividad.id FROM EjecucionEntity e WHERE e.actividad IS NOT NULL")
     List<Long> actividadesEjecutadas();

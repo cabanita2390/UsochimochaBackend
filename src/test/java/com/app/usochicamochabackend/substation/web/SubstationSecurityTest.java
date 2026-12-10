@@ -13,6 +13,7 @@ import com.app.usochicamochabackend.substation.application.port.SubstationCronog
 import com.app.usochicamochabackend.substation.application.service.CalendarioMantenimiento;
 import com.app.usochicamochabackend.substation.application.port.SubstationIndicadoresUseCase;
 import com.app.usochicamochabackend.substation.application.port.SubstationOrdenUseCase;
+import com.app.usochicamochabackend.substation.application.port.SubstationMotivoRetrasoUseCase;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -40,7 +41,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * "denegado" que responde 403 antes de llegar al controller.
  */
 @WebMvcTest({SubstationController.class, SubstationCatalogAdminController.class, SubstationHallazgoController.class,
-        SubstationCronogramaController.class, SubstationOrdenController.class})
+        SubstationCronogramaController.class, SubstationOrdenController.class, SubstationMotivoRetrasoController.class})
 @AutoConfigureMockMvc
 @Import({SecurityConfig.class, CalendarioMantenimiento.class})
 class SubstationSecurityTest {
@@ -68,6 +69,9 @@ class SubstationSecurityTest {
 
     @MockBean
     private SubstationOrdenUseCase ordenUseCase;
+
+    @MockBean
+    private SubstationMotivoRetrasoUseCase motivoRetrasoUseCase;
 
     @MockBean
     private JwtUtils jwtUtils;
@@ -150,6 +154,16 @@ class SubstationSecurityTest {
             "PUT,    /api/v1/substation/actividades/1,              SUPERVISOR_OPERATIVO, false",
             "PATCH,  /api/v1/substation/estaciones/1/estado,        OPERARIO,             false",
             "PATCH,  /api/v1/substation/estaciones/1/estado,        ADMIN,                true",
+            // Motivos de retraso: el móvil los lee; la lista la edita solo ADMIN
+            "GET,    /api/v1/substation/motivos-retraso,            OPERARIO,             true",
+            "GET,    /api/v1/substation/motivos-retraso?incluirInactivos=true, SUPERVISOR_OPERATIVO, true",
+            "POST,   /api/v1/substation/motivos-retraso,            ADMIN,                true",
+            "POST,   /api/v1/substation/motivos-retraso,            SUPERVISOR_OPERATIVO, false",
+            "POST,   /api/v1/substation/motivos-retraso,            OPERARIO,             false",
+            "PUT,    /api/v1/substation/motivos-retraso/1,          SUPERVISOR_OPERATIVO, false",
+            "PUT,    /api/v1/substation/motivos-retraso/1,          ADMIN,                true",
+            "PATCH,  /api/v1/substation/motivos-retraso/1/estado,   OPERARIO,             false",
+            "PATCH,  /api/v1/substation/motivos-retraso/1/estado,   ADMIN,                true",
     })
     void permisosPorEndpoint(String metodo, String ruta, String rol, boolean permitido) throws Exception {
         var auth = new UsernamePasswordAuthenticationToken(

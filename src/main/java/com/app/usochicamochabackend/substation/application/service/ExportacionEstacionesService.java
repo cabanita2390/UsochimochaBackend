@@ -108,6 +108,7 @@ public class ExportacionEstacionesService {
                 col("conjuntos", true, ColumnaExcel.texto("Conjuntos", ExportacionEstacionesService::conjuntos)),
                 col("elementos", true, ColumnaExcel.texto("Elementos", ExportacionEstacionesService::elementos)),
                 col("observaciones", true, ColumnaExcel.texto("Observaciones", EjecucionResponse::observaciones)),
+                col("motivoRetraso", true, ColumnaExcel.texto("Motivo del retraso", ExportacionEstacionesService::motivoRetraso)),
                 col("fotos", true, ColumnaExcel.numero("Fotos", e -> e.evidencias() == null ? 0 : e.evidencias().size())),
                 col("equipos", false, ColumnaExcel.texto("Equipos", ExportacionEstacionesService::equipos)),
                 col("repuestos", false, ColumnaExcel.texto("Repuestos", ExportacionEstacionesService::repuestos)),
@@ -368,6 +369,14 @@ public class ExportacionEstacionesService {
 
     static String etiqueta(String codigo) {
         return codigo == null ? "" : ETIQUETAS.getOrDefault(codigo, codigo);
+    }
+
+    /** Por qué no se hizo a tiempo: el motivo de la lista o el texto de «Otro motivo»; vacío si no aplica. */
+    private static String motivoRetraso(EjecucionResponse e) {
+        if (e.motivoRetraso() != null) {
+            return e.motivoRetraso();
+        }
+        return e.motivoRetrasoDetalle() != null ? "Otro: " + e.motivoRetrasoDetalle() : "";
     }
 
     private static String origen(EjecucionResponse e) {

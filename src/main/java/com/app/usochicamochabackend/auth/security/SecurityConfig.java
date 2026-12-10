@@ -110,6 +110,7 @@ public class SecurityConfig {
                             "/api/v1/substation/conjuntos", "/api/v1/substation/elementos",
                             "/api/v1/substation/equipos",
                             "/api/v1/substation/observaciones/frecuentes", "/api/v1/substation/programacion",
+                            "/api/v1/substation/motivos-retraso",
                             "/api/v1/substation/indicadores/cumplimiento",
                             "/api/v1/substation/ejecuciones", "/api/v1/substation/ejecuciones/*",
                             "/api/v1/substation/ejecuciones/por-programacion/*",
