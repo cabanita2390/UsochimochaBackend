@@ -185,10 +185,10 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
 
     /** Único por estación entre los activos, sin mayúsculas ni tildes. */
     private void validarSubsistemaLibre(Long estacionId, String nombre, Long propioId) {
-        String clave = SubstationCatalogAdminService.claveNombre(nombre);
+        String clave = ClaveNombre.de(nombre);
         subsistemaRepository.findByEstacion_IdOrderByOrdenAscNombreAsc(estacionId).stream()
                 .filter(o -> Boolean.TRUE.equals(o.getStatus()) && !o.getId().equals(propioId)
-                        && SubstationCatalogAdminService.claveNombre(o.getNombre()).equals(clave))
+                        && ClaveNombre.de(o.getNombre()).equals(clave))
                 .findFirst()
                 .ifPresent(o -> {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un subsistema «" + o.getNombre() + "» en esta estación");

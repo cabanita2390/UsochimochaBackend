@@ -1,7 +1,6 @@
 package com.app.usochicamochabackend.substation.application.dto;
 
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
@@ -30,9 +29,7 @@ public record ElementoMarcadoResponse(
                 m.getEquipo() != null ? m.getEquipo().getNombre() : null,
                 Boolean.TRUE.equals(m.getConHallazgo()), m.getHallazgoDetalle(),
                 Boolean.TRUE.equals(m.getCritico()),
-                m.getMedidas() == null ? List.of() : m.getMedidas().stream()
-                        .sorted(java.util.Comparator.comparing((EjecucionMedidaEntity x) -> x.getMedida().getOrden())
-                                .thenComparing(x -> x.getMedida().getId()))
+                com.app.usochicamochabackend.substation.application.service.FormatoMedidas.ordenadas(m.getMedidas()).stream()
                         .map(MedidaValorResponse::fromEntity).toList());
     }
 }

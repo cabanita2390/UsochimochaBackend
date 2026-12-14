@@ -432,6 +432,29 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void sinLecturaEnLaVisitaElProximoCambioParteDeLaLecturaAnteriorANoDeUnaPosterior() {
+        terminalCadaSeisMeses();
+        Long ventilador = catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow()
+                .elementos().get(0).repuestos().get(1).id();
+        ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 2, 10), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(), List.of(new LecturaHorasRequest(motor3.getId(), 1000))), usuario);
+        ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 5, 10), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(), List.of(new LecturaHorasRequest(motor3.getId(), 1500))), usuario);
+        entityManager.flush();
+
+        // Una visita de marzo que llega después (sin señal) y no leyó horas: cuenta desde la de febrero.
+        EjecucionResponse marzo = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), ventilador, null, null, BigDecimal.ONE)),
+                List.of()), usuario);
+        assertEquals(3000, marzo.repuestos().get(0).proximoCambioHoras(), "1.000 h de febrero + 2.000, no las 1.500 de mayo");
+    }
+
+    @Test
     void seCambioCompletoTomaLaVidaUtilDelElementoYAlPonerlaSeRecalculaLoYaRegistrado() {
         terminalCadaSeisMeses();
         // Visita de marzo con «Se cambió completo» en Cableado, cuando el elemento todavía no tenía vida útil.
@@ -794,6 +817,46 @@ class SubstationHojaVidaIntegrationTest {
                 assertEquals(1, cifra(resumen, "Equipos"));
             }
         }
+    }
+
+    @Test
+    void elF18CargaLaEstacionUnaSolaVezSinImportarCuantosEquiposTenga() throws Exception {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        LocalDate fecha = LocalDate.of(calendario.anioActual(), 1, 15);
+        java.util.function.IntConsumer conVisita = n -> {
+            for (int i = 0; i < n; i++) {
+                EquipoEntity m = equipo("Motor extra " + UUID.randomUUID());
+                ejecucionUseCase.registrarEjecucion(visita(fecha, i % 2 == 0 ? "CONFORME" : "CON_HALLAZGOS", List.of(motores.getId()),
+                        List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, m.getId())),
+                        List.of(new RepuestoVisitaRequest(m.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
+                        List.of(new LecturaHorasRequest(m.getId(), 100 + i))), usuario);
+            }
+        };
+        PeticionReporte p = new PeticionReporte(null, Map.of("estacionId", ayalas.getId().toString(),
+                "disciplina", "ELECTRICO", "anio", String.valueOf(fecha.getYear())), null, "supervisor");
+
+        conVisita.accept(3);
+        long conPocos = consultasDelF18(p);
+        conVisita.accept(10);
+        long conMuchos = consultasDelF18(p);
+        assertTrue(conMuchos <= conPocos + 3,
+                "con 10 equipos más el F18 no debe hacer una consulta por equipo: " + conPocos + " → " + conMuchos);
+    }
+
+    /** Consultas a la base que hace el F18 de la estación, con la sesión vacía (como una descarga real). */
+    private long consultasDelF18(PeticionReporte p) throws Exception {
+        entityManager.flush();
+        entityManager.clear();
+        var estadisticas = entityManager.getEntityManagerFactory()
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        estadisticas.setStatisticsEnabled(true);
+        estadisticas.clear();
+        try (LibroExcel libro = new LibroExcel("Hoja de vida F18", "supervisor", Periodo.todo())) {
+            exportacion.llenarF18(libro, p);
+        }
+        long consultas = estadisticas.getPrepareStatementCount();
+        estadisticas.setStatisticsEnabled(false);
+        return consultas;
     }
 
     /** El número al lado de una cifra de la portada. */

@@ -102,9 +102,9 @@ public class SubstationMotivoRetrasoService implements SubstationMotivoRetrasoUs
 
     /** Único entre los activos, sin mayúsculas ni tildes. */
     private void validarLibre(String nombre, Long propioId) {
-        String clave = SubstationCatalogAdminService.claveNombre(nombre);
+        String clave = ClaveNombre.de(nombre);
         motivoRetrasoRepository.findByStatusTrueOrderByOrdenAscNombreAsc().stream()
-                .filter(o -> !o.getId().equals(propioId) && SubstationCatalogAdminService.claveNombre(o.getNombre()).equals(clave))
+                .filter(o -> !o.getId().equals(propioId) && ClaveNombre.de(o.getNombre()).equals(clave))
                 .findFirst()
                 .ifPresent(o -> {
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un motivo «" + o.getNombre() + "» en la lista");

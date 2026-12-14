@@ -4,11 +4,9 @@ import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementos
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -39,7 +37,7 @@ public class CatalogoRepuestos {
     private final RepuestoRepository repuestoRepository;
     private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
-    private final LecturaHorasRepository lecturaHorasRepository;
+    private final CatalogoEquipos catalogoEquipos;
 
     /** Cada cuánto se cambia: en meses o en horas (nunca las dos); las dos null = sin fecha. */
     public record Vida(Integer meses, Integer horas) {
@@ -80,7 +78,7 @@ public class CatalogoRepuestos {
                 .completosDe(ce.getConjunto().getId(), ce.getElemento().getId());
         for (EjecucionRepuestoEntity r : completos) {
             r.setProximoCambioFecha(proximoCambioFecha(vida, r.getEjecucion().getFecha()));
-            r.setProximoCambioHoras(proximoCambioHoras(vida, horasDeLaVisita(r)));
+            r.setProximoCambioHoras(proximoCambioHoras(vida, catalogoEquipos.horasEnLaVisita(r.getEjecucion(), r.getEquipo())));
         }
         ejecucionRepuestoRepository.saveAll(completos);
         return completos.size();
@@ -92,23 +90,9 @@ public class CatalogoRepuestos {
         List<EjecucionRepuestoEntity> usos = ejecucionRepuestoRepository.deRepuesto(repuesto.getId());
         for (EjecucionRepuestoEntity r : usos) {
             r.setProximoCambioFecha(proximoCambioFecha(vida, r.getEjecucion().getFecha()));
-            r.setProximoCambioHoras(proximoCambioHoras(vida, horasDeLaVisita(r)));
+            r.setProximoCambioHoras(proximoCambioHoras(vida, catalogoEquipos.horasEnLaVisita(r.getEjecucion(), r.getEquipo())));
         }
         ejecucionRepuestoRepository.saveAll(usos);
-    }
-
-    /** Horas del equipo en esa visita: la lectura de la visita o, si no tiene, la última hasta ese día. */
-    private Integer horasDeLaVisita(EjecucionRepuestoEntity r) {
-        if (r.getEquipo() == null) {
-            return null;
-        }
-        Long equipoId = r.getEquipo().getId();
-        return r.getEjecucion().getLecturasHoras().stream()
-                .filter(l -> l.getEquipo().getId().equals(equipoId))
-                .map(LecturaHorasEntity::getHoras)
-                .findFirst()
-                .orElseGet(() -> lecturaHorasRepository.ultimaHasta(equipoId, r.getEjecucion().getFecha())
-                        .map(LecturaHorasEntity::getHoras).orElse(null));
     }
 
     /** Repuestos vigentes de cada elemento-en-conjunto, en su orden. */
@@ -142,9 +126,9 @@ public class CatalogoRepuestos {
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                                 "El repuesto " + item.id() + " no es de «" + ce.getElemento().getNombre() + "»"));
             } else if (item.nombre() != null && !item.nombre().isBlank()) {
-                String clave = SubstationCatalogAdminService.claveNombre(nombre(item.nombre()));
+                String clave = ClaveNombre.de(nombre(item.nombre()));
                 r = actuales.stream()
-                        .filter(x -> SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(clave))
+                        .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
                         .findFirst()
                         .orElseGet(() -> RepuestoEntity.builder().conjuntoElemento(ce).build());
             } else {
@@ -156,11 +140,11 @@ public class CatalogoRepuestos {
             // Renombrar uno existente con el nombre de otro del mismo elemento: se avisa. Si no, el renombrado
             // se saltaría como repetido y quedaría quitado sin que nadie lo note.
             if (item.id() != null && nuevo != null) {
-                String claveNueva = SubstationCatalogAdminService.claveNombre(nuevo);
+                String claveNueva = ClaveNombre.de(nuevo);
                 RepuestoEntity propio = r;
                 actuales.stream()
                         .filter(x -> !x.getId().equals(propio.getId()) && x.getStatus()
-                                && SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(claveNueva))
+                                && ClaveNombre.de(x.getNombre()).equals(claveNueva))
                         .findFirst()
                         .ifPresent(x -> {
                             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un repuesto «" + x.getNombre()
@@ -168,7 +152,7 @@ public class CatalogoRepuestos {
                         });
             }
             String nombreFinal = nuevo != null ? nuevo : r.getNombre();
-            if (nombreFinal == null || !vistos.add(SubstationCatalogAdminService.claveNombre(nombreFinal))) {
+            if (nombreFinal == null || !vistos.add(ClaveNombre.de(nombreFinal))) {
                 continue; // repetido en la lista (por id o por nombre): cuenta una vez
             }
             r.setNombre(nombreFinal);
@@ -195,10 +179,10 @@ public class CatalogoRepuestos {
      */
     public RepuestoEntity porNombre(ConjuntoElementoEntity ce, String texto) {
         String limpio = nombre(texto);
-        String clave = SubstationCatalogAdminService.claveNombre(limpio);
+        String clave = ClaveNombre.de(limpio);
         List<RepuestoEntity> actuales = repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId());
         return actuales.stream()
-                .filter(x -> SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(clave))
+                .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
                 .findFirst()
                 .map(x -> {
                     if (!x.getStatus()) {

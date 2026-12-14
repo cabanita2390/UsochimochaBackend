@@ -9,16 +9,10 @@ import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.*;
 import com.app.usochicamochabackend.substation.application.port.SubstationCatalogUseCase;
 import com.app.usochicamochabackend.substation.application.port.SubstationEjecucionUseCase;
-import com.app.usochicamochabackend.substation.application.port.SubstationIndicadoresUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEdicionEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.MedidaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.MotivoRetrasoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EvidenciaEntity;
@@ -28,10 +22,6 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenEvento
 import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenTrabajoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.CumplimientoViewRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.ElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionEdicionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
@@ -56,12 +46,9 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
-import com.app.usochicamochabackend.substation.infrastructure.entity.CumplimientoView;
 
 import com.app.usochicamochabackend.substation.application.port.SubstationEventosPort;
 import java.io.IOException;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -78,7 +65,7 @@ import java.util.Set;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class SubstationService implements SubstationCatalogUseCase, SubstationEjecucionUseCase, SubstationIndicadoresUseCase {
+public class SubstationService implements SubstationCatalogUseCase, SubstationEjecucionUseCase {
 
     private final EstacionRepository estacionRepository;
     private final ActividadRepository actividadRepository;
@@ -89,19 +76,13 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     private final UserRepositoryJpa userRepositoryJpa;
     private final EvidenciaStorageService evidenciaStorageService;
     private final SaveActionUseCase saveActionUseCase;
-    private final CumplimientoViewRepository cumplimientoViewRepository;
     private final CalendarioMantenimiento calendario;
     private final EjecucionEdicionRepository ejecucionEdicionRepository;
     private final HallazgoSeguimientoRepository hallazgoSeguimientoRepository;
     private final OrdenTrabajoRepository ordenTrabajoRepository;
     private final OrdenEventoRepository ordenEventoRepository;
     private final SubstationEventosPort eventos;
-    private final ConjuntoRepository conjuntoRepository;
-    private final ElementoRepository elementoRepository;
-    private final ConjuntoElementoRepository conjuntoElementoRepository;
-    private final CatalogoElementos catalogoElementos;
-    private final CatalogoEquipos catalogoEquipos;
-    private final CatalogoMedidas catalogoMedidas;
+    private final MarcasDeVisita marcasDeVisita;
     private final HojaVidaVisita hojaVidaVisita;
     private final MotivoRetrasoRepository motivoRetrasoRepository;
 
@@ -205,8 +186,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         // Qué se intervino: conjuntos y, dentro de cada uno, sus elementos. Desde el móvil nunca se
         // rechaza (pudo registrarse sin señal con un catálogo viejo): lo que no cuadra se guarda igual.
-        Set<ConjuntoEntity> conjuntos = conjuntosDe(request.conjuntoIds(), disciplina, false);
-        List<Marca> marcas = soloConHallazgo(marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(),
+        Set<ConjuntoEntity> conjuntos = marcasDeVisita.conjuntos(request.conjuntoIds(), disciplina, false);
+        List<MarcasDeVisita.Marca> marcas = MarcasDeVisita.soloConHallazgo(marcasDeVisita.deLaVisita(request.elementosMarcados(), request.elementosOtros(),
                 request.elementoIds(), conjuntos, disciplina, estacion, false, List.of()), request.resultado());
         if (conjuntoObligatorio(disciplina) && conjuntos.isEmpty() && textoOtro(request.conjuntoOtro()) == null) {
             log.warn("Visita {} de {} sin conjunto: se guarda igual", request.uuidCliente(), disciplina.getCodigo());
@@ -239,7 +220,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .motivoRetraso(motivoRetraso.motivo())
                 .motivoRetrasoDetalle(motivoRetraso.detalle())
                 .build();
-        aplicarMarcas(entity, marcas);
+        MarcasDeVisita.aplicar(entity, marcas);
         // Hoja de vida: primero las horas (el próximo cambio por horas parte de ellas), luego los repuestos.
         if (Boolean.TRUE.equals(disciplina.getUsaRepuestos())) {
             hojaVidaVisita.aplicarLecturas(entity, request.lecturasHoras(), false);
@@ -446,332 +427,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         hallazgoSeguimientoRepository.save(seguimiento);
     }
 
-    /**
-     * Conjuntos marcados en la visita, solo los de su disciplina. Al registrar desde el móvil
-     * ({@code estricto = false}) un ID que no existe o es de otra disciplina se ignora: el registro
-     * pudo hacerse sin señal con un catálogo viejo y rechazarlo lo dejaría reintentando para siempre.
-     * Uno desactivado después sí se guarda: era válido cuando se marcó. Al editar
-     * ({@code estricto = true}) cualquiera de esos casos es un 400.
-     */
-    private Set<ConjuntoEntity> conjuntosDe(List<Long> ids, DisciplinaEntity disciplina, boolean estricto) {
-        return deLaDisciplina(ids, conjuntoRepository.findAllById(idsSinNulos(ids)), ConjuntoEntity::getId,
-                c -> c.getDisciplina().getId().equals(disciplina.getId()), "conjunto", disciplina, estricto);
-    }
-
-    /** Igual que {@link #conjuntosDe}, para los elementos. */
-    private Set<ElementoEntity> elementosDe(List<Long> ids, DisciplinaEntity disciplina, boolean estricto) {
-        return deLaDisciplina(ids, elementoRepository.findAllById(idsSinNulos(ids)), ElementoEntity::getId,
-                e -> e.getDisciplina().getId().equals(disciplina.getId()), "elemento", disciplina, estricto);
-    }
-
-    /**
-     * Un elemento marcado en la visita, con su conjunto (null = "sin conjunto"), su texto y el equipo
-     * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
-     */
-    private record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
-            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas) {
-        Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
-            this(conjunto, elemento, detalle, equipo, false, null, false, List.of());
-        }
-
-        /** En una visita Conforme no hay problema que señalar (lo crítico y lo medido se quedan: no son hallazgos). */
-        Marca sinHallazgo() {
-            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas);
-        }
-
-        String clave() {
-            return (conjunto != null ? conjunto.getId() : 0) + ":" + (equipo != null ? equipo.getId() : 0) + ":"
-                    + elemento.getId();
-        }
-
-        static Marca de(EjecucionElementoEntity fila) {
-            return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo(),
-                    Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle(), Boolean.TRUE.equals(fila.getCritico()),
-                    fila.getMedidas() == null ? List.of()
-                            : fila.getMedidas().stream().map(x -> new Medido(x.getMedida(), x.getValor())).toList());
-        }
-    }
-
-    /** Un valor medido en un elemento (D13), ya normalizado. */
-    private record Medido(MedidaEntity medida, String valor) {
-    }
-
-    /** En una visita Conforme ningún elemento queda con hallazgo (V57). */
-    private static List<Marca> soloConHallazgo(List<Marca> marcas, String resultado) {
-        return "CONFORME".equals(resultado) ? marcas.stream().map(Marca::sinHallazgo).toList() : marcas;
-    }
-
     private static boolean conjuntoObligatorio(DisciplinaEntity disciplina) {
         return DisciplinaEntity.CONJUNTOS_OBLIGATORIO.equals(disciplina.getConjuntos());
-    }
-
-    /**
-     * Elementos marcados en la visita, cada uno dentro de su conjunto. {@code conjuntos} son los
-     * conjuntos marcados y puede crecer.
-     * <ul>
-     *   <li>Registro desde el móvil ({@code estricto = false}): nada se rechaza. Un elemento que ya no
-     *   existe o es de otra disciplina se ignora; uno cuyo conjunto no se marcó agrega ese conjunto;
-     *   uno cuyo conjunto no sirve queda "sin conjunto".</li>
-     *   <li>Edición ({@code estricto = true}): cualquiera de esos casos es un 400, y el elemento debe
-     *   pertenecer al conjunto (aunque después se haya quitado de él).</li>
-     * </ul>
-     * {@code elementoIdsSinConjunto} es lo que mandan los clientes anteriores al ajuste: conserva el
-     * conjunto que el elemento ya tenía en {@code anteriores}. Si viene junto con la lista nueva (el
-     * móvil al editar una visita vieja), son los elementos "sin conjunto" que esa visita conserva.
-     */
-    private List<Marca> marcasDeLaVisita(List<ElementoMarcadoRequest> marcados, List<ElementoOtroRequest> otros,
-            List<Long> elementoIdsSinConjunto, Set<ConjuntoEntity> conjuntos, DisciplinaEntity disciplina,
-            EstacionEntity estacion, boolean estricto, List<EjecucionElementoEntity> anteriores) {
-        Map<String, Marca> marcas = new LinkedHashMap<>();
-        boolean conConjunto = marcados != null || otros != null;
-
-        for (ElementoEntity e : elementosDe(elementoIdsSinConjunto, disciplina, estricto)) {
-            List<EjecucionElementoEntity> previos = anteriores.stream()
-                    .filter(a -> a.getElemento().getId().equals(e.getId()))
-                    // Junto con la lista nueva solo vienen los "sin conjunto" de una visita vieja.
-                    .filter(a -> !conConjunto || a.getConjunto() == null)
-                    .toList();
-            if (previos.isEmpty()) {
-                Marca m = new Marca(null, e, null, null);
-                marcas.put(m.clave(), m);
-            } else {
-                previos.forEach(a -> {
-                    Marca m = Marca.de(a);
-                    marcas.put(m.clave(), m);
-                });
-            }
-        }
-        if (!conConjunto) {
-            return new ArrayList<>(marcas.values());
-        }
-
-        for (ElementoMarcadoRequest r : marcados == null ? List.<ElementoMarcadoRequest>of() : marcados) {
-            if (r == null) {
-                continue;
-            }
-            ElementoEntity elemento = r.elementoId() == null ? null
-                    : elementoRepository.findById(r.elementoId())
-                            .filter(e -> e.getDisciplina().getId().equals(disciplina.getId()))
-                            .orElse(null);
-            if (elemento == null) {
-                if (estricto) {
-                    throw new BadRequestException("elemento inválido para disciplina " + disciplina.getCodigo()
-                            + ": id=" + r.elementoId());
-                }
-                log.warn("Elemento {} ignorado: no existe o no es de {}", r.elementoId(), disciplina.getCodigo());
-                continue;
-            }
-            ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
-            if (estricto && conjuntoElementoRepository
-                    .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId()).isEmpty()) {
-                throw new BadRequestException("\"" + elemento.getNombre() + "\" no es un elemento de \""
-                        + conjunto.getNombre() + "\"");
-            }
-            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
-            boolean conHallazgo = Boolean.TRUE.equals(r.conHallazgo());
-            // Pregunta 21: solo cuenta donde la disciplina la hace (Eléctrico no la ve).
-            boolean critico = Boolean.TRUE.equals(disciplina.getUsaCriticos()) && Boolean.TRUE.equals(r.critico());
-            Marca m = new Marca(conjunto, elemento, textoDetalle(r.detalle()), equipo,
-                    conHallazgo, conHallazgo ? textoDetalle(r.hallazgoDetalle()) : null, critico,
-                    medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto));
-            marcas.put(m.clave(), m);
-        }
-
-        // "Otro": el texto pasa a ser un elemento de ese conjunto (provisional) y el siguiente ya lo encuentra.
-        for (ElementoOtroRequest r : otros == null ? List.<ElementoOtroRequest>of() : otros) {
-            String texto = r == null ? null : textoOtro(r.texto());
-            if (texto == null) {
-                continue;
-            }
-            ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
-            ElementoEntity elemento = catalogoElementos.elementoPorNombre(disciplina, texto, true);
-            if (conjunto != null) {
-                catalogoElementos.agregarAConjunto(conjunto, elemento, true);
-            }
-            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
-            Marca m = new Marca(conjunto, elemento, null, equipo);
-            marcas.putIfAbsent(m.clave(), m);
-        }
-        return new ArrayList<>(marcas.values());
-    }
-
-    /**
-     * Lo medido en un elemento marcado (D13), normalizado. Solo valen las medidas de ese elemento en ese conjunto
-     * (también una quitada después: se midió cuando valía). Desde el móvil una que no es del elemento o no cuadra
-     * con su tipo o rango se descarta con un aviso en el log; al editar es un 400. Vacío = no se midió.
-     */
-    private List<Medido> medidasDeLaMarca(List<MedidaValorRequest> pedidas, ConjuntoEntity conjunto,
-            ElementoEntity elemento, boolean estricto) {
-        if (pedidas == null || pedidas.isEmpty()) {
-            return List.of();
-        }
-        if (conjunto == null) {
-            if (estricto) {
-                throw new BadRequestException("\"" + elemento.getNombre() + "\" sin conjunto no lleva medidas");
-            }
-            log.warn("Medidas de {} ignoradas: quedó sin conjunto", elemento.getNombre());
-            return List.of();
-        }
-        Map<Long, MedidaEntity> suyas = conjuntoElementoRepository
-                .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
-                .map(ce -> catalogoMedidas.delConjuntoElemento(ce.getId()))
-                .orElse(List.of()).stream()
-                .collect(Collectors.toMap(MedidaEntity::getId, Function.identity()));
-        Map<Long, Medido> medidas = new LinkedHashMap<>();
-        for (MedidaValorRequest p : pedidas) {
-            if (p == null) {
-                continue;
-            }
-            MedidaEntity medida = p.medidaId() == null ? null : suyas.get(p.medidaId());
-            if (medida == null) {
-                if (estricto) {
-                    throw new BadRequestException("La medida " + p.medidaId() + " no es de \"" + elemento.getNombre()
-                            + "\" en \"" + conjunto.getNombre() + "\"");
-                }
-                log.warn("Medida {} ignorada: no es de {} en {}", p.medidaId(), elemento.getNombre(), conjunto.getNombre());
-                continue;
-            }
-            String valor;
-            try {
-                valor = CatalogoMedidas.normalizar(medida, p.valor());
-            } catch (IllegalArgumentException e) {
-                if (estricto) {
-                    throw new BadRequestException(e.getMessage());
-                }
-                log.warn("Medida descartada en {} › {}: {}", conjunto.getNombre(), elemento.getNombre(), e.getMessage());
-                continue;
-            }
-            if (valor == null) {
-                medidas.remove(medida.getId());
-            } else {
-                medidas.put(medida.getId(), new Medido(medida, valor)); // repetida: vale la última
-            }
-        }
-        return List.copyOf(medidas.values());
-    }
-
-    /** El conjunto de un elemento marcado (ver {@link #marcasDeLaVisita}); null = "sin conjunto". */
-    private ConjuntoEntity conjuntoDeLaMarca(Long conjuntoId, Set<ConjuntoEntity> conjuntos,
-            DisciplinaEntity disciplina, boolean estricto) {
-        ConjuntoEntity conjunto = conjuntoId == null ? null
-                : conjuntos.stream().filter(c -> c.getId().equals(conjuntoId)).findFirst()
-                        .orElseGet(() -> conjuntoRepository.findById(conjuntoId)
-                                .filter(c -> c.getDisciplina().getId().equals(disciplina.getId()))
-                                .orElse(null));
-        if (estricto) {
-            if (conjunto == null) {
-                throw new BadRequestException("conjunto inválido para disciplina " + disciplina.getCodigo()
-                        + ": id=" + conjuntoId);
-            }
-            if (!conjuntos.contains(conjunto)) {
-                throw new BadRequestException("Para marcar sus elementos hay que marcar el conjunto \""
-                        + conjunto.getNombre() + "\"");
-            }
-        } else if (conjunto != null) {
-            conjuntos.add(conjunto);
-        } else if (conjuntoId != null) {
-            log.warn("Conjunto {} ignorado: no existe o no es de {}", conjuntoId, disciplina.getCodigo());
-        }
-        return conjunto;
-    }
-
-    /**
-     * Deja en la visita exactamente {@code marcas}. Cambia la misma lista (no la reemplaza) y conserva
-     * las filas que siguen: borrar y volver a insertar la misma fila chocaría con el índice único,
-     * porque Hibernate inserta antes de borrar.
-     */
-    private static void aplicarMarcas(EjecucionEntity entity, List<Marca> marcas) {
-        Map<String, Marca> deseadas = new LinkedHashMap<>();
-        marcas.forEach(m -> deseadas.put(m.clave(), m));
-        List<EjecucionElementoEntity> filas = entity.getElementos();
-        filas.removeIf(f -> !deseadas.containsKey(Marca.de(f).clave()));
-        for (EjecucionElementoEntity f : filas) {
-            Marca m = deseadas.remove(Marca.de(f).clave());
-            f.setDetalle(m.detalle());
-            f.setConHallazgo(m.conHallazgo());
-            f.setHallazgoDetalle(m.hallazgoDetalle());
-            f.setCritico(m.critico());
-            aplicarMedidas(f, m.medidas());
-        }
-        deseadas.values().forEach(m -> {
-            EjecucionElementoEntity nueva = EjecucionElementoEntity.builder()
-                    .ejecucion(entity)
-                    .conjunto(m.conjunto())
-                    .elemento(m.elemento())
-                    .detalle(m.detalle())
-                    .equipo(m.equipo())
-                    .conHallazgo(m.conHallazgo())
-                    .hallazgoDetalle(m.hallazgoDetalle())
-                    .critico(m.critico())
-                    .build();
-            aplicarMedidas(nueva, m.medidas());
-            filas.add(nueva);
-        });
-    }
-
-    /**
-     * Deja en el elemento exactamente esas medidas. Como con las marcas, cambia la lista y conserva las filas que
-     * siguen (el índice único por elemento y medida chocaría si se borra e inserta la misma).
-     */
-    private static void aplicarMedidas(EjecucionElementoEntity fila, List<Medido> medidas) {
-        Map<Long, Medido> deseadas = new LinkedHashMap<>();
-        medidas.forEach(x -> deseadas.put(x.medida().getId(), x));
-        List<EjecucionMedidaEntity> actuales = fila.getMedidas();
-        actuales.removeIf(a -> !deseadas.containsKey(a.getMedida().getId()));
-        for (EjecucionMedidaEntity a : actuales) {
-            a.setValor(deseadas.remove(a.getMedida().getId()).valor());
-        }
-        deseadas.values().forEach(x -> actuales.add(EjecucionMedidaEntity.builder()
-                .ejecucionElemento(fila)
-                .medida(x.medida())
-                .nombre(x.medida().getNombre())
-                .unidad(x.medida().getUnidad())
-                .valor(x.valor())
-                .build()));
-    }
-
-    /** "Transformador › Estado físico: con óxido, Motores › Motor 3 › Breaker" para el historial; null si no hay ninguno. */
-    private static String describir(List<Marca> marcas) {
-        return marcas.isEmpty() ? null : marcas.stream()
-                .map(m -> (m.conjunto() != null ? m.conjunto().getNombre() + " › " : "")
-                        + (m.equipo() != null && (m.conjunto() == null || !m.equipo().getNombre().equals(m.conjunto().getNombre()))
-                                ? m.equipo().getNombre() + " › " : "")
-                        + m.elemento().getNombre()
-                        + (m.detalle() != null ? ": " + m.detalle() : "")
-                        + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : "")
-                        + (m.critico() ? " (crítico)" : "")
-                        + (m.medidas().isEmpty() ? "" : " [" + m.medidas().stream()
-                                .map(x -> x.medida().getNombre() + " " + x.valor()
-                                        + (x.medida().getUnidad() != null ? " " + x.medida().getUnidad() : ""))
-                                .collect(Collectors.joining("; ")) + "]"))
-                .sorted()
-                .collect(Collectors.joining(", "));
-    }
-
-    /** Texto de un elemento que lo pide: sin espacios sobrantes, vacío → null, máximo 500. */
-    private static String textoDetalle(String texto) {
-        if (texto == null || texto.isBlank()) {
-            return null;
-        }
-        String limpio = texto.trim().replaceAll("\\s+", " ");
-        return limpio.length() > 500 ? limpio.substring(0, 500) : limpio;
-    }
-
-    private static List<Long> idsSinNulos(List<Long> ids) {
-        return ids == null ? List.of() : ids.stream().filter(Objects::nonNull).distinct().toList();
-    }
-
-    private static <T> Set<T> deLaDisciplina(List<Long> ids, List<T> encontrados, Function<T, Long> id,
-            java.util.function.Predicate<T> esDeLaDisciplina, String tipo, DisciplinaEntity disciplina,
-            boolean estricto) {
-        Set<T> validos = encontrados.stream().filter(esDeLaDisciplina).collect(Collectors.toCollection(HashSet::new));
-        if (estricto) {
-            Set<Long> aceptados = validos.stream().map(id).collect(Collectors.toSet());
-            idsSinNulos(ids).stream().filter(i -> !aceptados.contains(i)).findFirst().ifPresent(i -> {
-                throw new BadRequestException(tipo + " inválido para disciplina " + disciplina.getCodigo() + ": id=" + i);
-            });
-        }
-        return validos;
     }
 
     /** Texto sin espacios sobrantes, vacío → null, recortado a {@code largo}. */
@@ -994,7 +651,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         // null = el cliente no los envía (Civil, móvil anterior): se dejan como estaban.
         Set<ConjuntoEntity> conjuntos = request.conjuntoIds() == null ? entity.getConjuntos()
-                : conjuntosDe(request.conjuntoIds(), entity.getDisciplina(), true);
+                : marcasDeVisita.conjuntos(request.conjuntoIds(), entity.getDisciplina(), true);
         if (request.conjuntoIds() != null && conjuntoObligatorio(entity.getDisciplina()) && conjuntos.isEmpty()
                 && textoOtro(request.conjuntoOtro() != null ? request.conjuntoOtro() : entity.getConjuntoOtro()) == null) {
             throw new BadRequestException("En " + disciplina + " hay que marcar al menos un conjunto");
@@ -1002,16 +659,16 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         conjuntos = new HashSet<>(conjuntos);
         boolean tocaElementos = request.elementosMarcados() != null || request.elementosOtros() != null
                 || request.elementoIds() != null;
-        List<Marca> marcas = tocaElementos
-                ? marcasDeLaVisita(request.elementosMarcados(), request.elementosOtros(), request.elementoIds(),
+        List<MarcasDeVisita.Marca> marcas = tocaElementos
+                ? marcasDeVisita.deLaVisita(request.elementosMarcados(), request.elementosOtros(), request.elementoIds(),
                         conjuntos, entity.getDisciplina(), entity.getEstacion(), true, entity.getElementos())
-                : entity.getElementos().stream().map(Marca::de).toList();
+                : MarcasDeVisita.guardadas(entity);
         // Un conjunto que se quita se lleva sus elementos.
         if (request.conjuntoIds() != null && !tocaElementos) {
             Set<ConjuntoEntity> finales = conjuntos;
             marcas = marcas.stream().filter(m -> m.conjunto() == null || finales.contains(m.conjunto())).toList();
         }
-        marcas = soloConHallazgo(marcas, request.resultado());
+        marcas = MarcasDeVisita.soloConHallazgo(marcas, request.resultado());
         MotivoRetraso motivoRetraso = motivoRetrasoEditado(entity, request.motivoRetrasoId(), request.motivoRetrasoDetalle());
         String conjuntoOtro = request.conjuntoOtro() == null ? entity.getConjuntoOtro() : textoOtro(request.conjuntoOtro());
         String elementoOtro = request.elementoOtro() == null ? entity.getElementoOtro() : textoOtro(request.elementoOtro());
@@ -1020,8 +677,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         agregarSiCambio(cambios, "conjuntos", nombres(entity.getConjuntos(), ConjuntoEntity::getNombre),
                 nombres(conjuntos, ConjuntoEntity::getNombre));
         agregarSiCambio(cambios, "elementos",
-                describir(entity.getElementos().stream().map(Marca::de).toList()),
-                describir(marcas));
+                MarcasDeVisita.describir(MarcasDeVisita.guardadas(entity)),
+                MarcasDeVisita.describir(marcas));
         agregarSiCambio(cambios, "conjuntoOtro", entity.getConjuntoOtro(), conjuntoOtro);
         agregarSiCambio(cambios, "elementoOtro", entity.getElementoOtro(), elementoOtro);
         agregarSiCambio(cambios, "motivoRetraso",
@@ -1044,7 +701,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         entity.setObservaciones(request.observaciones());
         entity.setDescripcionLibre(actividad == null ? request.descripcionLibre() : null);
         entity.setConjuntos(new HashSet<>(conjuntos));
-        aplicarMarcas(entity, marcas);
+        MarcasDeVisita.aplicar(entity, marcas);
         entity.setConjuntoOtro(conjuntoOtro);
         entity.setElementoOtro(elementoOtro);
         entity.setMotivoRetraso(motivoRetraso.motivo());
@@ -1230,174 +887,5 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                     s == null ? null : SeguimientoResponse.fromEntity(s, ordenes.get(id))));
         }
         return respuestas;
-    }
-
-    @Override
-    public List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina) {
-        var citas = disciplina == null
-                ? cumplimientoViewRepository.findByAnioAndMesOrderByEstacionNombreAsc(anio, mes)
-                : cumplimientoViewRepository.findByAnioAndMesAndDisciplinaOrderByEstacionNombreAsc(anio, mes, disciplina);
-        return citas.stream()
-                .map(CumplimientoResponse::fromEntity)
-                .toList();
-    }
-
-    @Override
-    public List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina) {
-        var citas = disciplina == null
-                ? cumplimientoViewRepository.findByEstacionIdAndAnioOrderByMesAsc(estacionId, anio)
-                : cumplimientoViewRepository.findByEstacionIdAndAnioAndDisciplinaOrderByMesAsc(estacionId, anio, disciplina);
-        return citas.stream()
-                .map(CumplimientoResponse::fromEntity)
-                .toList();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<IndicadorEstacionResponse> indicadoresPorEstacion(Integer anio, String disciplina) {
-        Map<Long, Citas> citas = contarCitas(anio, disciplina, CumplimientoView::getEstacionId);
-        Map<Long, Object[]> ejecuciones = porId(ejecucionRepository.contarPorEstacion(
-                disciplina, LocalDate.of(anio, 1, 1), LocalDate.of(anio, 12, 31)));
-        Map<Long, Object[]> abiertos = porId(hallazgoSeguimientoRepository.abiertosPorEstacion(disciplina));
-        // Mes en curso: solo cuando se consulta el año actual (en otro año no hay "mes en curso").
-        LocalDate hoy = calendario.hoy();
-        boolean anioActual = anio == hoy.getYear();
-        Map<Long, Object[]> ejecucionesMes = anioActual
-                ? porId(ejecucionRepository.contarPorEstacion(disciplina, hoy.withDayOfMonth(1), hoy.withDayOfMonth(hoy.lengthOfMonth())))
-                : Map.of();
-        BigDecimal mesTranscurrido = anioActual ? mesTranscurrido(hoy) : null;
-        // Una estación desactivada sigue saliendo en los años en que tuvo citas o registros:
-        // si no, al desactivarla su histórico desaparecía del Dashboard.
-        return estacionRepository.findAllByOrderByNombreAsc().stream()
-                .filter(e -> e.getStatus() || citas.containsKey(e.getId()) || ejecuciones.containsKey(e.getId()))
-                .map(e -> {
-                    Citas c = citas.getOrDefault(e.getId(), new Citas());
-                    Object[] ej = ejecuciones.get(e.getId());
-                    Object[] ejMes = ejecucionesMes.get(e.getId());
-                    return new IndicadorEstacionResponse(
-                            e.getId(), e.getNombre(), e.getTipo(),
-                            c.programado, c.cumple, c.programado - c.cumple, c.porcentaje(),
-                            entero(ej, 2), entero(ej, 3), entero(ej, 4), entero(ej, 5), entero(ej, 1),
-                            anio, c.vencidas, c.ejecutadasVencidas,
-                            entero(ej, 6), entero(abiertos.get(e.getId()), 1), e.getStatus(),
-                            anioActual ? hoy.getMonthValue() : null,
-                            anioActual ? c.programadoMes : null,
-                            anioActual ? c.cumpleMes : null,
-                            anioActual ? entero(ejMes, 1) : null,
-                            anioActual ? entero(ejMes, 3) : null,
-                            mesTranscurrido);
-                })
-                .toList();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<ResumenActividadResponse> resumenPorActividad(String disciplina, Integer anio) {
-        Map<Long, Citas> citas = contarCitas(anio, disciplina, CumplimientoView::getActividadId);
-        Map<Long, Object[]> ejecuciones = porId(ejecucionRepository.contarPorActividad(
-                disciplina, LocalDate.of(anio, 1, 1), LocalDate.of(anio, 12, 31)));
-        // Mes en curso: mismo corte que el Dashboard, por actividad.
-        LocalDate hoy = calendario.hoy();
-        boolean anioActual = anio == hoy.getYear();
-        Map<Long, Object[]> ejecucionesMes = anioActual
-                ? porId(ejecucionRepository.contarPorActividad(disciplina, hoy.withDayOfMonth(1), hoy.withDayOfMonth(hoy.lengthOfMonth())))
-                : Map.of();
-        BigDecimal mesTranscurrido = anioActual ? mesTranscurrido(hoy) : null;
-        List<ActividadEntity> actividades = disciplina == null
-                ? actividadRepository.findAllByOrderByNombreAsc()
-                : actividadRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina);
-        return actividades.stream()
-                .filter(ActividadEntity::getStatus)
-                .map(a -> {
-                    Citas c = citas.getOrDefault(a.getId(), new Citas());
-                    Object[] ej = ejecuciones.get(a.getId());
-                    Object[] ejMes = ejecucionesMes.get(a.getId());
-                    return new ResumenActividadResponse(
-                            a.getId(), a.getNombre(), a.getDisciplina().getCodigo(),
-                            c.programado, entero(ej, 1), entero(ej, 3), entero(ej, 4), entero(ej, 5), entero(ej, 1),
-                            anio, c.vencidas, c.ejecutadasVencidas, c.porcentaje(),
-                            c.cumple, c.estaciones.size(),
-                            anioActual ? hoy.getMonthValue() : null,
-                            anioActual ? c.programadoMes : null,
-                            anioActual ? c.cumpleMes : null,
-                            anioActual ? entero(ejMes, 1) : null,
-                            anioActual ? entero(ejMes, 3) : null,
-                            mesTranscurrido);
-                })
-                .toList();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<CriticidadResponse> criticidadPorEstacion(Long estacionId, String disciplina) {
-        return ejecucionRepository.criticidadPorEstacion(estacionId, disciplina).stream()
-                .map(f -> new CriticidadResponse((Long) f[0], (String) f[1], (String) f[2], entero(f, 3)))
-                .toList();
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<ElementoIntervenidoResponse> elementosIntervenidos(Integer anio, String disciplina, Long estacionId) {
-        return ejecucionRepository.elementosIntervenidos(disciplina, estacionId,
-                        LocalDate.of(anio, 1, 1), LocalDate.of(anio, 12, 31)).stream()
-                .map(f -> new ElementoIntervenidoResponse((Long) f[0], (String) f[1], entero(f, 2), entero(f, 3)))
-                .toList();
-    }
-
-    /** Citas publicadas del año agrupadas por la clave dada (estación o actividad). */
-    private Map<Long, Citas> contarCitas(Integer anio, String disciplina, Function<CumplimientoView, Long> clave) {
-        Map<Long, Citas> porClave = new HashMap<>();
-        List<CumplimientoView> filas = disciplina == null
-                ? cumplimientoViewRepository.findByAnio(anio)
-                : cumplimientoViewRepository.findByAnioAndDisciplina(anio, disciplina);
-        for (CumplimientoView v : filas) {
-            Citas c = porClave.computeIfAbsent(clave.apply(v), k -> new Citas());
-            c.programado++;
-            c.estaciones.add(v.getEstacionId());
-            if (Boolean.TRUE.equals(v.getCumple())) {
-                c.cumple++;
-            }
-            if (v.getAnio() == calendario.anioActual() && v.getMes() == calendario.mesActual()) {
-                c.programadoMes++;
-                if (Boolean.TRUE.equals(v.getCumple())) {
-                    c.cumpleMes++;
-                }
-            }
-            // Entra al %: la cita de un mes ya cerrado (se cumplió o no) y la que ya se ejecutó
-            // aunque su mes siga abierto. La pendiente del mes en curso o futuro todavía no
-            // cuenta: no se puede dar por incumplida, pero lo ya hecho no debe quedar en "0 de 0".
-            boolean ejecutada = Boolean.TRUE.equals(v.getCumple());
-            if (ejecutada || calendario.mesCerrado(v.getAnio(), v.getMes())) {
-                c.vencidas++;
-                if (ejecutada) {
-                    c.ejecutadasVencidas++;
-                }
-            }
-        }
-        return porClave;
-    }
-
-    /** Porción del mes ya transcurrida, 0-100 con un decimal (para el semáforo del mes). */
-    private static BigDecimal mesTranscurrido(LocalDate hoy) {
-        return BigDecimal.valueOf(100.0 * hoy.getDayOfMonth() / hoy.lengthOfMonth()).setScale(1, RoundingMode.HALF_UP);
-    }
-
-    private static Map<Long, Object[]> porId(List<Object[]> filas) {
-        return filas.stream().collect(Collectors.toMap(f -> (Long) f[0], Function.identity()));
-    }
-
-    private static int entero(Object[] fila, int columna) {
-        return fila == null || fila[columna] == null ? 0 : ((Number) fila[columna]).intValue();
-    }
-
-    private static final class Citas {
-        int programado, cumple, vencidas, ejecutadasVencidas, programadoMes, cumpleMes;
-        final Set<Long> estaciones = new HashSet<>();
-
-        /** ejecutadas / evaluables × 100 con un decimal; null si todavía no hay citas evaluables. */
-        BigDecimal porcentaje() {
-            return vencidas == 0 ? null
-                    : BigDecimal.valueOf(100.0 * ejecutadasVencidas / vencidas).setScale(1, RoundingMode.HALF_UP);
-        }
     }
 }

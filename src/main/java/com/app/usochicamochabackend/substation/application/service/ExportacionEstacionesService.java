@@ -450,13 +450,11 @@ public class ExportacionEstacionesService {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
-    /** «Motor 1 › Alineación láser: Pata coja SI; Resultado Dentro de tolerancia» (D13). */
+    /** «Motor 1 › Alineación láser: Pata coja Sí; Resultado Dentro de tolerancia» (D13). */
     private static String medidas(EjecucionResponse e) {
         return e.elementos() == null ? "" : e.elementos().stream()
                 .filter(m -> m.medidas() != null && !m.medidas().isEmpty())
-                .map(m -> dondeEsta(m) + m.nombre() + ": " + m.medidas().stream()
-                        .map(x -> x.nombre() + " " + x.valor() + (x.unidad() != null ? " " + x.unidad() : ""))
-                        .collect(java.util.stream.Collectors.joining("; ")))
+                .map(m -> dondeEsta(m) + m.nombre() + ": " + FormatoMedidas.deRespuesta(m.medidas()))
                 .collect(java.util.stream.Collectors.joining(" | "));
     }
 

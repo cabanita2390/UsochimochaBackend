@@ -18,7 +18,6 @@ import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoR
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ProgramacionRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,7 +46,6 @@ public class ExportacionHojaVidaService {
 
     private static final DateTimeFormatter DD_MM_YYYY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     /** Todas las visitas del año de un equipo (una hoja no se pagina). */
-    private static final PageRequest TODAS = PageRequest.of(0, 10_000);
 
     private final SubstationHojaVidaService hojaVida;
     private final DisciplinaRepository disciplinaRepository;
@@ -86,8 +84,11 @@ public class ExportacionHojaVidaService {
     @Transactional(readOnly = true)
     public void llenarSistema(LibroExcel libro, PeticionReporte p) {
         Pedido q = pedido(p);
-        HojaVidaEstacionResponse estacion = hojaVida.hojaVidaEstacion(q.estacionId(), q.disciplina(), q.anio());
+        SubstationHojaVidaService.FichasEstacion todo = hojaVida.fichasDeEstacion(q.estacionId(), q.disciplina(), q.anio());
+        HojaVidaEstacionResponse estacion = todo.estacion();
         List<HojaVidaEquipoFila> filas = filasPedidas(estacion, q);
+        Map<Long, SubstationHojaVidaService.FichaEquipo> fichas = todo.fichas().stream()
+                .collect(Collectors.toMap(f -> f.fila().equipoId(), f -> f));
         portada(libro, estacion, q, filas);
 
         libro.tabla("Equipos", "Equipos de " + estacion.estacionNombre() + " · " + q.disciplinaNombre(), List.of(
@@ -101,10 +102,8 @@ public class ExportacionHojaVidaService {
                 ColumnaExcel.<HojaVidaEquipoFila>numero("Horas de motor", HojaVidaEquipoFila::horas)), filas);
 
         for (HojaVidaEquipoFila fila : filas) {
-            HojaVidaEquipoResponse e = hojaVida.hojaVidaEquipo(fila.equipoId(), q.disciplina(), q.anio());
-            List<HojaVidaVisitaResponse> visitas = hojaVida.visitasDeEquipo(fila.equipoId(), q.disciplina(), q.anio(),
-                    false, false, TODAS).getContent();
-            hojaEquipoSistema(libro, e, visitas, q);
+            SubstationHojaVidaService.FichaEquipo f = fichas.get(fila.equipoId());
+            hojaEquipoSistema(libro, f.hoja(), f.visitas(), q);
         }
     }
 
@@ -173,8 +172,11 @@ public class ExportacionHojaVidaService {
     @Transactional(readOnly = true)
     public void llenarF18(LibroExcel libro, PeticionReporte p) throws IOException {
         Pedido q = pedido(p);
-        HojaVidaEstacionResponse estacion = hojaVida.hojaVidaEstacion(q.estacionId(), q.disciplina(), q.anio());
+        SubstationHojaVidaService.FichasEstacion todo = hojaVida.fichasDeEstacion(q.estacionId(), q.disciplina(), q.anio());
+        HojaVidaEstacionResponse estacion = todo.estacion();
         List<HojaVidaEquipoFila> filas = filasPedidas(estacion, q);
+        Map<Long, SubstationHojaVidaService.FichaEquipo> fichas = todo.fichas().stream()
+                .collect(Collectors.toMap(f -> f.fila().equipoId(), f -> f));
         portada(libro, estacion, q, filas);
         libro.nota("Formato F18-P01-M tomado del Excel de referencia. Código, versión y fecha en blanco hasta que "
                 + "Calidad confirme los vigentes. Las filas vacías al final de cada bloque son para escribir a mano.");
@@ -187,9 +189,9 @@ public class ExportacionHojaVidaService {
                 .sorted(Comparator.comparing(HojaVidaEquipoFila::subsistemaNombre, Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(HojaVidaEquipoFila::conjuntoNombre).thenComparing(HojaVidaEquipoFila::nombre))
                 .forEach(f -> {
-                    HojaVidaEquipoResponse e = hojaVida.hojaVidaEquipo(f.equipoId(), q.disciplina(), q.anio());
-                    List<HojaVidaVisitaResponse> visitas = new ArrayList<>(hojaVida.visitasDeEquipo(f.equipoId(), q.disciplina(),
-                            q.anio(), false, false, TODAS).getContent());
+                    SubstationHojaVidaService.FichaEquipo ficha = fichas.get(f.equipoId());
+                    HojaVidaEquipoResponse e = ficha.hoja();
+                    List<HojaVidaVisitaResponse> visitas = new ArrayList<>(ficha.visitas());
                     visitas.sort(Comparator.comparing(HojaVidaVisitaResponse::fecha)); // en papel va de la más vieja a la más nueva
                     porConjunto.computeIfAbsent(f.subsistemaNombre() != null ? f.subsistemaNombre() : f.conjuntoNombre(),
                                     k -> new ArrayList<>())

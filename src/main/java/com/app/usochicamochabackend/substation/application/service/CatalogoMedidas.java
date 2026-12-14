@@ -71,25 +71,25 @@ public class CatalogoMedidas {
                 m = actuales.stream().filter(x -> x.getId().equals(item.id())).findFirst()
                         .orElseThrow(() -> error("La medida " + item.id() + " no es de «" + ce.getElemento().getNombre() + "»"));
             } else if (nombre != null) {
-                String clave = SubstationCatalogAdminService.claveNombre(nombre);
+                String clave = ClaveNombre.de(nombre);
                 m = actuales.stream()
-                        .filter(x -> SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(clave))
+                        .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
                         .findFirst()
                         .orElseGet(() -> MedidaEntity.builder().conjuntoElemento(ce).build());
             } else {
                 throw error("Cada medida necesita id o nombre");
             }
             String nombreFinal = nombre != null ? nombre : m.getNombre();
-            if (nombreFinal == null || !vistos.add(SubstationCatalogAdminService.claveNombre(nombreFinal))) {
+            if (nombreFinal == null || !vistos.add(ClaveNombre.de(nombreFinal))) {
                 continue; // repetida en la lista: cuenta una vez
             }
             // Renombrar una con el nombre de otra del mismo elemento: se avisa (si no, se saltaría como repetida).
             if (item.id() != null && nombre != null) {
-                String claveNueva = SubstationCatalogAdminService.claveNombre(nombre);
+                String claveNueva = ClaveNombre.de(nombre);
                 MedidaEntity propia = m;
                 actuales.stream()
                         .filter(x -> !x.getId().equals(propia.getId()) && x.getStatus()
-                                && SubstationCatalogAdminService.claveNombre(x.getNombre()).equals(claveNueva))
+                                && ClaveNombre.de(x.getNombre()).equals(claveNueva))
                         .findFirst()
                         .ifPresent(x -> {
                             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay una medida «" + x.getNombre()
@@ -142,7 +142,7 @@ public class CatalogoMedidas {
                 throw error("«" + medida + "»: una opción no puede llevar «" + MedidaEntity.SEPARADOR + "»");
             }
             String limpia = SubstationCatalogAdminService.normalizarNombre(o);
-            if (claves.add(SubstationCatalogAdminService.claveNombre(limpia))) {
+            if (claves.add(ClaveNombre.de(limpia))) {
                 lista.add(limpia);
             }
         }
@@ -186,7 +186,7 @@ public class CatalogoMedidas {
                 return texto(n);
             }
             case MedidaEntity.SI_NO -> {
-                String clave = SubstationCatalogAdminService.claveNombre(v);
+                String clave = ClaveNombre.de(v);
                 if (Set.of("si", "true", "1").contains(clave)) {
                     return SI;
                 }
@@ -196,9 +196,9 @@ public class CatalogoMedidas {
                 throw new IllegalArgumentException("«" + m.getNombre() + "» es Sí o No: «" + v + "»");
             }
             case MedidaEntity.OPCION -> {
-                String clave = SubstationCatalogAdminService.claveNombre(v);
+                String clave = ClaveNombre.de(v);
                 return m.listaOpciones().stream()
-                        .filter(o -> SubstationCatalogAdminService.claveNombre(o).equals(clave))
+                        .filter(o -> ClaveNombre.de(o).equals(clave))
                         .findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("«" + m.getNombre() + "» no tiene la opción «" + v + "»"));
             }

@@ -183,7 +183,7 @@ public class HojaVidaVisita {
             return null;
         }
 
-        Integer horasBase = horasDe(visita, equipo);
+        Integer horasBase = catalogoEquipos.horasEnLaVisita(visita, equipo);
         // Cada cuánto se cambia: el repuesto del catálogo, o el elemento entero si fue «Se cambió completo» (V58).
         CatalogoRepuestos.Vida vida = repuesto != null
                 ? new CatalogoRepuestos.Vida(repuesto.getVidaUtilMeses(), repuesto.getVidaUtilHoras())
@@ -218,19 +218,6 @@ public class HojaVidaVisita {
                 .orElseGet(() -> catalogoElementos.agregarAConjunto(conjunto, elemento, true));
     }
 
-    /** Horas del equipo para el próximo cambio: la lectura de esta visita o la última conocida. */
-    private Integer horasDe(EjecucionEntity visita, EquipoEntity equipo) {
-        if (equipo == null) {
-            return null;
-        }
-        return visita.getLecturasHoras().stream()
-                .filter(l -> l.getEquipo().getId().equals(equipo.getId()))
-                .map(LecturaHorasEntity::getHoras)
-                .findFirst()
-                .orElseGet(() -> lecturaHorasRepository.ultima(equipo.getId(), visita.getId())
-                        .map(LecturaHorasEntity::getHoras).orElse(null));
-    }
-
     /** «Motor eléctrico 3 › Borneras de potencia: Terminal de ojo 4/0 (1 unidad)» para el historial. */
     public static String describirRepuestos(List<EjecucionRepuestoEntity> repuestos) {
         return repuestos.isEmpty() ? null : repuestos.stream()
@@ -257,24 +244,9 @@ public class HojaVidaVisita {
         return Boolean.TRUE.equals(r.getElementoCompleto()) ? "Se cambió completo" : r.getRepuestoNombre();
     }
 
-    /**
-     * Lo medido en un elemento marcado (D13), para leerlo: «Desalineación horizontal inicial 0.12 mm; Pata coja Sí».
-     * null si no se midió nada.
-     */
+    /** Lo medido en un elemento marcado (D13), para leerlo; null si no se midió nada. Ver {@link FormatoMedidas}. */
     public static String medidasTexto(com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity m) {
-        if (m.getMedidas() == null || m.getMedidas().isEmpty()) {
-            return null;
-        }
-        return m.getMedidas().stream()
-                .sorted(java.util.Comparator.comparing((com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionMedidaEntity x) -> x.getMedida().getOrden())
-                        .thenComparing(x -> x.getMedida().getId()))
-                .map(x -> x.getNombre() + " " + valorLegible(x.getValor()) + (x.getUnidad() != null ? " " + x.getUnidad() : ""))
-                .collect(Collectors.joining("; "));
-    }
-
-    /** «SI» / «NO» guardados se leen «Sí» / «No»; lo demás tal cual. */
-    static String valorLegible(String valor) {
-        return CatalogoMedidas.SI.equals(valor) ? "Sí" : CatalogoMedidas.NO.equals(valor) ? "No" : valor;
+        return FormatoMedidas.deGuardadas(m.getMedidas());
     }
 
     /** En una lista sin columna de elemento: «Terminal de ojo 4/0», o «Borneras de potencia (completo)». */

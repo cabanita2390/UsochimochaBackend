@@ -61,9 +61,9 @@ public class CatalogoElementos {
      */
     public ElementoEntity elementoPorNombre(DisciplinaEntity disciplina, String nombre, boolean provisional) {
         String limpio = SubstationCatalogAdminService.normalizarNombre(nombre);
-        String clave = SubstationCatalogAdminService.claveNombre(limpio);
+        String clave = ClaveNombre.de(limpio);
         return elementoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()).stream()
-                .filter(e -> SubstationCatalogAdminService.claveNombre(e.getNombre()).equals(clave))
+                .filter(e -> ClaveNombre.de(e.getNombre()).equals(clave))
                 .findFirst()
                 .orElseGet(() -> elementoRepository.save(ElementoEntity.builder()
                         .nombre(limpio)

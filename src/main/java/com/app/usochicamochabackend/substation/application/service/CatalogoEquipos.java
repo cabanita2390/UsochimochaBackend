@@ -3,6 +3,7 @@ package com.app.usochicamochabackend.substation.application.service;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
@@ -111,5 +112,37 @@ public class CatalogoEquipos {
             lecturaHorasRepository.deEquipos(equipoIds).forEach(l -> ultimas.putIfAbsent(l.getEquipo().getId(), l));
         }
         return ultimas;
+    }
+
+    // ---------------------------------------------------------------------
+    // Horas: el único lugar que dice qué horómetro cuenta y qué lectura vale
+    // ---------------------------------------------------------------------
+
+    /** El equipo cuyo horómetro cuenta para este. Hoy es el mismo equipo. */
+    public EquipoEntity equipoDeHoras(EquipoEntity equipo) {
+        return equipo;
+    }
+
+    /**
+     * Horas de un equipo en una visita (base del próximo cambio por horas): la lectura de esa visita o, si no
+     * tiene, la inmediatamente anterior a ella (de un día anterior o de una visita anterior del mismo día). Con la
+     * visita sin guardar cuentan todas las lecturas hasta su día. null si el equipo nunca tuvo lectura.
+     */
+    public Integer horasEnLaVisita(EjecucionEntity visita, EquipoEntity equipo) {
+        if (equipo == null) {
+            return null;
+        }
+        EquipoEntity horometro = equipoDeHoras(equipo);
+        return visita.getLecturasHoras().stream()
+                .filter(l -> l.getEquipo().getId().equals(horometro.getId()))
+                .map(LecturaHorasEntity::getHoras)
+                .findFirst()
+                .orElseGet(() -> lecturaHorasRepository.anteriorA(horometro.getId(), visita.getFecha(), visita.getId())
+                        .map(LecturaHorasEntity::getHoras).orElse(null));
+    }
+
+    /** Horas actuales: la lectura más reciente de una lista ordenada de la más reciente a la más vieja. */
+    public static Integer horasActuales(List<LecturaHorasEntity> masRecientePrimero) {
+        return masRecientePrimero == null || masRecientePrimero.isEmpty() ? null : masRecientePrimero.get(0).getHoras();
     }
 }

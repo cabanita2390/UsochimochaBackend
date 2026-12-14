@@ -37,7 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -156,9 +155,17 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
     public HojaVidaEquipoResponse hojaVidaEquipo(Long equipoId, String disciplina, Integer anio) {
         EquipoEntity equipo = buscarEquipo(equipoId);
         int año = anio != null ? anio : calendario.anioActual();
-        Datos datos = cargar(List.of(equipo), disciplina, false);
+        return hojaDe(equipo, cargar(List.of(equipo), disciplina, false), año, disciplina,
+                catalogoEquipos.conUltimaLectura(List.of(equipo)).get(0), new HashMap<>());
+    }
+
+    /**
+     * La hoja de vida de un equipo con lo ya cargado. {@code elementosPorConjunto} guarda los elementos de cada
+     * conjunto leídos de Configuración, para no volver a leerlos con cada equipo de la estación.
+     */
+    private HojaVidaEquipoResponse hojaDe(EquipoEntity equipo, Datos datos, int año, String disciplina, EquipoResponse ficha,
+            Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto) {
         Resumen r = resumen(equipo, datos, año);
-        EquipoResponse ficha = catalogoEquipos.conUltimaLectura(List.of(equipo)).get(0);
 
         List<String> atencion = new ArrayList<>();
         for (EjecucionEntity v : r.hallazgosAbiertos()) {
@@ -185,7 +192,8 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
         List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
         Map<Long, String> nombres = new LinkedHashMap<>();
-        conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> catalogoElementos.elementosDe(c.getId())
+        conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> elementosPorConjunto
+                .computeIfAbsent(c.getId(), catalogoElementos::elementosDe)
                 .forEach((ElementoDeConjuntoResponse el) -> nombres.putIfAbsent(el.id(), el.nombre())));
         Stream.concat(marcas.stream().map(EjecucionElementoEntity::getElemento),
                         repuestos.stream().map(EjecucionRepuestoEntity::getElemento))
@@ -251,19 +259,31 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
             boolean incluirOtras, Pageable pageable) {
         EquipoEntity equipo = buscarEquipo(equipoId);
         Datos datos = cargar(List.of(equipo), disciplina, incluirOtras);
-        List<EjecucionEntity> visitas = datos.visitas().getOrDefault(equipo.getId(), List.of()).stream()
+        List<EjecucionEntity> visitas = visitasFiltradas(equipo, datos, anio, soloHallazgo);
+        int desde = (int) Math.min(pageable.getOffset(), visitas.size());
+        int hasta = Math.min(desde + pageable.getPageSize(), visitas.size());
+        List<HojaVidaVisitaResponse> pagina = visitas.subList(desde, hasta).stream()
+                .map(v -> visitaDe(v, equipo, datos))
+                .toList();
+        return new PageImpl<>(pagina, pageable, visitas.size());
+    }
+
+    /** Las visitas de un equipo en lo ya cargado, de la más reciente a la más vieja. */
+    private List<EjecucionEntity> visitasFiltradas(EquipoEntity equipo, Datos datos, Integer anio, boolean soloHallazgo) {
+        return datos.visitas().getOrDefault(equipo.getId(), List.of()).stream()
                 .filter(v -> anio == null || v.getFecha().getYear() == anio)
                 // «Solo con hallazgo»: los de este equipo (si el problema se señaló en otro, no cuenta aquí).
                 .filter(v -> !soloHallazgo || (!"CONFORME".equals(v.getResultado()) && problemaEn(v, equipo, datos)))
                 .sorted(POR_FECHA_DESC)
                 .toList();
+    }
+
+    /** Una visita del historial de un equipo, con lo ya cargado. */
+    private HojaVidaVisitaResponse visitaDe(EjecucionEntity v, EquipoEntity equipo, Datos datos) {
         List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
         List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
         List<LecturaHorasEntity> lecturas = datos.lecturas().getOrDefault(equipo.getId(), List.of());
-
-        int desde = (int) Math.min(pageable.getOffset(), visitas.size());
-        int hasta = Math.min(desde + pageable.getPageSize(), visitas.size());
-        List<HojaVidaVisitaResponse> pagina = visitas.subList(desde, hasta).stream().map(v -> new HojaVidaVisitaResponse(
+        return new HojaVidaVisitaResponse(
                 v.getId(), v.getFecha(),
                 v.getOrden() != null && v.getOrden().getCreadoEn() != null
                         && v.getOrden().getCreadoEn().toLocalDate().isBefore(v.getFecha())
@@ -291,9 +311,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 lecturas.stream().filter(l -> l.getEjecucion().getId().equals(v.getId()))
                         .map(LecturaHorasEntity::getHoras).findFirst().orElse(null),
                 lecturas.stream().anyMatch(l -> l.getEjecucion().getId().equals(v.getId()) && Boolean.TRUE.equals(l.getSospechosa())),
-                responsable(v)))
-                .toList();
-        return new PageImpl<>(pagina, pageable, visitas.size());
+                responsable(v));
     }
 
     // ---------------------------------------------------------------------
@@ -367,8 +385,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 })
                 .sorted(POR_FECHA_DESC)
                 .toList();
-        List<LecturaHorasEntity> lecturas = datos.lecturas().getOrDefault(e.getId(), List.of());
-        Integer horas = lecturas.isEmpty() ? null : lecturas.get(0).getHoras();
+        Integer horas = CatalogoEquipos.horasActuales(datos.lecturas().get(catalogoEquipos.equipoDeHoras(e).getId()));
 
         // El último cambio de cada repuesto es el que manda; los anteriores ya se reemplazaron.
         Map<String, EjecucionRepuestoEntity> vigentes = new LinkedHashMap<>();
@@ -435,7 +452,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
     /** El mismo repuesto del mismo elemento: por catálogo, o por nombre si fue «Se cambió completo». */
     private static String claveRepuesto(EjecucionRepuestoEntity r) {
         return r.getElemento().getId() + ":" + (r.getRepuesto() != null ? "r" + r.getRepuesto().getId()
-                : "n" + SubstationCatalogAdminService.claveNombre(r.getRepuestoNombre()));
+                : "n" + ClaveNombre.de(r.getRepuestoNombre()));
     }
 
     /** VENCIDO, ESTE_MES, AL_DIA o SIN_FECHA según el próximo cambio guardado y las horas actuales. */
@@ -575,11 +592,39 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         return equipoRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Equipo no encontrado: " + id));
     }
 
-    /** Para el Excel: las hojas de vida de los equipos de una estación (o de uno), en el orden de la tabla. */
+    /** Un equipo de la estación con todo lo que muestran el Excel y el F18. */
+    public record FichaEquipo(HojaVidaEquipoFila fila, HojaVidaEquipoResponse hoja, List<HojaVidaVisitaResponse> visitas) {
+    }
+
+    /** La hoja de vida de una estación con la ficha de cada equipo. */
+    public record FichasEstacion(HojaVidaEstacionResponse estacion, List<FichaEquipo> fichas) {
+    }
+
+    /**
+     * Para el Excel y el F18: la tabla de la estación y, por cada equipo y en el orden de la tabla, su hoja de vida
+     * y sus visitas del año (de la más reciente a la más vieja). Una sola carga para todos los equipos: antes eran
+     * dos cargas completas por equipo (unas 250 consultas en una estación de 25 equipos).
+     */
     @Transactional(readOnly = true)
-    public List<HojaVidaEquipoResponse> hojasDeVida(Long estacionId, String disciplina, Integer anio, Long equipoId) {
-        Collection<Long> ids = equipoId != null ? List.of(equipoId)
-                : hojaVidaEstacion(estacionId, disciplina, anio).equipos().stream().map(HojaVidaEquipoFila::equipoId).toList();
-        return ids.stream().map(id -> hojaVidaEquipo(id, disciplina, anio)).toList();
+    public FichasEstacion fichasDeEstacion(Long estacionId, String disciplina, Integer anio) {
+        EstacionEntity estacion = estacionRepository.findById(estacionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Estación no encontrada: " + estacionId));
+        int año = anio != null ? anio : calendario.anioActual();
+        List<EquipoEntity> equipos = equipoRepository.deEstacion(estacionId, false).stream()
+                .filter(e -> deDisciplina(e, disciplina))
+                .toList();
+        Datos datos = cargar(equipos, disciplina, false);
+        Tabla t = tabla(equipos, datos, año, disciplina);
+        Map<Long, EquipoEntity> porId = equipos.stream().collect(Collectors.toMap(EquipoEntity::getId, Function.identity()));
+        Map<Long, EquipoResponse> ficha = catalogoEquipos.conUltimaLectura(equipos).stream()
+                .collect(Collectors.toMap(EquipoResponse::id, Function.identity()));
+        Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto = new HashMap<>();
+        List<FichaEquipo> fichas = t.filas().stream().map(f -> {
+            EquipoEntity e = porId.get(f.equipoId());
+            return new FichaEquipo(f, hojaDe(e, datos, año, disciplina, ficha.get(e.getId()), elementosPorConjunto),
+                    visitasFiltradas(e, datos, año, false).stream().map(v -> visitaDe(v, e, datos)).toList());
+        }).toList();
+        return new FichasEstacion(new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año,
+                t.cifras(), t.filas()), fichas);
     }
 }

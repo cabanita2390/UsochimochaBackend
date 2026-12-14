@@ -34,7 +34,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.text.Normalizer;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -594,18 +593,11 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         return limpio.isEmpty() ? limpio : limpio.substring(0, 1).toUpperCase(ES) + limpio.substring(1);
     }
 
-    /** Clave de comparación: sin mayúsculas ni tildes ("Papúas" y "papuas" son la misma estación). */
-    static String claveNombre(String nombre) {
-        return Normalizer.normalize(nombre, Normalizer.Form.NFD)
-                .replaceAll("\\p{M}", "")
-                .toLowerCase(ES);
-    }
-
     /** 409 si otra estación (activa o no) ya tiene ese nombre, ignorando mayúsculas y tildes. */
     private void validarEstacionUnica(String nombre, Long idPropio) {
-        String clave = claveNombre(nombre);
+        String clave = ClaveNombre.de(nombre);
         estacionRepository.findAll().stream()
-                .filter(e -> !e.getId().equals(idPropio) && claveNombre(e.getNombre()).equals(clave))
+                .filter(e -> !e.getId().equals(idPropio) && ClaveNombre.de(e.getNombre()).equals(clave))
                 .findFirst()
                 .ifPresent(e -> {
                     throw conflicto("Ya existe una estación con el nombre \"" + e.getNombre() + "\"");
@@ -614,9 +606,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
     /** 409 si otra actividad de la misma disciplina ya tiene ese nombre, ignorando mayúsculas y tildes. */
     private void validarActividadUnica(String nombre, DisciplinaEntity disciplina, Long idPropio) {
-        String clave = claveNombre(nombre);
+        String clave = ClaveNombre.de(nombre);
         actividadRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()).stream()
-                .filter(a -> !a.getId().equals(idPropio) && claveNombre(a.getNombre()).equals(clave))
+                .filter(a -> !a.getId().equals(idPropio) && ClaveNombre.de(a.getNombre()).equals(clave))
                 .findFirst()
                 .ifPresent(a -> {
                     throw conflicto("Ya existe la actividad \"" + a.getNombre() + "\" en " + disciplina.getCodigo());
@@ -629,9 +621,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
      */
     private <T> void validarUnico(List<T> mismaDisciplina, Function<T, Long> id, Function<T, String> nombreDe,
             String nombre, Long idPropio, String articulo, DisciplinaEntity disciplina) {
-        String clave = claveNombre(nombre);
+        String clave = ClaveNombre.de(nombre);
         mismaDisciplina.stream()
-                .filter(x -> !id.apply(x).equals(idPropio) && claveNombre(nombreDe.apply(x)).equals(clave))
+                .filter(x -> !id.apply(x).equals(idPropio) && ClaveNombre.de(nombreDe.apply(x)).equals(clave))
                 .findFirst()
                 .ifPresent(x -> {
                     throw conflicto("Ya existe " + articulo + " \"" + nombreDe.apply(x) + "\" en " + disciplina.getCodigo());
