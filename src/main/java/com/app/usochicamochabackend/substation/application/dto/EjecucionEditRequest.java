@@ -43,8 +43,24 @@ public record EjecucionEditRequest(
                 + "id = ese motivo; id null + texto = «Otro motivo»; id null + texto vacío = se quita.")
         Long motivoRetrasoId,
         @Schema(description = "Cita vencida: texto de «Otro motivo» (máx. 300). Ver motivoRetrasoId.")
-        String motivoRetrasoDetalle
+        String motivoRetrasoDetalle,
+        @Schema(description = "«¿Otro componente crítico?» (máx. 200, V61). null = no se cambia; vacío = se quita")
+        String criticoOtro
 ) {
+    /** Sin crítico escrito (clientes anteriores a V61): no lo cambia. */
+    public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
+            String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,
+            String resultado, String observaciones, String descripcionLibre, String motivoEdicion,
+            List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro, String elementoOtro,
+            List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturasHoras,
+            Long motivoRetrasoId, String motivoRetrasoDetalle) {
+        this(fecha, mesEjecucion, semanaEjecucion, tipoMantenimiento, tipoActividad, actividadId,
+                motivoNoCatalogado, resultado, observaciones, descripcionLibre, motivoEdicion,
+                conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados, elementosOtros,
+                repuestos, lecturasHoras, motivoRetrasoId, motivoRetrasoDetalle, null);
+    }
+
     /** Sin motivo de retraso (clientes anteriores a la pregunta de citas vencidas): no lo cambia. */
     public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
             String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,
@@ -55,7 +71,7 @@ public record EjecucionEditRequest(
         this(fecha, mesEjecucion, semanaEjecucion, tipoMantenimiento, tipoActividad, actividadId,
                 motivoNoCatalogado, resultado, observaciones, descripcionLibre, motivoEdicion,
                 conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados, elementosOtros,
-                repuestos, lecturasHoras, null, null);
+                repuestos, lecturasHoras, null, null, null);
     }
 
     /** Sin repuestos ni horas (clientes anteriores a la hoja de vida): no los cambia. */

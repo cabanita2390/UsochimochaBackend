@@ -20,8 +20,26 @@ public record ElementoMarcadoRequest(
         Boolean critico,
         @Schema(description = "Lo medido en el elemento (D13); null o vacío = nada. Una medida que no es del elemento o no cuadra "
                 + "con su tipo y rango se descarta desde el móvil y es un 400 al editar")
-        List<MedidaValorRequest> medidas
+        List<MedidaValorRequest> medidas,
+        @Schema(description = "Cómo quedó el elemento: BUENO, REGULAR o MALO (V61). Solo en disciplinas con usaEstado; "
+                + "si un elemento de la visita lo trae, todos deben traerlo (400). null en móviles anteriores y con «No reportar»",
+                example = "REGULAR")
+        String estado,
+        @Schema(description = "Conjunto por par (V61): la línea marcada; el servidor reparte la marca al motor, la bomba o "
+                + "los dos según el destino del elemento. null fuera de un par", example = "3")
+        Long subsistemaId
 ) {
+    /** Sin línea (fuera de un conjunto por par). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
+            String hallazgoDetalle, Boolean critico, List<MedidaValorRequest> medidas, String estado) {
+        this(conjuntoId, elementoId, detalle, equipoId, conHallazgo, hallazgoDetalle, critico, medidas, estado, null);
+    }
+
+    /** Sin estado (móviles anteriores a V61). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
+            String hallazgoDetalle, Boolean critico, List<MedidaValorRequest> medidas) {
+        this(conjuntoId, elementoId, detalle, equipoId, conHallazgo, hallazgoDetalle, critico, medidas, null, null);
+    }
     /** Sin componentes críticos ni medidas (móviles anteriores a V59). */
     public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
             String hallazgoDetalle) {

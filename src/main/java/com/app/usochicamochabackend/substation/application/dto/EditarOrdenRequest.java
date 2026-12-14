@@ -11,6 +11,14 @@ public record EditarOrdenRequest(
         @Schema(example = "12") Long asignadoAId,
         @Schema(description = "true = pasarla a cualquier operario (excluye asignadoAId)") Boolean paraCualquiera,
         @Schema(example = "5") Long actividadId,
-        String instrucciones
+        String instrucciones,
+        @Schema(description = "Actividad escrita, de un solo uso (V61); solo sin actividadId. null = no se cambia",
+                example = "Cambio de la válvula de pie")
+        String actividadTexto
 ) {
+    /** Sin actividad escrita (clientes anteriores a V61). */
+    public EditarOrdenRequest(String prioridad, LocalDate fechaLimite, Long asignadoAId, Boolean paraCualquiera,
+            Long actividadId, String instrucciones) {
+        this(prioridad, fechaLimite, asignadoAId, paraCualquiera, actividadId, instrucciones, null);
+    }
 }

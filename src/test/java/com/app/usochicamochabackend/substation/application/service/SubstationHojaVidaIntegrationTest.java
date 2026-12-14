@@ -96,6 +96,7 @@ class SubstationHojaVidaIntegrationTest {
     @Autowired private ConjuntoElementoRepository conjuntoElementoRepository;
     @Autowired private EquipoRepository equipoRepository;
     @Autowired private EntityManager entityManager;
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposEquipoUseCase;
 
     private UserPrincipal usuario;
     private DisciplinaEntity electrico;
@@ -759,6 +760,15 @@ class SubstationHojaVidaIntegrationTest {
     @Test
     void losDosExcelSalenConLaMismaInformacion() throws Exception {
         RepuestoResponse terminal = terminalCadaSeisMeses();
+        // Componentes y preventivo del F18 salen del tipo del equipo (V61); la fila enlazada al terminal lleva su vida útil.
+        var tipo = tiposEquipoUseCase.crear(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest(
+                "Motor eléctrico", List.of(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest.Componente(
+                        null, "M-01", "Bornera de potencia", "1")),
+                List.of(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest.Preventivo(
+                        null, "Cambio de terminales de la bornera", null, "Terminal de ojo 4/0", terminal.id()))), usuario);
+        motor3.setTipoEquipo(entityManager.find(com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity.class, tipo.id()));
+        motor3.setUbicacionManual("Copia magnética (Mantenimiento)");
+        equipoRepository.saveAndFlush(motor3);
         LocalDate fecha = LocalDate.of(calendario.anioActual(), 1, 15);
         ejecucionUseCase.registrarEjecucion(visita(fecha, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
@@ -792,7 +802,10 @@ class SubstationHojaVidaIntegrationTest {
             String t = texto(hoja);
             assertTrue(t.contains("HOJA DE VIDA - MAQUINARIA"));
             assertTrue(t.contains("Nombre Máquina:  MOTOR ELÉCTRICO 3"));
-            assertTrue(t.contains("Cambio de Terminal de ojo 4/0 · Borneras de potencia"));
+            assertTrue(t.contains("Cambio de terminales de la bornera"), "preventivo del tipo");
+            assertTrue(t.contains("Cada 6 meses"), "periodicidad: la vida útil del terminal");
+            assertTrue(t.contains("Bornera de potencia"), "componentes del tipo");
+            assertTrue(t.contains("Ubicación del manual: Copia magnética (Mantenimiento)"));
             assertTrue(t.contains("Código: "), "código del formato en blanco");
             assertFalse(t.contains("F18-P01-M"), "el código del formato no se inventa");
             assertFalse(hoja.getMergedRegions().isEmpty());

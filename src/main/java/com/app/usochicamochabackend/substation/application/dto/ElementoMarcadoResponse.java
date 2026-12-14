@@ -18,7 +18,8 @@ public record ElementoMarcadoResponse(
         @Schema(description = "Aquí se encontró el problema de la visita (V57)") Boolean conHallazgo,
         @Schema(description = "Lo que se le encontró; null si no escribió") String hallazgoDetalle,
         @Schema(description = "Pregunta 21: es un componente crítico (V59)") Boolean critico,
-        @Schema(description = "Lo medido en el elemento (D13), en el orden de la medida") List<MedidaValorResponse> medidas
+        @Schema(description = "Lo medido en el elemento (D13), en el orden de la medida") List<MedidaValorResponse> medidas,
+        @Schema(description = "BUENO, REGULAR o MALO (V61); null si no se reportó", example = "REGULAR") String estado
 ) {
     public static ElementoMarcadoResponse fromEntity(EjecucionElementoEntity m) {
         return new ElementoMarcadoResponse(m.getElemento().getId(), m.getElemento().getNombre(),
@@ -30,6 +31,7 @@ public record ElementoMarcadoResponse(
                 Boolean.TRUE.equals(m.getConHallazgo()), m.getHallazgoDetalle(),
                 Boolean.TRUE.equals(m.getCritico()),
                 com.app.usochicamochabackend.substation.application.service.FormatoMedidas.ordenadas(m.getMedidas()).stream()
-                        .map(MedidaValorResponse::fromEntity).toList());
+                        .map(MedidaValorResponse::fromEntity).toList(),
+                m.getEstado());
     }
 }

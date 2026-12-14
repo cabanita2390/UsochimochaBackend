@@ -51,6 +51,10 @@ public class MedidaEntity {
     @Column(nullable = false, length = 10)
     private String tipo;
 
+    /** Grupo con que se muestra («Antes de alinear»); null = sin grupo (V61, D27). */
+    @Column(length = 60)
+    private String grupo;
+
     /** Solo NUMERO: «mm», «cm»; null = sin unidad (anillos). */
     @Column(length = 30)
     private String unidad;

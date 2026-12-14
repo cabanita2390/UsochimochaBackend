@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.migraciones;
 
-import com.app.usochicamochabackend.substation.application.service.ClaveNombre;
+import com.app.usochicamochabackend.common.text.ClaveNombre;
+
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +16,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -41,6 +43,7 @@ class MigracionesPostgresTest {
 
     @Autowired private Flyway flyway;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository ejecucionRepository;
     @Autowired private jakarta.persistence.EntityManager entityManager;
 
     @Test
@@ -77,6 +80,66 @@ class MigracionesPostgresTest {
             Integer filas = jdbc.queryForObject("SELECT count(*) FROM " + vista, Integer.class);
             assertTrue(filas != null && filas >= 0, vista);
         }
+    }
+
+    @Test
+    void laClaveDeReferenciasEsLaMismaEnJavaYEnLaBase() {
+        for (String ref : List.of("6311-ZZ", "6311 zz", "6311_ZZ", "NU 2215 ECP", "Terminal de ojo 4/0", "Cable 2.5", "Cordón plomajinado")) {
+            assertEquals(ClaveNombre.sinSeparadores(ref), jdbc.queryForObject("SELECT mant_clave_referencia(?)", String.class, ref),
+                    "«" + ref + "»");
+        }
+    }
+
+    /** V61: dos órdenes pueden escribir la misma actividad (cada una la suya); el catálogo sigue sin repetidos. */
+    @Test
+    void lasActividadesDeUnUsoNoChocanConElIndiceDeNombres() {
+        Long disciplina = jdbc.queryForObject(
+                "INSERT INTO mant_disciplina (codigo, nombre, sigla) VALUES ('PRUEBA_V61', 'Prueba', 'P') RETURNING id", Long.class);
+        String insertar = "INSERT INTO mant_actividad (nombre, disciplina_id, de_un_uso) VALUES (?, ?, ?)";
+        jdbc.update(insertar, "Cambio de empaque", disciplina, true);
+        jdbc.update(insertar, "cambio de  EMPAQUE", disciplina, true);
+        jdbc.update(insertar, "Cambio de empaque", disciplina, false);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update(insertar, "CAMBIO DE EMPAQUE", disciplina, false));
+    }
+
+    /** V61: un repuesto es de un elemento o de una lista; en la lista no se repite la misma referencia. */
+    @Test
+    void unRepuestoEsDeUnElementoODeUnaListaYNoSeRepiteSuClave() {
+        Long disciplina = jdbc.queryForObject(
+                "INSERT INTO mant_disciplina (codigo, nombre, sigla) VALUES ('PRUEBA_REP', 'Prueba', 'R') RETURNING id", Long.class);
+        Long lista = jdbc.queryForObject(
+                "INSERT INTO mant_lista_repuestos (disciplina_id, nombre) VALUES (?, 'Rodamientos') RETURNING id", Long.class, disciplina);
+        String insertar = "INSERT INTO mant_repuesto (lista_id, nombre, clave) VALUES (?, ?, mant_clave_referencia(?))";
+        jdbc.update(insertar, lista, "6311-ZZ", "6311-ZZ");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update(insertar, lista, "6311 zz", "6311 zz"), "la misma referencia escrita distinto");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update("INSERT INTO mant_repuesto (nombre, clave) VALUES ('Sin dueño', 'sindueno')"),
+                "ni de un elemento ni de una lista");
+    }
+
+    @Test
+    void laMismaMedidaPuedeIrEnDosGruposPeroNoDosVecesEnElMismo() {
+        Long disciplina = jdbc.queryForObject(
+                "INSERT INTO mant_disciplina (codigo, nombre, sigla) VALUES ('PRUEBA_MED', 'Prueba', 'M') RETURNING id", Long.class);
+        Long conjunto = jdbc.queryForObject(
+                "INSERT INTO mant_conjunto (nombre, disciplina_id) VALUES ('Motor', ?) RETURNING id", Long.class, disciplina);
+        Long elemento = jdbc.queryForObject(
+                "INSERT INTO mant_elemento (nombre, disciplina_id) VALUES ('Alineación', ?) RETURNING id", Long.class, disciplina);
+        Long ce = jdbc.queryForObject("INSERT INTO mant_conjunto_elemento (conjunto_id, elemento_id) VALUES (?, ?) RETURNING id",
+                Long.class, conjunto, elemento);
+        String insertar = "INSERT INTO mant_medida (conjunto_elemento_id, nombre, tipo, grupo) VALUES (?, ?, 'NUMERO', ?)";
+        jdbc.update(insertar, ce, "Horizontal", "Antes de alinear");
+        jdbc.update(insertar, ce, "Horizontal", "Después de alinear");
+        jdbc.update(insertar, ce, "Horizontal", null);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update(insertar, ce, "HORIZONTAL", "antes de alinear"));
+    }
+
+    @Test
+    void losCriticosFrecuentesSeConsultan() {
+        assertEquals(List.of(), ejecucionRepository.criticosFrecuentes("ELECTROMECANICO", 10));
     }
 
     @Test

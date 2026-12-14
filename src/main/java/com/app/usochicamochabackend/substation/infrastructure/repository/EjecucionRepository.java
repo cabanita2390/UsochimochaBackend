@@ -101,6 +101,20 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
     List<Object[]> observacionesFrecuentes(@Param("disciplina") String disciplina, @Param("limite") int limite);
 
     /**
+     * «¿Otro componente crítico?» más escritos en la disciplina (V61): agrupados con la misma clave de nombres de la
+     * base ({@code mant_clave_nombre}: «Válvula  de pie» y «valvula de pie» son uno), con la forma más reciente.
+     */
+    @Query(value = """
+        SELECT (array_agg(e.critico_otro ORDER BY e.fecha DESC, e.id DESC))[1] AS texto
+        FROM mant_ejecucion e JOIN mant_disciplina d ON d.id = e.disciplina_id
+        WHERE d.codigo = :disciplina AND e.critico_otro IS NOT NULL
+        GROUP BY mant_clave_nombre(e.critico_otro)
+        ORDER BY count(*) DESC, max(e.fecha) DESC, texto
+        LIMIT :limite
+        """, nativeQuery = true)
+    List<String> criticosFrecuentes(@Param("disciplina") String disciplina, @Param("limite") int limite);
+
+    /**
      * Intervenciones por actividad en una estación (histórico): ejecuciones con actividad del
      * catálogo. Columnas: actividadId, nombre, nombreCorto, intervenciones. De más a menos.
      */
@@ -129,4 +143,12 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
         """)
     List<Object[]> elementosIntervenidos(@Param("disciplina") String disciplina, @Param("estacionId") Long estacionId,
             @Param("desde") LocalDate desde, @Param("hasta") LocalDate hasta);
+
+    /** «Por revisar»: crítico escrito por el operario que el administrador todavía no ha visto (índice parcial de V61). */
+    @Query("""
+            SELECT e FROM EjecucionEntity e
+            WHERE e.criticoOtro IS NOT NULL AND e.criticoOtroVisto = false
+              AND (:disciplina IS NULL OR e.disciplina.codigo = :disciplina)
+            ORDER BY e.fecha DESC, e.id DESC""")
+    List<EjecucionEntity> criticosOtroSinVer(@Param("disciplina") String disciplina);
 }

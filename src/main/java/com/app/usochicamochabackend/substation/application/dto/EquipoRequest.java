@@ -29,13 +29,38 @@ public record EquipoRequest(
                 + "lista vacía = solo el de origen")
         List<Long> otrosConjuntoIds,
         @Schema(description = "Subsistema (línea de bombeo) de la estación, D12; null = ninguno", example = "3")
-        Long subsistemaId
+        Long subsistemaId,
+        @Schema(description = "Papel en el par motor-bomba de su línea (V61): MOTOR o BOMBA; vacío = ninguno; "
+                + "null = no se cambia (clientes anteriores). Necesita subsistema; uno de cada papel por línea", example = "MOTOR")
+        String rolPar,
+        @Schema(description = "Clase de máquina (V61): sus componentes y su preventivo salen en la ficha F18. "
+                + "null = no se cambia; 0 = sin tipo", example = "2")
+        Long tipoEquipoId,
+        @Schema(description = "Dónde está el manual (F18, V61). null = no se cambia; vacío = se borra",
+                example = "Copia magnética (Mantenimiento)") @Size(max = 200) String ubicacionManual
 ) {
+    /** Sin tipo de equipo ni ubicación del manual (clientes anteriores a V61): no se cambian. */
+    public EquipoRequest(Long estacionId, Long conjuntoId, String nombre, List<String> disciplinas, String codigo,
+            String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
+            String cargoResponsable, String observaciones, Integer orden, List<Long> otrosConjuntoIds, Long subsistemaId,
+            String rolPar) {
+        this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
+                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, rolPar, null, null);
+    }
+
+    /** Sin papel en el par (clientes anteriores a V61): no se cambia. */
+    public EquipoRequest(Long estacionId, Long conjuntoId, String nombre, List<String> disciplinas, String codigo,
+            String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
+            String cargoResponsable, String observaciones, Integer orden, List<Long> otrosConjuntoIds, Long subsistemaId) {
+        this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
+                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, null, null, null);
+    }
+
     /** Sin conjuntos compartidos ni subsistema (clientes anteriores a V59): esos datos no se tocan. */
     public EquipoRequest(Long estacionId, Long conjuntoId, String nombre, List<String> disciplinas, String codigo,
             String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
             String cargoResponsable, String observaciones, Integer orden) {
         this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
-                tieneManual, cargoResponsable, observaciones, orden, null, null);
+                tieneManual, cargoResponsable, observaciones, orden, null, null, null, null, null);
     }
 }

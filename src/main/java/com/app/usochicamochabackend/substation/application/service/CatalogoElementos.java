@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
@@ -39,7 +40,7 @@ public class CatalogoElementos {
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
                 .toList();
         List<Long> ids = vigentes.stream().map(ConjuntoElementoEntity::getId).toList();
-        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(ids);
+        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(vigentes);
         Map<Long, List<com.app.usochicamochabackend.substation.application.dto.MedidaResponse>> medidas =
                 catalogoMedidas.vigentesPorConjuntoElemento(ids);
         return vigentes.stream()

@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.substation.application.service;
 
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
@@ -14,11 +15,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -76,6 +80,105 @@ public class CatalogoEquipos {
         return crearPorPrimeraVisita(estacion, conjunto);
     }
 
+    // ---------------------------------------------------------------------
+    // Par motor-bomba (V61, D24): el móvil marca la línea y el servidor reparte
+    // ---------------------------------------------------------------------
+
+    /**
+     * A qué equipos va una marca en un conjunto por par: el motor, la bomba o los dos de la línea, según el
+     * {@code destino} del elemento (null = los dos). La línea es {@code subsistemaId} o, sin él, la del equipo
+     * elegido; sin ninguno de los dos, la única línea con par de la estación. Si a la línea le falta uno de los dos,
+     * todo va al que haya, con aviso en el log (P4: no se obliga a tener el par completo). Sin línea que encontrar se
+     * resuelve como una marca de un solo equipo ({@link #paraMarca}). Nunca devuelve una lista vacía: un null
+     * dentro = la marca queda sin equipo.
+     */
+    public List<EquipoEntity> paraPar(EstacionEntity estacion, ConjuntoEntity conjunto, Long equipoId, Long subsistemaId,
+            String destino, DisciplinaEntity disciplina, boolean estricto) {
+        if (conjunto == null || !Boolean.TRUE.equals(disciplina.getUsaEquipos())) {
+            return Collections.singletonList(null);
+        }
+        List<EquipoEntity> activos = equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId());
+        Long linea = subsistemaId;
+        EquipoEntity elegido = null;
+        if (equipoId != null) {
+            elegido = equipoRepository.findById(equipoId)
+                    .filter(e -> e.getEstacion().getId().equals(estacion.getId()) && e.estaEn(conjunto.getId()))
+                    .orElse(null);
+            if (elegido == null && estricto) {
+                throw new BadRequestException("El equipo " + equipoId + " no es de «" + conjunto.getNombre()
+                        + "» en " + estacion.getNombre());
+            }
+            if (linea == null && elegido != null) {
+                if (elegido.getSubsistema() == null) {
+                    return List.of(elegido); // un equipo suelto en el conjunto del par: va a él
+                }
+                linea = elegido.getSubsistema().getId();
+            }
+        }
+        if (linea == null) {
+            List<Long> lineas = activos.stream().filter(e -> e.getRolPar() != null && e.getSubsistema() != null)
+                    .map(e -> e.getSubsistema().getId()).distinct().toList();
+            if (lineas.size() != 1) {
+                return Collections.singletonList(paraMarca(estacion, conjunto, equipoId, disciplina, estricto));
+            }
+            linea = lineas.get(0);
+        }
+        Long lineaId = linea;
+        List<EquipoEntity> enLinea = activos.stream()
+                .filter(e -> e.getSubsistema() != null && e.getSubsistema().getId().equals(lineaId))
+                .toList();
+        EquipoEntity motor = conRol(enLinea, elegido, EquipoEntity.ROL_MOTOR);
+        EquipoEntity bomba = conRol(enLinea, elegido, EquipoEntity.ROL_BOMBA);
+        if (motor == null && bomba == null) {
+            if (estricto) {
+                throw new BadRequestException("La línea " + lineaId + " no tiene motor ni bomba en «" + conjunto.getNombre()
+                        + "» de " + estacion.getNombre());
+            }
+            log.warn("Línea {} sin motor ni bomba en {} de {}: la marca se resuelve sin par", lineaId,
+                    conjunto.getNombre(), estacion.getNombre());
+            return Collections.singletonList(paraMarca(estacion, conjunto, equipoId, disciplina, false));
+        }
+        String d = destino == null ? ConjuntoElementoEntity.DESTINO_AMBOS : destino;
+        List<EquipoEntity> destinos = new ArrayList<>();
+        if (!ConjuntoElementoEntity.DESTINO_BOMBA.equals(d) && motor != null) {
+            destinos.add(motor);
+        }
+        if (!ConjuntoElementoEntity.DESTINO_MOTOR.equals(d) && bomba != null) {
+            destinos.add(bomba);
+        }
+        if (destinos.isEmpty()) {
+            EquipoEntity elQueHay = Objects.requireNonNullElse(motor, bomba);
+            log.warn("La línea {} de {} no tiene {}: va a «{}»", lineaId, estacion.getNombre(),
+                    ConjuntoElementoEntity.DESTINO_MOTOR.equals(d) ? "motor" : "bomba", elQueHay.getNombre());
+            destinos.add(elQueHay);
+        } else if (ConjuntoElementoEntity.DESTINO_AMBOS.equals(d) && destinos.size() == 1) {
+            log.warn("La línea {} de {} tiene solo «{}»: la marca va a ese", lineaId, estacion.getNombre(),
+                    destinos.get(0).getNombre());
+        }
+        return destinos;
+    }
+
+    /** El de ese papel en la línea; el elegido si lo tiene (aunque esté dado de baja: se marcó cuando valía). */
+    private static EquipoEntity conRol(List<EquipoEntity> enLinea, EquipoEntity elegido, String rol) {
+        if (elegido != null && rol.equals(elegido.getRolPar())) {
+            return elegido;
+        }
+        return enLinea.stream().filter(e -> rol.equals(e.getRolPar())).findFirst().orElse(null);
+    }
+
+    /**
+     * El equipo de un repuesto en un conjunto por par: un repuesto se cambia una vez, así que con «Los dos» va al
+     * equipo elegido si es de la línea, o al motor.
+     */
+    public EquipoEntity paraRepuestoEnPar(EstacionEntity estacion, ConjuntoEntity conjunto, Long equipoId,
+            Long subsistemaId, String destino, DisciplinaEntity disciplina, boolean estricto) {
+        List<EquipoEntity> destinos = paraPar(estacion, conjunto, equipoId, subsistemaId, destino, disciplina, estricto);
+        if (destinos.size() > 1 && equipoId != null) {
+            return destinos.stream().filter(e -> e.getId().equals(equipoId)).findFirst().orElse(destinos.get(0));
+        }
+        return destinos.get(0);
+    }
+
     private EquipoEntity crearPorPrimeraVisita(EstacionEntity estacion, ConjuntoEntity conjunto) {
         // Otro equipo activo con ese nombre (de otro conjunto) en la estación: se distingue.
         String nombre = conjunto.getNombre();
@@ -97,9 +200,12 @@ public class CatalogoEquipos {
 
     /** Equipos con su última lectura de horas. */
     public List<EquipoResponse> conUltimaLectura(List<EquipoEntity> equipos) {
-        Map<Long, LecturaHorasEntity> ultimas = ultimasLecturas(equipos.stream().map(EquipoEntity::getId).toList());
+        Map<Long, EquipoEntity> horometros = new HashMap<>();
+        equipos.forEach(e -> horometros.put(e.getId(), equipoDeHoras(e)));
+        Map<Long, LecturaHorasEntity> ultimas = ultimasLecturas(
+                horometros.values().stream().map(EquipoEntity::getId).distinct().toList());
         return equipos.stream().map(e -> {
-            LecturaHorasEntity l = ultimas.get(e.getId());
+            LecturaHorasEntity l = ultimas.get(horometros.get(e.getId()).getId());
             return EquipoResponse.fromEntity(e, l != null ? l.getHoras() : null, l != null ? l.getFecha() : null,
                     l != null && Boolean.TRUE.equals(l.getSospechosa()));
         }).toList();
@@ -118,9 +224,16 @@ public class CatalogoEquipos {
     // Horas: el único lugar que dice qué horómetro cuenta y qué lectura vale
     // ---------------------------------------------------------------------
 
-    /** El equipo cuyo horómetro cuenta para este. Hoy es el mismo equipo. */
+    /**
+     * El equipo cuyo horómetro cuenta para este: la bomba de un par usa las horas de su motor (D25); los demás, las
+     * suyas. Una bomba sin motor en su línea, las suyas.
+     */
     public EquipoEntity equipoDeHoras(EquipoEntity equipo) {
-        return equipo;
+        if (equipo == null || !EquipoEntity.ROL_BOMBA.equals(equipo.getRolPar()) || equipo.getSubsistema() == null) {
+            return equipo;
+        }
+        return equipoRepository.conRolEnLinea(equipo.getEstacion().getId(), equipo.getSubsistema().getId(),
+                EquipoEntity.ROL_MOTOR).stream().findFirst().orElse(equipo);
     }
 
     /**

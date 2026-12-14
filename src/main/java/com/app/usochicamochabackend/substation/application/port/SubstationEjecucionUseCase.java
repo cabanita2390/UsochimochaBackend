@@ -54,6 +54,9 @@ public interface SubstationEjecucionUseCase {
      */
     List<ObservacionesFrecuentesResponse> observacionesFrecuentes(String disciplina, Integer limite);
 
+    /** «¿Otro componente crítico?» más escritos en la disciplina, de más a menos frecuente (V61). */
+    List<String> criticosFrecuentes(String disciplina, Integer limite);
+
     default Page<EjecucionResponse> listarEjecuciones(
             Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
             List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,

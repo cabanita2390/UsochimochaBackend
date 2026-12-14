@@ -35,12 +35,31 @@ public record ConjuntoElementosRequest(
             @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica. Solo se toma cuando vienen los repuestos")
             Integer vidaUtilHoras,
             @Schema(description = "Lo que se mide al marcarlo (D13), en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todas")
-            @Valid List<MedidaItem> medidas
+            @Valid List<MedidaItem> medidas,
+            @Schema(description = "Conjunto por par (V61): MOTOR, BOMBA o AMBOS. null = no se cambia (clientes anteriores)",
+                    example = "BOMBA") String destino,
+            @Schema(description = "El móvil lo pregunta en su propio paso (V61, P1). null = no se cambia")
+            Boolean pasoPropio,
+            @Schema(description = "Lista de repuestos compartida que usa (V61): el paso «Repuestos» ofrece los de la lista en "
+                    + "vez de los suyos. null = no se cambia; 0 = deja de usar lista", example = "4")
+            Long listaRepuestosId
     ) {
+        /** Sin lista de repuestos (clientes anteriores a las listas): no se cambia. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
+                Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaItem> medidas, String destino, Boolean pasoPropio) {
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio, null);
+        }
+
+        /** Sin destino ni paso propio (clientes anteriores a V61): no se cambian. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
+                Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaItem> medidas) {
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, null, null, null);
+        }
+
         /** Sin medidas (clientes anteriores a V59): las medidas no se tocan. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
                 Integer vidaUtilMeses, Integer vidaUtilHoras) {
-            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, null);
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, null, null, null, null);
         }
 
         /** Sin repuestos (clientes anteriores a la hoja de vida): los repuestos no se tocan. */
@@ -50,7 +69,7 @@ public record ConjuntoElementosRequest(
 
         /** Sin vida útil del elemento (clientes anteriores a V58): queda sin fecha. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos) {
-            this(elementoId, nombre, pideDetalle, repuestos, null, null, null);
+            this(elementoId, nombre, pideDetalle, repuestos, null, null, null, null, null, null);
         }
     }
 
@@ -63,8 +82,15 @@ public record ConjuntoElementosRequest(
             @Schema(description = "Solo NUMERO; null = sin tope", example = "-10") java.math.BigDecimal minimo,
             @Schema(description = "Solo NUMERO; null = sin tope", example = "10") java.math.BigDecimal maximo,
             @Schema(description = "Solo NUMERO: sin decimales") Boolean entero,
-            @Schema(description = "Solo OPCION: las opciones en su orden (al menos dos)") List<String> opciones
+            @Schema(description = "Solo OPCION: las opciones en su orden (al menos dos)") List<String> opciones,
+            @Schema(description = "Grupo con que se muestra (V61); null o vacío = sin grupo. El mismo nombre puede ir en "
+                    + "grupos distintos", example = "Antes de alinear") @Size(max = 60) String grupo
     ) {
+        /** Sin grupo (clientes anteriores a V61). */
+        public MedidaItem(Long id, String nombre, String tipo, String unidad, java.math.BigDecimal minimo,
+                java.math.BigDecimal maximo, Boolean entero, List<String> opciones) {
+            this(id, nombre, tipo, unidad, minimo, maximo, entero, opciones, null);
+        }
     }
 
     /** Un repuesto existente (id) o uno nuevo por nombre (se reutiliza si ya existe escrito igual en ese elemento). */

@@ -4,6 +4,7 @@ import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoRequest;
 import com.app.usochicamochabackend.substation.application.dto.ElementoOtroRequest;
 import com.app.usochicamochabackend.substation.application.dto.MedidaValorRequest;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
@@ -78,14 +79,14 @@ class MarcasDeVisita {
      * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
      */
     record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
-            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas) {
+            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas, String estado) {
         Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
-            this(conjunto, elemento, detalle, equipo, false, null, false, List.of());
+            this(conjunto, elemento, detalle, equipo, false, null, false, List.of(), null);
         }
 
-        /** En una visita Conforme no hay problema que señalar (lo crítico y lo medido se quedan: no son hallazgos). */
+        /** En una visita Conforme no hay problema que señalar (lo crítico, lo medido y el estado se quedan). */
         Marca sinHallazgo() {
-            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas);
+            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas, estado);
         }
 
         String clave() {
@@ -97,7 +98,8 @@ class MarcasDeVisita {
             return new Marca(fila.getConjunto(), fila.getElemento(), fila.getDetalle(), fila.getEquipo(),
                     Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle(), Boolean.TRUE.equals(fila.getCritico()),
                     fila.getMedidas() == null ? List.of()
-                            : fila.getMedidas().stream().map(x -> new Medido(x.getMedida(), x.getValor())).toList());
+                            : fila.getMedidas().stream().map(x -> new Medido(x.getMedida(), x.getValor())).toList(),
+                    fila.getEstado());
         }
     }
 
@@ -172,14 +174,21 @@ class MarcasDeVisita {
                 throw new BadRequestException("\"" + elemento.getNombre() + "\" no es un elemento de \""
                         + conjunto.getNombre() + "\"");
             }
-            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
             boolean conHallazgo = Boolean.TRUE.equals(r.conHallazgo());
             // Pregunta 21: solo cuenta donde la disciplina la hace (Eléctrico no la ve).
             boolean critico = Boolean.TRUE.equals(disciplina.getUsaCriticos()) && Boolean.TRUE.equals(r.critico());
-            Marca m = new Marca(conjunto, elemento, SubstationService.textoCorto(r.detalle(), LARGO_DETALLE), equipo,
-                    conHallazgo, conHallazgo ? SubstationService.textoCorto(r.hallazgoDetalle(), LARGO_DETALLE) : null, critico,
-                    medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto));
-            marcas.put(m.clave(), m);
+            List<Medido> medidas = medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto);
+            // En un par la misma marca va al motor, a la bomba o a los dos, con todo lo suyo.
+            for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
+                    disciplina, estricto)) {
+                Marca m = new Marca(conjunto, elemento, SubstationService.textoCorto(r.detalle(), LARGO_DETALLE), equipo,
+                        conHallazgo, conHallazgo ? SubstationService.textoCorto(r.hallazgoDetalle(), LARGO_DETALLE) : null,
+                        critico, medidas, estado(r.estado(), disciplina));
+                if (m.estado() == null && r.estado() == null) {
+                    m = conEstadoAnterior(m, anteriores); // un cliente que no conoce el estado no lo borra al editar
+                }
+                marcas.put(m.clave(), m);
+            }
         }
 
         // "Otro": el texto pasa a ser un elemento de ese conjunto (provisional) y el siguiente ya lo encuentra.
@@ -191,13 +200,88 @@ class MarcasDeVisita {
             ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
             ElementoEntity elemento = catalogoElementos.elementoPorNombre(disciplina, texto, true);
             if (conjunto != null) {
-                catalogoElementos.agregarAConjunto(conjunto, elemento, true);
+                ConjuntoElementoEntity ce = catalogoElementos.agregarAConjunto(conjunto, elemento, true);
+                // En un par el operario dice a qué va lo nuevo (sin decirlo, APK viejo: a los dos). Uno ya revisado
+                // conserva el destino que le dio el administrador.
+                if (Boolean.TRUE.equals(conjunto.getEsPar()) && ce.getDestino() == null && Boolean.TRUE.equals(ce.getProvisional())) {
+                    ce.setDestino(destinoPedido(r.destino()));
+                }
             }
-            EquipoEntity equipo = catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, estricto);
-            Marca m = new Marca(conjunto, elemento, null, equipo);
-            marcas.putIfAbsent(m.clave(), m);
+            for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
+                    disciplina, estricto)) {
+                Marca m = new Marca(conjunto, elemento, null, equipo, false, null, false, List.of(),
+                        estado(r.estado(), disciplina));
+                marcas.putIfAbsent(m.clave(), m);
+            }
         }
-        return new ArrayList<>(marcas.values());
+        List<Marca> resultado = new ArrayList<>(marcas.values());
+        exigirEstadoEnTodas(resultado, disciplina);
+        return resultado;
+    }
+
+    /**
+     * A qué equipos va una marca. En un conjunto por par la reparte {@link CatalogoEquipos#paraPar} según el destino
+     * del elemento: desde el móvil siempre, y al editar cuando el cliente manda la línea (la web corrige fila por
+     * fila, con el equipo de cada una, y no se vuelve a repartir). Fuera de un par, un solo equipo (o ninguno).
+     */
+    private List<EquipoEntity> equiposDeLaMarca(EstacionEntity estacion, ConjuntoEntity conjunto, ElementoEntity elemento,
+            Long equipoId, Long subsistemaId, DisciplinaEntity disciplina, boolean estricto) {
+        if (conjunto != null && Boolean.TRUE.equals(conjunto.getEsPar()) && (subsistemaId != null || !estricto)) {
+            String destino = conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                    .map(ConjuntoElementoEntity::getDestino).orElse(null);
+            return catalogoEquipos.paraPar(estacion, conjunto, equipoId, subsistemaId, destino, disciplina, estricto);
+        }
+        return java.util.Collections.singletonList(
+                catalogoEquipos.paraMarca(estacion, conjunto, equipoId, disciplina, estricto));
+    }
+
+    /** MOTOR, BOMBA o AMBOS; cualquier otra cosa (o nada) = AMBOS. */
+    static String destinoPedido(String destino) {
+        String d = destino == null ? null : destino.trim().toUpperCase(java.util.Locale.ROOT);
+        return d != null && ConjuntoElementoEntity.DESTINOS.contains(d) ? d : ConjuntoElementoEntity.DESTINO_AMBOS;
+    }
+
+    /** La marca con el estado que ya tenía guardado ese elemento (mismo conjunto, equipo y elemento), si tenía. */
+    private static Marca conEstadoAnterior(Marca m, List<EjecucionElementoEntity> anteriores) {
+        return anteriores.stream()
+                .filter(a -> a.getEstado() != null && Marca.de(a).clave().equals(m.clave()))
+                .findFirst()
+                .map(a -> new Marca(m.conjunto(), m.elemento(), m.detalle(), m.equipo(), m.conHallazgo(),
+                        m.hallazgoDetalle(), m.critico(), m.medidas(), a.getEstado()))
+                .orElse(m);
+    }
+
+    /**
+     * El estado de un elemento (V61): BUENO, REGULAR o MALO; cualquier otro valor cuenta como no dicho. Solo en
+     * disciplinas con usaEstado: en las demás se ignora.
+     */
+    static String estado(String pedido, DisciplinaEntity disciplina) {
+        if (!Boolean.TRUE.equals(disciplina.getUsaEstado()) || pedido == null) {
+            return null;
+        }
+        String e = pedido.trim().toUpperCase(java.util.Locale.ROOT);
+        return EjecucionElementoEntity.ESTADOS.contains(e) ? e : null;
+    }
+
+    /**
+     * Todo o nada: si un elemento de la visita dice cómo quedó, todos deben decirlo. Ninguno es válido (móviles
+     * anteriores a V61, «No reportar»). Los elementos «sin conjunto» de visitas viejas no cuentan. Es un 400 también
+     * desde el móvil: un registro a medias no lo produce ninguna versión.
+     */
+    static void exigirEstadoEnTodas(List<Marca> marcas, DisciplinaEntity disciplina) {
+        if (!Boolean.TRUE.equals(disciplina.getUsaEstado())) {
+            return;
+        }
+        List<Marca> conConjunto = marcas.stream().filter(m -> m.conjunto() != null).toList();
+        if (conConjunto.stream().noneMatch(m -> m.estado() != null)) {
+            return;
+        }
+        List<String> faltan = conConjunto.stream().filter(m -> m.estado() == null)
+                .map(m -> m.conjunto().getNombre() + " › " + m.elemento().getNombre())
+                .sorted().toList();
+        if (!faltan.isEmpty()) {
+            throw new BadRequestException("Falta el estado (Bueno, Regular o Malo) de: " + String.join(", ", faltan));
+        }
     }
 
     /**
@@ -296,6 +380,7 @@ class MarcasDeVisita {
             f.setConHallazgo(m.conHallazgo());
             f.setHallazgoDetalle(m.hallazgoDetalle());
             f.setCritico(m.critico());
+            f.setEstado(m.estado());
             aplicarMedidas(f, m.medidas());
         }
         deseadas.values().forEach(m -> {
@@ -308,6 +393,7 @@ class MarcasDeVisita {
                     .conHallazgo(m.conHallazgo())
                     .hallazgoDetalle(m.hallazgoDetalle())
                     .critico(m.critico())
+                    .estado(m.estado())
                     .build();
             aplicarMedidas(nueva, m.medidas());
             filas.add(nueva);
@@ -325,12 +411,16 @@ class MarcasDeVisita {
         actuales.removeIf(a -> !deseadas.containsKey(a.getMedida().getId()));
         for (EjecucionMedidaEntity a : actuales) {
             a.setValor(deseadas.remove(a.getMedida().getId()).valor());
+            if (a.getGrupo() == null) {
+                a.setGrupo(a.getMedida().getGrupo()); // filas anteriores a V61: el grupo como está hoy
+            }
         }
         deseadas.values().forEach(x -> actuales.add(EjecucionMedidaEntity.builder()
                 .ejecucionElemento(fila)
                 .medida(x.medida())
                 .nombre(x.medida().getNombre())
                 .unidad(x.medida().getUnidad())
+                .grupo(x.medida().getGrupo())
                 .valor(x.valor())
                 .build()));
     }
@@ -345,10 +435,16 @@ class MarcasDeVisita {
                         + (m.detalle() != null ? ": " + m.detalle() : "")
                         + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : "")
                         + (m.critico() ? " (crítico)" : "")
+                        + (m.estado() != null ? " (" + estadoLegible(m.estado()) + ")" : "")
                         + (m.medidas().isEmpty() ? "" : " [" + FormatoMedidas.deCatalogo(m.medidas().stream()
                                 .map(x -> Map.entry(x.medida(), x.valor())).toList()) + "]"))
                 .sorted()
                 .collect(Collectors.joining(", "));
+    }
+
+    /** BUENO → Bueno. */
+    static String estadoLegible(String estado) {
+        return estado == null ? null : estado.charAt(0) + estado.substring(1).toLowerCase(java.util.Locale.ROOT);
     }
 
     private static List<Long> idsSinNulos(List<Long> ids) {

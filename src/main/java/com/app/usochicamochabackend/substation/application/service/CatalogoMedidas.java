@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
 import com.app.usochicamochabackend.substation.application.dto.MedidaResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
@@ -66,34 +67,37 @@ public class CatalogoMedidas {
             }
             String nombre = item.nombre() != null && !item.nombre().isBlank()
                     ? SubstationCatalogAdminService.normalizarNombre(item.nombre()) : null;
+            String grupo = item.grupo() != null && !item.grupo().isBlank()
+                    ? SubstationCatalogAdminService.normalizarNombre(item.grupo()) : null;
             MedidaEntity m;
             if (item.id() != null) {
                 m = actuales.stream().filter(x -> x.getId().equals(item.id())).findFirst()
                         .orElseThrow(() -> error("La medida " + item.id() + " no es de «" + ce.getElemento().getNombre() + "»"));
             } else if (nombre != null) {
-                String clave = ClaveNombre.de(nombre);
+                String clave = clave(grupo, nombre);
                 m = actuales.stream()
-                        .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
+                        .filter(x -> clave(x.getGrupo(), x.getNombre()).equals(clave))
                         .findFirst()
                         .orElseGet(() -> MedidaEntity.builder().conjuntoElemento(ce).build());
             } else {
                 throw error("Cada medida necesita id o nombre");
             }
             String nombreFinal = nombre != null ? nombre : m.getNombre();
-            if (nombreFinal == null || !vistos.add(ClaveNombre.de(nombreFinal))) {
+            if (nombreFinal == null || !vistos.add(clave(grupo, nombreFinal))) {
                 continue; // repetida en la lista: cuenta una vez
             }
             // Renombrar una con el nombre de otra del mismo elemento: se avisa (si no, se saltaría como repetida).
             if (item.id() != null && nombre != null) {
-                String claveNueva = ClaveNombre.de(nombre);
+                String claveNueva = clave(grupo, nombre);
                 MedidaEntity propia = m;
                 actuales.stream()
                         .filter(x -> !x.getId().equals(propia.getId()) && x.getStatus()
-                                && ClaveNombre.de(x.getNombre()).equals(claveNueva))
+                                && clave(x.getGrupo(), x.getNombre()).equals(claveNueva))
                         .findFirst()
                         .ifPresent(x -> {
                             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay una medida «" + x.getNombre()
-                                    + "» en «" + ce.getElemento().getNombre() + "»");
+                                    + "»" + (grupo != null ? " en el grupo «" + grupo + "»" : "")
+                                    + " en «" + ce.getElemento().getNombre() + "»");
                         });
             }
             String tipo = item.tipo() == null ? null : item.tipo().trim().toUpperCase();
@@ -101,6 +105,7 @@ public class CatalogoMedidas {
                 throw error("«" + nombreFinal + "»: el tipo debe ser NUMERO, SI_NO u OPCION");
             }
             m.setNombre(nombreFinal);
+            m.setGrupo(grupo);
             m.setTipo(tipo);
             m.setUnidad(null);
             m.setMinimo(null);
@@ -128,6 +133,11 @@ public class CatalogoMedidas {
                     x.setStatus(false);
                     medidaRepository.save(x);
                 });
+    }
+
+    /** Grupo y nombre de una medida: el mismo nombre puede ir en dos grupos («Horizontal» antes y después). */
+    private static String clave(String grupo, String nombre) {
+        return (grupo == null ? "" : ClaveNombre.de(grupo)) + "|" + ClaveNombre.de(nombre);
     }
 
     /** Opciones normalizadas, sin repetidas (sin mayúsculas ni tildes); al menos dos. */

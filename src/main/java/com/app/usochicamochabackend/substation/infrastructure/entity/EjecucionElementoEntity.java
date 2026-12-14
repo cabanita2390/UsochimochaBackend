@@ -33,6 +33,9 @@ import java.util.List;
 @Table(name = "mant_ejecucion_elemento")
 public class EjecucionElementoEntity {
 
+    /** Estado del elemento (V61, D18). */
+    public static final java.util.List<String> ESTADOS = java.util.List.of("BUENO", "REGULAR", "MALO");
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -74,6 +77,10 @@ public class EjecucionElementoEntity {
     @Builder.Default
     @Column(nullable = false)
     private Boolean critico = false;
+
+    /** Bueno / Regular / Malo (V61, D18); null = no se reportó. */
+    @Column(length = 10)
+    private String estado;
 
     /** Lo medido en este elemento (V59, D13). Se cambia la lista, no se reemplaza (como los elementos de la visita). */
     @OneToMany(mappedBy = "ejecucionElemento", cascade = CascadeType.ALL, orphanRemoval = true)

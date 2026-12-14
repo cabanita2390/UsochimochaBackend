@@ -1,8 +1,10 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ListaRepuestosEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
@@ -95,15 +97,53 @@ public class CatalogoRepuestos {
         ejecucionRepuestoRepository.saveAll(usos);
     }
 
-    /** Repuestos vigentes de cada elemento-en-conjunto, en su orden. */
-    public Map<Long, List<RepuestoResponse>> vigentesPorConjuntoElemento(Collection<Long> conjuntoElementoIds) {
-        if (conjuntoElementoIds.isEmpty()) {
+    /**
+     * Repuestos vigentes de cada elemento-en-conjunto, en su orden: los de su lista si tiene una (V61, D19), si no
+     * los suyos.
+     */
+    public Map<Long, List<RepuestoResponse>> vigentesPorConjuntoElemento(Collection<ConjuntoElementoEntity> ces) {
+        if (ces.isEmpty()) {
             return Map.of();
         }
-        return repuestoRepository.findByConjuntoElemento_IdInOrderByOrdenAscIdAsc(conjuntoElementoIds).stream()
-                .filter(RepuestoEntity::getStatus)
-                .collect(Collectors.groupingBy(r -> r.getConjuntoElemento().getId(),
-                        Collectors.mapping(RepuestoResponse::fromEntity, Collectors.toList())));
+        List<Long> propios = ces.stream().filter(ce -> ce.getListaRepuestos() == null).map(ConjuntoElementoEntity::getId).toList();
+        List<Long> listas = ces.stream().filter(ce -> ce.getListaRepuestos() != null)
+                .map(ce -> ce.getListaRepuestos().getId()).distinct().toList();
+        Map<Long, List<RepuestoResponse>> porElemento = propios.isEmpty() ? Map.of()
+                : repuestoRepository.findByConjuntoElemento_IdInOrderByOrdenAscIdAsc(propios).stream()
+                        .filter(RepuestoEntity::getStatus)
+                        .collect(Collectors.groupingBy(r -> r.getConjuntoElemento().getId(),
+                                Collectors.mapping(RepuestoResponse::fromEntity, Collectors.toList())));
+        Map<Long, List<RepuestoResponse>> porLista = listas.isEmpty() ? Map.of()
+                : repuestoRepository.findByLista_IdInOrderByOrdenAscIdAsc(listas).stream()
+                        .filter(RepuestoEntity::getStatus)
+                        .collect(Collectors.groupingBy(r -> r.getLista().getId(),
+                                Collectors.mapping(RepuestoResponse::fromEntity, Collectors.toList())));
+        Map<Long, List<RepuestoResponse>> resultado = new java.util.HashMap<>();
+        for (ConjuntoElementoEntity ce : ces) {
+            List<RepuestoResponse> suyos = ce.getListaRepuestos() != null
+                    ? porLista.get(ce.getListaRepuestos().getId()) : porElemento.get(ce.getId());
+            if (suyos != null) {
+                resultado.put(ce.getId(), suyos);
+            }
+        }
+        return resultado;
+    }
+
+    /** Todos los repuestos que sirven en el elemento (también los quitados): los de su lista, o los suyos. */
+    public List<RepuestoEntity> todosDe(ConjuntoElementoEntity ce) {
+        return ce.getListaRepuestos() != null
+                ? repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(ce.getListaRepuestos().getId())
+                : repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId());
+    }
+
+    /**
+     * ¿El repuesto sirve en ese elemento? Uno suyo o uno de su lista. Uno suyo sigue valiendo después de pasarlo a
+     * una lista: una visita sin señal pudo usarlo.
+     */
+    public static boolean sirveEn(RepuestoEntity r, ConjuntoElementoEntity ce) {
+        return r.getConjuntoElemento() != null && r.getConjuntoElemento().getId().equals(ce.getId())
+                || r.getLista() != null && ce.getListaRepuestos() != null
+                        && r.getLista().getId().equals(ce.getListaRepuestos().getId());
     }
 
     /**
@@ -111,7 +151,22 @@ public class CatalogoRepuestos {
      * quita sin borrarlo (las visitas lo siguen mostrando). Elegidos por el administrador: quedan revisados.
      */
     public void guardarRepuestos(ConjuntoElementoEntity ce, List<ConjuntoElementosRequest.RepuestoItem> items) {
-        List<RepuestoEntity> actuales = repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId());
+        guardar(repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId()), items,
+                () -> RepuestoEntity.builder().conjuntoElemento(ce).build(), "«" + ce.getElemento().getNombre() + "»");
+    }
+
+    /** Igual que {@link #guardarRepuestos}, para una lista compartida (V61). */
+    public void guardarRepuestos(ListaRepuestosEntity lista, List<ConjuntoElementosRequest.RepuestoItem> items) {
+        guardar(repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(lista.getId()), items,
+                () -> RepuestoEntity.builder().lista(lista).build(), "la lista «" + lista.getNombre() + "»");
+    }
+
+    /**
+     * Los repuestos se comparan por su referencia ({@link ClaveNombre#sinSeparadores}): «6311-ZZ» y «6311 zz» son
+     * el mismo, como en el índice único de la base.
+     */
+    private void guardar(List<RepuestoEntity> actuales, List<ConjuntoElementosRequest.RepuestoItem> items,
+            java.util.function.Supplier<RepuestoEntity> nuevo, String dondeEsta) {
         Set<Long> quedan = new HashSet<>();
         Set<String> vistos = new HashSet<>();
         int orden = 0;
@@ -124,37 +179,39 @@ public class CatalogoRepuestos {
             if (item.id() != null) {
                 r = actuales.stream().filter(x -> x.getId().equals(item.id())).findFirst()
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                                "El repuesto " + item.id() + " no es de «" + ce.getElemento().getNombre() + "»"));
+                                "El repuesto " + item.id() + " no es de " + dondeEsta));
             } else if (item.nombre() != null && !item.nombre().isBlank()) {
-                String clave = ClaveNombre.de(nombre(item.nombre()));
+                String clave = ClaveNombre.sinSeparadores(nombre(item.nombre()));
                 r = actuales.stream()
-                        .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
+                        .filter(x -> ClaveNombre.sinSeparadores(x.getNombre()).equals(clave))
                         .findFirst()
-                        .orElseGet(() -> RepuestoEntity.builder().conjuntoElemento(ce).build());
+                        .orElseGet(nuevo);
             } else {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cada repuesto necesita id o nombre");
             }
             // El nombre se decide antes de tocar la entidad: si es un repetido de la lista, la entidad ya
             // cargada no debe cambiar (se guardaría al confirmar aunque se salte).
-            String nuevo = item.nombre() != null && !item.nombre().isBlank() ? nombre(item.nombre()) : null;
-            // Renombrar uno existente con el nombre de otro del mismo elemento: se avisa. Si no, el renombrado
+            String nuevoNombre = item.nombre() != null && !item.nombre().isBlank() ? nombre(item.nombre()) : null;
+            // Renombrar uno existente con el nombre de otro del mismo dueño: se avisa. Si no, el renombrado
             // se saltaría como repetido y quedaría quitado sin que nadie lo note.
-            if (item.id() != null && nuevo != null) {
-                String claveNueva = ClaveNombre.de(nuevo);
+            if (item.id() != null && nuevoNombre != null) {
+                String claveNueva = ClaveNombre.sinSeparadores(nuevoNombre);
                 RepuestoEntity propio = r;
                 actuales.stream()
                         .filter(x -> !x.getId().equals(propio.getId()) && x.getStatus()
-                                && ClaveNombre.de(x.getNombre()).equals(claveNueva))
+                                && ClaveNombre.sinSeparadores(x.getNombre()).equals(claveNueva))
                         .findFirst()
                         .ifPresent(x -> {
                             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un repuesto «" + x.getNombre()
-                                    + "» en «" + ce.getElemento().getNombre() + "». Si son el mismo, únelos.");
+                                    + "» en " + dondeEsta + ". Si son el mismo, únelos.");
                         });
             }
-            String nombreFinal = nuevo != null ? nuevo : r.getNombre();
-            if (nombreFinal == null || !vistos.add(ClaveNombre.de(nombreFinal))) {
+            String nombreFinal = nuevoNombre != null ? nuevoNombre : r.getNombre();
+            if (nombreFinal == null || !vistos.add(ClaveNombre.sinSeparadores(nombreFinal))) {
                 continue; // repetido en la lista (por id o por nombre): cuenta una vez
             }
+            boolean cambiaVida = r.getId() != null && (!Objects.equals(r.getVidaUtilMeses(), item.vidaUtilMeses())
+                    || !Objects.equals(r.getVidaUtilHoras(), item.vidaUtilHoras()));
             r.setNombre(nombreFinal);
             r.setUnidad(unidad(item.unidad()));
             r.setVidaUtilMeses(item.vidaUtilMeses());
@@ -163,6 +220,9 @@ public class CatalogoRepuestos {
             r.setProvisional(false);
             r.setStatus(true);
             RepuestoEntity guardado = repuestoRepository.save(r);
+            if (cambiaVida && guardado.getLista() != null) {
+                recalcularProximos(guardado); // la periodicidad de una lista la comparten todos sus elementos
+            }
             quedan.add(guardado.getId());
         }
         actuales.stream()
@@ -174,15 +234,17 @@ public class CatalogoRepuestos {
     }
 
     /**
-     * «Otro» desde el móvil: el repuesto con ese nombre en ese elemento (sin mayúsculas ni tildes) o uno
-     * nuevo «Por revisar». Uno quitado antes se reutiliza y vuelve a quedar por revisar.
+     * «Otro» desde el móvil: el repuesto con esa referencia en el elemento o en su lista (sin mayúsculas, tildes,
+     * espacios ni guiones) o uno nuevo «Por revisar». Uno quitado antes se reutiliza y vuelve a quedar por revisar.
+     * Dos teléfonos que escriben lo mismo sin señal chocan en el índice único; el registro de la visita lo reintenta
+     * una vez y el segundo encuentra el del primero (ver {@code SubstationController}).
      */
     public RepuestoEntity porNombre(ConjuntoElementoEntity ce, String texto) {
         String limpio = nombre(texto);
-        String clave = ClaveNombre.de(limpio);
-        List<RepuestoEntity> actuales = repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId());
+        String clave = ClaveNombre.sinSeparadores(limpio);
+        List<RepuestoEntity> actuales = todosDe(ce);
         return actuales.stream()
-                .filter(x -> ClaveNombre.de(x.getNombre()).equals(clave))
+                .filter(x -> ClaveNombre.sinSeparadores(x.getNombre()).equals(clave))
                 .findFirst()
                 .map(x -> {
                     if (!x.getStatus()) {
@@ -193,7 +255,8 @@ public class CatalogoRepuestos {
                     return x;
                 })
                 .orElseGet(() -> repuestoRepository.save(RepuestoEntity.builder()
-                        .conjuntoElemento(ce)
+                        .conjuntoElemento(ce.getListaRepuestos() == null ? ce : null)
+                        .lista(ce.getListaRepuestos())
                         .nombre(limpio)
                         .provisional(true)
                         .orden(actuales.stream().mapToInt(RepuestoEntity::getOrden).max().orElse(0) + 1)
@@ -201,9 +264,9 @@ public class CatalogoRepuestos {
     }
 
     /**
-     * Une un repuesto «Por revisar» (o cualquiera) con otro del mismo elemento: las visitas pasan a
-     * apuntar al que queda, con su nombre (así la hoja de vida no muestra dos nombres para lo mismo),
-     * y el unido se quita del catálogo.
+     * Une un repuesto «Por revisar» (o cualquiera) con otro del mismo dueño (el mismo elemento en el mismo conjunto,
+     * o la misma lista): las visitas pasan a apuntar al que queda, con su nombre (así la hoja de vida no muestra dos
+     * nombres para lo mismo), y el unido se quita del catálogo.
      */
     public RepuestoEntity unir(Long origenId, Long destinoId) {
         if (origenId == null || origenId.equals(destinoId)) {
@@ -213,9 +276,9 @@ public class CatalogoRepuestos {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repuesto no encontrado: " + origenId));
         RepuestoEntity destino = repuestoRepository.findById(destinoId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repuesto no encontrado: " + destinoId));
-        if (!origen.getConjuntoElemento().getId().equals(destino.getConjuntoElemento().getId())) {
+        if (!mismoDueno(origen, destino)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Solo se unen repuestos del mismo elemento en el mismo conjunto");
+                    "Solo se unen repuestos del mismo elemento en el mismo conjunto, o de la misma lista");
         }
         ejecucionRepuestoRepository.reasignarRepuesto(origen.getId(), destino.getId(), destino.getNombre());
         // Las visitas pasan a tener la vida útil del que queda: su próximo cambio se recalcula
@@ -230,6 +293,13 @@ public class CatalogoRepuestos {
             repuestoRepository.save(destino);
         }
         return destino;
+    }
+
+    private static boolean mismoDueno(RepuestoEntity a, RepuestoEntity b) {
+        if (a.getLista() != null || b.getLista() != null) {
+            return a.getLista() != null && b.getLista() != null && a.getLista().getId().equals(b.getLista().getId());
+        }
+        return a.getConjuntoElemento().getId().equals(b.getConjuntoElemento().getId());
     }
 
     /** Próximo cambio por fecha: la fecha de la visita más la vida útil en meses; null si no tiene. */

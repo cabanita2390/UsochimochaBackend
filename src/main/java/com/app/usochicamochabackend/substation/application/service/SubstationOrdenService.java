@@ -101,7 +101,9 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         String prioridad = prioridadValida(request.prioridad());
         LocalDate fechaLimite = fechaLimiteValida(request.fechaLimite());
         UserEntity asignado = asignadoDe(request.asignadoAId(), request.paraCualquiera());
-        ActividadEntity actividad = actividadValida(request.actividadId(), hallazgo);
+        ActividadEntity actividad = request.actividadId() == null && textoActividad(request.actividadTexto()) != null
+                ? actividadDeUnUso(request.actividadTexto(), hallazgo, null)
+                : actividadValida(request.actividadId(), hallazgo);
         String instrucciones = textoValido(request.instrucciones(), "instrucciones");
 
         UserEntity creador = userRepositoryJpa.getUserEntityById(usuario.id());
@@ -206,6 +208,11 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         }
         if (request.actividadId() != null && !request.actividadId().equals(orden.getActividad().getId())) {
             ActividadEntity nueva = actividadValida(request.actividadId(), orden.getEjecucionOrigen());
+            cambios.add("Actividad: " + nueva.getNombre());
+            orden.setActividad(nueva);
+        } else if (request.actividadId() == null && textoActividad(request.actividadTexto()) != null
+                && !textoActividad(request.actividadTexto()).equals(orden.getActividad().getNombre())) {
+            ActividadEntity nueva = actividadDeUnUso(request.actividadTexto(), orden.getEjecucionOrigen(), orden.getActividad());
             cambios.add("Actividad: " + nueva.getNombre());
             orden.setActividad(nueva);
         }
@@ -459,12 +466,41 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
                 .orElseThrow(() -> new BadRequestException("La orden se asigna a un operario activo."));
     }
 
+    /** Largo del nombre de una actividad. */
+    private static final int LARGO_ACTIVIDAD = 200;
+
+    private static String textoActividad(String texto) {
+        return SubstationService.textoCorto(texto, LARGO_ACTIVIDAD);
+    }
+
+    /**
+     * Actividad escrita al crear o editar la orden (V61): una actividad de la disciplina del hallazgo marcada de un
+     * solo uso. La orden y su visita la usan por id como cualquier otra (no cambian el móvil ni los indicadores), pero
+     * ninguna lista la muestra. Al editar, si la orden ya tenía una de un solo uso, se le cambia el nombre.
+     */
+    private ActividadEntity actividadDeUnUso(String texto, EjecucionEntity hallazgo, ActividadEntity actual) {
+        String nombre = textoActividad(texto);
+        if (actual != null && Boolean.TRUE.equals(actual.getDeUnUso())) {
+            actual.setNombre(nombre);
+            return actividadRepository.save(actual);
+        }
+        return actividadRepository.save(ActividadEntity.builder()
+                .nombre(nombre)
+                .disciplina(hallazgo.getDisciplina())
+                .capturaMovilHabilitada(true)
+                .deUnUso(true)
+                .status(true)
+                .build());
+    }
+
     private ActividadEntity actividadValida(Long actividadId, EjecucionEntity hallazgo) {
         if (actividadId == null) {
             throw new BadRequestException("Elija la actividad con la que se registra la corrección.");
         }
         ActividadEntity actividad = actividadRepository.findById(actividadId)
                 .filter(a -> Boolean.TRUE.equals(a.getStatus()))
+                // La escrita en otra orden no se ofrece de nuevo (sí la que ya tiene esta orden).
+                .filter(a -> !Boolean.TRUE.equals(a.getDeUnUso()))
                 .orElseThrow(() -> new BadRequestException("La actividad no existe o está inactiva."));
         if (!Objects.equals(actividad.getDisciplina().getId(), hallazgo.getDisciplina().getId())) {
             throw new BadRequestException("La actividad debe ser de la misma disciplina del hallazgo.");

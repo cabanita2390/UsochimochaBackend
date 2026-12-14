@@ -219,6 +219,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .elementoOtro(textoOtro(request.elementoOtro()))
                 .motivoRetraso(motivoRetraso.motivo())
                 .motivoRetrasoDetalle(motivoRetraso.detalle())
+                .criticoOtro(criticoOtro(request.criticoOtro(), disciplina))
+                .criticoOtroVisto(false)
                 .build();
         MarcasDeVisita.aplicar(entity, marcas);
         // Hoja de vida: primero las horas (el próximo cambio por horas parte de ellas), luego los repuestos.
@@ -429,6 +431,14 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
     private static boolean conjuntoObligatorio(DisciplinaEntity disciplina) {
         return DisciplinaEntity.CONJUNTOS_OBLIGATORIO.equals(disciplina.getConjuntos());
+    }
+
+    /** Largo de «¿Otro componente crítico?» (V61). */
+    static final int LARGO_CRITICO_OTRO = 200;
+
+    /** El crítico escrito, limpio; solo en disciplinas que preguntan por lo crítico (en las demás se ignora). */
+    static String criticoOtro(String texto, DisciplinaEntity disciplina) {
+        return Boolean.TRUE.equals(disciplina.getUsaCriticos()) ? textoCorto(texto, LARGO_CRITICO_OTRO) : null;
     }
 
     /** Texto sin espacios sobrantes, vacío → null, recortado a {@code largo}. */
@@ -672,6 +682,12 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         MotivoRetraso motivoRetraso = motivoRetrasoEditado(entity, request.motivoRetrasoId(), request.motivoRetrasoDetalle());
         String conjuntoOtro = request.conjuntoOtro() == null ? entity.getConjuntoOtro() : textoOtro(request.conjuntoOtro());
         String elementoOtro = request.elementoOtro() == null ? entity.getElementoOtro() : textoOtro(request.elementoOtro());
+        if (request.criticoOtro() != null && !request.criticoOtro().isBlank()
+                && !Boolean.TRUE.equals(entity.getDisciplina().getUsaCriticos())) {
+            throw new BadRequestException("En " + disciplina + " no se registran componentes críticos");
+        }
+        String criticoOtro = request.criticoOtro() == null ? entity.getCriticoOtro()
+                : criticoOtro(request.criticoOtro(), entity.getDisciplina());
 
         List<CambioCampo> cambios = calcularCambios(entity, request, actividad);
         agregarSiCambio(cambios, "conjuntos", nombres(entity.getConjuntos(), ConjuntoEntity::getNombre),
@@ -681,6 +697,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 MarcasDeVisita.describir(marcas));
         agregarSiCambio(cambios, "conjuntoOtro", entity.getConjuntoOtro(), conjuntoOtro);
         agregarSiCambio(cambios, "elementoOtro", entity.getElementoOtro(), elementoOtro);
+        agregarSiCambio(cambios, "criticoOtro", entity.getCriticoOtro(), criticoOtro);
         agregarSiCambio(cambios, "motivoRetraso",
                 new MotivoRetraso(entity.getMotivoRetraso(), entity.getMotivoRetrasoDetalle()).describir(),
                 motivoRetraso.describir());
@@ -704,6 +721,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         MarcasDeVisita.aplicar(entity, marcas);
         entity.setConjuntoOtro(conjuntoOtro);
         entity.setElementoOtro(elementoOtro);
+        if (!Objects.equals(entity.getCriticoOtro(), criticoOtro)) {
+            entity.setCriticoOtro(criticoOtro);
+            entity.setCriticoOtroVisto(false); // otro texto: el administrador lo vuelve a revisar
+        }
         entity.setMotivoRetraso(motivoRetraso.motivo());
         entity.setMotivoRetrasoDetalle(motivoRetraso.detalle());
 
@@ -828,6 +849,13 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         return porTipo.entrySet().stream()
                 .map(e -> new ObservacionesFrecuentesResponse(e.getKey(), e.getValue()))
                 .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> criticosFrecuentes(String disciplina, Integer limite) {
+        int tope = limite == null ? 10 : Math.max(1, Math.min(30, limite));
+        return ejecucionRepository.criticosFrecuentes(disciplina, tope);
     }
 
     @Override

@@ -15,10 +15,11 @@ public record MedidaResponse(
         @Schema(description = "Solo NUMERO; null = sin tope", example = "-10") BigDecimal minimo,
         @Schema(description = "Solo NUMERO; null = sin tope", example = "10") BigDecimal maximo,
         @Schema(description = "Solo NUMERO: sin decimales") Boolean entero,
-        @Schema(description = "Solo OPCION: las opciones en su orden") List<String> opciones
+        @Schema(description = "Solo OPCION: las opciones en su orden") List<String> opciones,
+        @Schema(description = "Grupo con que se muestra; null = sin grupo (V61)", example = "Antes de alinear") String grupo
 ) {
     public static MedidaResponse fromEntity(MedidaEntity m) {
         return new MedidaResponse(m.getId(), m.getNombre(), m.getTipo(), m.getUnidad(), m.getMinimo(), m.getMaximo(),
-                m.getEntero(), m.listaOpciones());
+                m.getEntero(), m.listaOpciones(), m.getGrupo());
     }
 }

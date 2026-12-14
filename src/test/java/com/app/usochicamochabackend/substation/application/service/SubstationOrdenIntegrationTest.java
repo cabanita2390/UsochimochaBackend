@@ -509,4 +509,63 @@ class SubstationOrdenIntegrationTest {
         ordenUseCase.anular(orden.id(), new ComentarioOrdenRequest("No había hallazgo"), supervisor);
         assertThat(ejecucionUseCase.editarEjecucion(hallazgo.id(), aConforme, operario).resultado()).isEqualTo("CONFORME");
     }
+
+    // ---------------------------------------------------------------------
+    // Actividad escrita, de un solo uso (V61)
+    // ---------------------------------------------------------------------
+
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationCatalogAdminUseCase catalogAdminUseCase;
+
+    private CrearOrdenRequest conActividadEscrita(Long ejecucionId, String texto) {
+        return new CrearOrdenRequest(ejecucionId, "ALTA", HOY.plusDays(7), operarioEntity.getId(), null, null,
+                "Cambiar la válvula que se encontró partida.", texto);
+    }
+
+    @Test
+    void laActividadEscritaEsDeUnSoloUsoYNoApareceEnNingunaLista() {
+        OrdenResumenResponse orden = ordenUseCase.crear(conActividadEscrita(visita("CON_HALLAZGOS").id(),
+                "  Cambio de la válvula   de pie "), supervisor);
+        assertThat(orden.actividadNombre()).isEqualTo("Cambio de la válvula de pie");
+        ActividadEntity escrita = actividadRepository.findById(orden.actividadId()).orElseThrow();
+        assertThat(escrita.getDeUnUso()).isTrue();
+        assertThat(escrita.getDisciplina().getCodigo()).isEqualTo("CIVIL");
+
+        // Ni Configuración, ni el móvil, ni los indicadores la ven.
+        assertThat(catalogAdminUseCase.listarActividades("CIVIL", true)).extracting("id").doesNotContain(escrita.getId());
+        assertThat(catalogAdminUseCase.listarActividades(null, false)).extracting("id").doesNotContain(escrita.getId());
+        assertThat(actividadRepository.findAllByOrderByNombreAsc()).doesNotContain(escrita);
+
+        // La próxima orden no la ofrece.
+        assertThrows(com.app.usochicamochabackend.exception.BadRequestException.class, () -> ordenUseCase.crear(new CrearOrdenRequest(visita("CON_HALLAZGOS").id(),
+                "ALTA", HOY.plusDays(7), operarioEntity.getId(), null, escrita.getId(), "Otra corrección."), supervisor));
+
+        // La visita del operario la usa por id, como cualquier otra.
+        EjecucionResponse hecha = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                HOY, 10, 3, estacion.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                escrita.getId(), null, null, "CONFORME", "Se cambió la válvula", null,
+                UUID.randomUUID(), orden.id()), operario);
+        assertThat(hecha.actividadNombre()).isEqualTo("Cambio de la válvula de pie");
+    }
+
+    @Test
+    void alEditarLaActividadEscritaSeRenombraYUnaDelCatalogoLaReemplaza() {
+        OrdenResumenResponse orden = ordenUseCase.crear(conActividadEscrita(visita("CON_HALLAZGOS").id(),
+                "Cambio de válvula"), supervisor);
+        Long escrita = orden.actividadId();
+
+        OrdenResumenResponse renombrada = ordenUseCase.editar(orden.id(),
+                new EditarOrdenRequest(null, null, null, null, null, null, "Cambio de la válvula de pie"), supervisor);
+        assertThat(renombrada.actividadId()).isEqualTo(escrita);
+        assertThat(renombrada.actividadNombre()).isEqualTo("Cambio de la válvula de pie");
+
+        OrdenResumenResponse delCatalogo = ordenUseCase.editar(orden.id(),
+                new EditarOrdenRequest(null, null, null, null, correccion.getId(), null), supervisor);
+        assertThat(delCatalogo.actividadId()).isEqualTo(correccion.getId());
+    }
+
+    @Test
+    void sinActividadNiTextoSigueSiendoObligatoria() {
+        assertThrows(com.app.usochicamochabackend.exception.BadRequestException.class, () -> ordenUseCase.crear(conActividadEscrita(visita("CON_HALLAZGOS").id(), "   "),
+                supervisor));
+    }
 }

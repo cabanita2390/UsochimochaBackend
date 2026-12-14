@@ -72,6 +72,8 @@ public final class FormatoF18 {
             String anioAdquisicion,
             /** null = no se sabe: no se marca ninguna casilla. */
             Boolean tieneManual,
+            /** Dónde está el manual; null = en blanco. */
+            String ubicacionManual,
             /** Código, descripción, cantidad. */
             List<String[]> componentes,
             /** Actividad, periodicidad, materiales. */
@@ -190,7 +192,8 @@ public final class FormatoF18 {
         p.add(new Pieza(r, 0, 1, 4, "No. de serie: " + nn(f.serie()), Estilo.TEXTO));
         p.add(new Pieza(r, 4, 1, 3, "Año adquisición: " + nn(f.anioAdquisicion()), Estilo.TEXTO));
         p.add(new Pieza(r++, 7, 1, 4, "Cuenta con manual:   SI: " + (Boolean.TRUE.equals(f.tieneManual()) ? "X" : "  ")
-                + "     NO: " + (Boolean.FALSE.equals(f.tieneManual()) ? "X" : "  "), Estilo.TEXTO));
+                + "     NO: " + (Boolean.FALSE.equals(f.tieneManual()) ? "X" : "  ")
+                + "     Ubicación del manual: " + nn(f.ubicacionManual()), Estilo.TEXTO));
 
         r = seccion(p, r, "COMPONENTES");
         p.add(new Pieza(r, 0, 1, 2, "Código", Estilo.CABECERA));

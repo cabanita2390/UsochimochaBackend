@@ -1,0 +1,58 @@
+package com.app.usochicamochabackend.substation.application.service;
+
+import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
+import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
+import com.app.usochicamochabackend.exception.ResourceNotFoundException;
+import com.app.usochicamochabackend.substation.application.dto.PorRevisarResponse;
+import com.app.usochicamochabackend.substation.application.port.SubstationPorRevisarUseCase;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * «Por revisar» (V61): elementos y repuestos provisionales (escritos con «Otro» en el celular) y críticos escritos sin
+ * ver. Los provisionales salen de la lista cuando el administrador guarda el elemento, el repuesto o la lista en
+ * Configuración (o los une a uno que ya existía); este servicio solo los reúne.
+ */
+@Service
+@RequiredArgsConstructor
+public class SubstationPorRevisarService implements SubstationPorRevisarUseCase {
+
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final RepuestoRepository repuestoRepository;
+    private final EjecucionRepository ejecucionRepository;
+    private final SaveActionUseCase saveActionUseCase;
+
+    @Override
+    @Transactional(readOnly = true)
+    public PorRevisarResponse listar(String disciplina) {
+        String codigo = disciplina == null || disciplina.isBlank() ? null : disciplina.trim();
+        return new PorRevisarResponse(
+                conjuntoElementoRepository.provisionales(codigo).stream().map(PorRevisarResponse.Elemento::de).toList(),
+                repuestoRepository.provisionales(codigo).stream().map(PorRevisarResponse.Repuesto::de).toList(),
+                ejecucionRepository.criticosOtroSinVer(codigo).stream().map(PorRevisarResponse.Critico::de).toList());
+    }
+
+    @Override
+    @Transactional
+    public void marcarCriticoVisto(Long ejecucionId, UserPrincipal usuario) {
+        EjecucionEntity ejecucion = ejecucionRepository.findById(ejecucionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ejecución no encontrada: " + ejecucionId));
+        if (ejecucion.getCriticoOtro() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Esa visita no tiene un crítico escrito");
+        }
+        if (Boolean.TRUE.equals(ejecucion.getCriticoOtroVisto())) {
+            return;
+        }
+        ejecucion.setCriticoOtroVisto(true);
+        ejecucionRepository.save(ejecucion);
+        saveActionUseCase.save("El usuario " + usuario.username() + " revisó el crítico escrito «"
+                + ejecucion.getCriticoOtro() + "» de la visita " + ejecucionId);
+    }
+}

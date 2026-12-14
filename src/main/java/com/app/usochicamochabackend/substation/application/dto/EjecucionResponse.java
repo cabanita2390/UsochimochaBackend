@@ -42,7 +42,9 @@ public record EjecucionResponse(
         @Schema(description = "Hoja de vida: horas de funcionamiento leídas") List<LecturaHorasResponse> lecturasHoras,
         @Schema(description = "Cita vencida: id del motivo de la lista; null si fue «Otro» o no aplica") Long motivoRetrasoId,
         @Schema(description = "Cita vencida: nombre del motivo de la lista", example = "Faltaron repuestos o materiales") String motivoRetraso,
-        @Schema(description = "Cita vencida: texto de «Otro motivo»") String motivoRetrasoDetalle
+        @Schema(description = "Cita vencida: texto de «Otro motivo»") String motivoRetrasoDetalle,
+        @Schema(description = "«¿Otro componente crítico?»: lo que escribió el operario; null si nada (V61)") String criticoOtro,
+        @Schema(description = "El administrador ya revisó el crítico escrito en «Por revisar»") Boolean criticoOtroVisto
 ) {
     public static EjecucionResponse fromEntity(
             EjecucionEntity entity, List<EvidenciaResponse> evidencias, List<EjecucionEdicionResponse> ediciones,
@@ -90,6 +92,8 @@ public record EjecucionResponse(
                 entity.getLecturasHoras().stream().map(LecturaHorasResponse::fromEntity).toList(),
                 entity.getMotivoRetraso() != null ? entity.getMotivoRetraso().getId() : null,
                 entity.getMotivoRetraso() != null ? entity.getMotivoRetraso().getNombre() : null,
-                entity.getMotivoRetrasoDetalle());
+                entity.getMotivoRetrasoDetalle(),
+                entity.getCriticoOtro(),
+                entity.getCriticoOtro() != null ? Boolean.TRUE.equals(entity.getCriticoOtroVisto()) : null);
     }
 }

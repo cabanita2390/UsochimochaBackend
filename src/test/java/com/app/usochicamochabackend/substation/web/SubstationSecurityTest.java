@@ -41,7 +41,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * "denegado" que responde 403 antes de llegar al controller.
  */
 @WebMvcTest({SubstationController.class, SubstationCatalogAdminController.class, SubstationHallazgoController.class,
-        SubstationCronogramaController.class, SubstationOrdenController.class, SubstationMotivoRetrasoController.class})
+        SubstationCronogramaController.class, SubstationOrdenController.class, SubstationMotivoRetrasoController.class,
+        SubstationListasRepuestosController.class, SubstationTiposEquipoController.class,
+        SubstationPorRevisarController.class})
 @AutoConfigureMockMvc
 @Import({SecurityConfig.class, CalendarioMantenimiento.class})
 class SubstationSecurityTest {
@@ -74,6 +76,15 @@ class SubstationSecurityTest {
     private SubstationMotivoRetrasoUseCase motivoRetrasoUseCase;
 
     @MockBean
+    private com.app.usochicamochabackend.substation.application.port.SubstationListasRepuestosUseCase listasRepuestosUseCase;
+
+    @MockBean
+    private com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposEquipoUseCase;
+
+    @MockBean
+    private com.app.usochicamochabackend.substation.application.port.SubstationPorRevisarUseCase porRevisarUseCase;
+
+    @MockBean
     private JwtUtils jwtUtils;
 
     @MockBean
@@ -89,6 +100,7 @@ class SubstationSecurityTest {
             "GET,    /api/v1/substation/estaciones,                 OPERARIO,             true",
             "GET,    /api/v1/substation/cronograma/anios,           SUPERVISOR_OPERATIVO, true",
             "GET,    /api/v1/substation/observaciones/frecuentes?disciplina=CIVIL, OPERARIO, true",
+            "GET,    /api/v1/substation/criticos/frecuentes?disciplina=ELECTROMECANICO, OPERARIO, true",
             "GET,    /api/v1/substation/indicadores/cumplimiento,   OPERARIO,             true",
             "GET,    /api/v1/substation/indicadores/por-estacion,   SUPERVISOR_OPERATIVO, true",
             "GET,    /api/v1/substation/indicadores/criticidad?estacionId=1, SUPERVISOR_OPERATIVO, true",
@@ -164,6 +176,27 @@ class SubstationSecurityTest {
             "PUT,    /api/v1/substation/motivos-retraso/1,          ADMIN,                true",
             "PATCH,  /api/v1/substation/motivos-retraso/1/estado,   OPERARIO,             false",
             "PATCH,  /api/v1/substation/motivos-retraso/1/estado,   ADMIN,                true",
+            // Listas de repuestos (V61): la web las lee; las edita solo ADMIN
+            "GET,    /api/v1/substation/listas-repuestos?disciplina=ELECTROMECANICO, SUPERVISOR_OPERATIVO, true",
+            "GET,    /api/v1/substation/listas-repuestos?disciplina=ELECTROMECANICO, OPERARIO, false",
+            "POST,   /api/v1/substation/listas-repuestos,           ADMIN,                true",
+            "POST,   /api/v1/substation/listas-repuestos,           SUPERVISOR_OPERATIVO, false",
+            "PUT,    /api/v1/substation/listas-repuestos/1,         SUPERVISOR_OPERATIVO, false",
+            "PATCH,  /api/v1/substation/listas-repuestos/1/estado,  ADMIN,                true",
+            "PATCH,  /api/v1/substation/listas-repuestos/1/estado,  OPERARIO,             false",
+            // Tipos de equipo (V61): la web los lee; los edita solo ADMIN
+            "GET,    /api/v1/substation/tipos-equipo,               SUPERVISOR_OPERATIVO, true",
+            "GET,    /api/v1/substation/tipos-equipo,               OPERARIO,             false",
+            "POST,   /api/v1/substation/tipos-equipo,               ADMIN,                true",
+            "POST,   /api/v1/substation/tipos-equipo,               SUPERVISOR_OPERATIVO, false",
+            "PUT,    /api/v1/substation/tipos-equipo/1,             SUPERVISOR_OPERATIVO, false",
+            "PATCH,  /api/v1/substation/tipos-equipo/1/estado,      ADMIN,                true",
+            // Por revisar (V61): la web lo lee; marcar visto el crítico escrito, solo ADMIN
+            "GET,    /api/v1/substation/por-revisar,                SUPERVISOR_OPERATIVO, true",
+            "GET,    /api/v1/substation/por-revisar,                OPERARIO,             false",
+            "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, ADMIN,          true",
+            "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, SUPERVISOR_OPERATIVO, false",
+            "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, OPERARIO,       false",
     })
     void permisosPorEndpoint(String metodo, String ruta, String rol, boolean permitido) throws Exception {
         var auth = new UsernamePasswordAuthenticationToken(

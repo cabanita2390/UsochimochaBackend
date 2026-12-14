@@ -70,4 +70,9 @@ public class DisciplinaEntity {
     @Builder.Default
     @Column(name = "usa_criticos", nullable = false)
     private Boolean usaCriticos = false;
+
+    /** El paso Resultado pregunta «¿Reportar el estado?» y Bueno / Regular / Malo por elemento marcado (V61, D18). */
+    @Builder.Default
+    @Column(name = "usa_estado", nullable = false)
+    private Boolean usaEstado = false;
 }

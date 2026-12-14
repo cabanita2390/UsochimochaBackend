@@ -1,4 +1,4 @@
-package com.app.usochicamochabackend.substation.application.service;
+package com.app.usochicamochabackend.common.text;
 
 import org.junit.jupiter.api.Test;
 
@@ -23,10 +23,12 @@ class ClaveNombreTest {
     }
 
     @Test
-    void laClaveDeReferenciaIgnoraGuionesEspaciosYPuntos() {
+    void laClaveDeReferenciaIgnoraGuionesYEspaciosPeroNoBarrasNiPuntos() {
         assertEquals("6311zz", ClaveNombre.sinSeparadores("6311-ZZ"));
         assertEquals(ClaveNombre.sinSeparadores("6311-ZZ"), ClaveNombre.sinSeparadores("6311 zz"));
-        assertEquals(ClaveNombre.sinSeparadores("6311-ZZ"), ClaveNombre.sinSeparadores("6311.ZZ"));
+        assertEquals(ClaveNombre.sinSeparadores("6311-ZZ"), ClaveNombre.sinSeparadores("6311_ZZ"));
+        assertNotEquals(ClaveNombre.sinSeparadores("Terminal de ojo 4/0"), ClaveNombre.sinSeparadores("Terminal de ojo 40"));
+        assertNotEquals(ClaveNombre.sinSeparadores("Cable 2.5"), ClaveNombre.sinSeparadores("Cable 25"));
         assertEquals("nu2215ecp", ClaveNombre.sinSeparadores("NU 2215 ECP"));
         assertNull(ClaveNombre.sinSeparadores(null));
     }

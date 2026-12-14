@@ -49,7 +49,7 @@ public final class FormatoMedidas {
     /** Lo medido y guardado en un elemento de una visita, en el orden de la medida. */
     public static String deGuardadas(Collection<EjecucionMedidaEntity> medidas) {
         return texto(ordenadas(medidas).stream()
-                .map(m -> new Valor(null, m.getNombre(), m.getUnidad(), m.getValor()))
+                .map(m -> new Valor(m.getGrupo(), m.getNombre(), m.getUnidad(), m.getValor()))
                 .toList());
     }
 
@@ -58,14 +58,14 @@ public final class FormatoMedidas {
         return medidas == null ? null : texto(medidas.stream()
                 .sorted(Comparator.comparing((Map.Entry<MedidaEntity, String> x) -> orden(x.getKey()))
                         .thenComparing(x -> x.getKey().getId()))
-                .map(x -> new Valor(null, x.getKey().getNombre(), x.getKey().getUnidad(), x.getValue()))
+                .map(x -> new Valor(x.getKey().getGrupo(), x.getKey().getNombre(), x.getKey().getUnidad(), x.getValue()))
                 .toList());
     }
 
     /** Lo medido como lo devuelve la API (ya ordenado), para el Excel. */
     public static String deRespuesta(List<MedidaValorResponse> medidas) {
         return medidas == null ? null : texto(medidas.stream()
-                .map(m -> new Valor(null, m.nombre(), m.unidad(), m.valor()))
+                .map(m -> new Valor(m.grupo(), m.nombre(), m.unidad(), m.valor()))
                 .toList());
     }
 

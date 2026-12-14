@@ -39,6 +39,11 @@ public class EquipoEntity {
     public static final String ORIGEN_ADMIN = "ADMIN";
     public static final String ORIGEN_PRIMERA_VISITA = "PRIMERA_VISITA";
 
+    /** Papel en el par motor-bomba de su línea (V61). */
+    public static final String ROL_MOTOR = "MOTOR";
+    public static final String ROL_BOMBA = "BOMBA";
+    public static final java.util.List<String> ROLES_PAR = java.util.List.of(ROL_MOTOR, ROL_BOMBA);
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -73,6 +78,15 @@ public class EquipoEntity {
     @Column(nullable = false, length = 200)
     private String nombre;
 
+    /** MOTOR o BOMBA en el par motor-bomba de su línea (V61, D24); null = no es parte de un par. */
+    @Column(name = "rol_par", length = 10)
+    private String rolPar;
+
+    /** Clase de máquina: sus componentes y su preventivo salen en la ficha F18 (V61); null = secciones vacías. */
+    @ManyToOne
+    @JoinColumn(name = "tipo_equipo_id")
+    private TipoEquipoEntity tipoEquipo;
+
     @Builder.Default
     @Column(nullable = false, length = 20)
     private String origen = ORIGEN_ADMIN;
@@ -104,6 +118,9 @@ public class EquipoEntity {
     private Boolean tieneManual;
     @Column(name = "cargo_responsable", length = 120)
     private String cargoResponsable;
+    /** Dónde está el manual (F18, V61). */
+    @Column(name = "ubicacion_manual", length = 200)
+    private String ubicacionManual;
     @Column(length = 500)
     private String observaciones;
 

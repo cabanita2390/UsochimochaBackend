@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
@@ -36,6 +37,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
 
     private final EquipoRepository equipoRepository;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository subsistemaRepository;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository tipoEquipoRepository;
     private final EstacionRepository estacionRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final DisciplinaRepository disciplinaRepository;
@@ -90,6 +92,14 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
             validarNombreLibre(equipo.getEstacion().getId(), equipo.getNombre(), equipo.getId());
             for (ConjuntoEntity c : equipo.conjuntosVigentes()) {
                 validarUnoPorEstacion(equipo.getEstacion(), c, equipo.getId());
+            }
+            if (equipo.getRolPar() != null && equipo.getSubsistema() != null) {
+                equipoRepository.conRolEnLinea(equipo.getEstacion().getId(), equipo.getSubsistema().getId(), equipo.getRolPar())
+                        .stream().filter(otro -> !otro.getId().equals(equipo.getId())).findFirst()
+                        .ifPresent(otro -> {
+                            throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + equipo.getSubsistema().getNombre()
+                                    + "» ya tiene otro equipo con ese papel en el par: «" + otro.getNombre() + "»");
+                        });
             }
         }
         equipo.setStatus(activo);
@@ -235,6 +245,23 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         if (subsistema != null && !subsistema.getEstacion().getId().equals(estacion.getId())) {
             subsistema = null; // se llevó a otra estación: el subsistema era de la anterior
         }
+        String rolPar = request.rolPar() == null ? equipo.getRolPar() : rolPedido(request.rolPar());
+        if (rolPar != null) {
+            if (subsistema == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Para ser " + rolPar.toLowerCase()
+                        + " de un par, «" + nombre + "» necesita su línea (subsistema)");
+            }
+            if (equipo.getStatus() == null || equipo.getStatus()) {
+                SubsistemaEntity linea = subsistema;
+                equipoRepository.conRolEnLinea(estacion.getId(), linea.getId(), rolPar).stream()
+                        .filter(otro -> !otro.getId().equals(equipo.getId()))
+                        .findFirst()
+                        .ifPresent(otro -> {
+                            throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + linea.getNombre() + "» ya tiene "
+                                    + (EquipoEntity.ROL_MOTOR.equals(rolPar) ? "motor" : "bomba") + ": «" + otro.getNombre() + "»");
+                        });
+            }
+        }
         if (request.anioAdquisicion() != null && (request.anioAdquisicion() < 1900 || request.anioAdquisicion() > 2100)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El año de adquisición no es válido");
         }
@@ -251,6 +278,17 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         equipo.getConjuntos().clear();
         equipo.getConjuntos().addAll(conjuntos);
         equipo.setSubsistema(subsistema);
+        equipo.setRolPar(rolPar);
+        if (request.tipoEquipoId() != null) {
+            equipo.setTipoEquipo(request.tipoEquipoId() == 0 ? null : tipoEquipoRepository.findById(request.tipoEquipoId())
+                    .filter(t -> t.getStatus() || equipo.getTipoEquipo() != null
+                            && t.getId().equals(equipo.getTipoEquipo().getId()))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "El tipo de equipo " + request.tipoEquipoId() + " no existe o está quitado")));
+        }
+        if (request.ubicacionManual() != null) {
+            equipo.setUbicacionManual(SubstationService.textoCorto(request.ubicacionManual(), 200));
+        }
         equipo.setNombre(nombre);
         equipo.getDisciplinas().clear();
         equipo.getDisciplinas().addAll(disciplinas);
@@ -266,6 +304,18 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         if (request.orden() != null) {
             equipo.setOrden(request.orden());
         }
+    }
+
+    /** MOTOR o BOMBA; vacío = ninguno. */
+    private static String rolPedido(String rol) {
+        if (rol.isBlank()) {
+            return null;
+        }
+        String r = rol.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!EquipoEntity.ROLES_PAR.contains(r)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El papel en el par debe ser MOTOR o BOMBA");
+        }
+        return r;
     }
 
     /**

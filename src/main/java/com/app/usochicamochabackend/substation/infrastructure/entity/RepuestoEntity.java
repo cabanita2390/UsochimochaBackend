@@ -1,6 +1,9 @@
 package com.app.usochicamochabackend.substation.infrastructure.entity;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import jakarta.persistence.Column;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -33,12 +36,22 @@ public class RepuestoEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** De un elemento en un conjunto; null si es de una lista (V61). */
     @ManyToOne
-    @JoinColumn(name = "conjunto_elemento_id", nullable = false)
+    @JoinColumn(name = "conjunto_elemento_id")
     private ConjuntoElementoEntity conjuntoElemento;
+
+    /** De una lista compartida por varios elementos (V61, D19); null si es de un elemento. */
+    @ManyToOne
+    @JoinColumn(name = "lista_id")
+    private ListaRepuestosEntity lista;
 
     @Column(nullable = false, length = 200)
     private String nombre;
+
+    /** Con qué se reconoce (V61, D26): «6311-ZZ» y «6311 zz» son el mismo. Ver ClaveNombre.sinSeparadores. */
+    @Column(nullable = false, length = 200)
+    private String clave;
 
     @Builder.Default
     @Column(nullable = false, length = 30)
@@ -66,4 +79,11 @@ public class RepuestoEntity {
     @Builder.Default
     @Column(name = "creado_en", nullable = false)
     private LocalDateTime creadoEn = LocalDateTime.now();
+
+    /** La clave sigue siempre al nombre: nadie la escribe a mano. */
+    @PrePersist
+    @PreUpdate
+    void calcularClave() {
+        clave = ClaveNombre.sinSeparadores(nombre);
+    }
 }

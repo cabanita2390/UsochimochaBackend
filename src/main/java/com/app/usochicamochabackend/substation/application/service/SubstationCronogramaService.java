@@ -91,6 +91,7 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
         validarAnioProgramable(request.anio());
         ActividadEntity actividad = actividadRepository.findById(request.actividadId())
                 .filter(ActividadEntity::getStatus)
+                .filter(a -> !Boolean.TRUE.equals(a.getDeUnUso())) // la de una orden no se programa
                 .orElseThrow(() -> badRequest("Actividad inexistente o inactiva: id=" + request.actividadId()));
         List<Integer> meses = request.meses().stream().distinct().sorted().toList();
         if (meses.stream().anyMatch(m -> m == null || m < 1 || m > 12)) {

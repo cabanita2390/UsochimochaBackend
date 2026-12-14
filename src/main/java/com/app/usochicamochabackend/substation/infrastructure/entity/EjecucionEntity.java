@@ -139,4 +139,13 @@ public class EjecucionEntity {
     /** Texto de «Otro motivo» (solo cuando motivoRetraso es null). */
     @Column(name = "motivo_retraso_detalle", length = 300)
     private String motivoRetrasoDetalle;
+
+    /** «¿Otro componente crítico? Escribe cuál» (V61, P2); null si no escribió. */
+    @Column(name = "critico_otro", length = 200)
+    private String criticoOtro;
+
+    /** El administrador ya revisó {@link #criticoOtro} en «Por revisar». */
+    @Builder.Default
+    @Column(name = "critico_otro_visto", nullable = false)
+    private Boolean criticoOtroVisto = false;
 }

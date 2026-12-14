@@ -113,6 +113,7 @@ public class ExportacionEstacionesService {
                 col("equipos", false, ColumnaExcel.texto("Equipos", ExportacionEstacionesService::equipos)),
                 col("repuestos", false, ColumnaExcel.texto("Repuestos", ExportacionEstacionesService::repuestos)),
                 col("horas", false, ColumnaExcel.texto("Horas", ExportacionEstacionesService::horas)),
+                col("estados", false, ColumnaExcel.texto("Estado de los elementos", ExportacionEstacionesService::estados)),
                 col("criticos", false, ColumnaExcel.texto("Componentes críticos", ExportacionEstacionesService::criticos)),
                 col("medidas", false, ColumnaExcel.texto("Medidas", ExportacionEstacionesService::medidas)),
                 col("mesSemana", false, ColumnaExcel.texto("Mes / semana", e -> e.mesEjecucion() + " / " + e.semanaEjecucion())),
@@ -443,10 +444,23 @@ public class ExportacionEstacionesService {
     }
 
     /** Elementos marcados como componente crítico (pregunta 21). */
+    /** Los marcados y el que escribió el operario (V61): «Motores › Motor 1 › Rodamientos, Escrito: Sello mecánico». */
     private static String criticos(EjecucionResponse e) {
-        return e.elementos() == null ? "" : e.elementos().stream()
+        List<String> criticos = new ArrayList<>(e.elementos() == null ? List.of() : e.elementos().stream()
                 .filter(m -> Boolean.TRUE.equals(m.critico()))
                 .map(m -> dondeEsta(m) + m.nombre())
+                .toList());
+        if (e.criticoOtro() != null) {
+            criticos.add("Escrito: " + e.criticoOtro());
+        }
+        return String.join(", ", criticos);
+    }
+
+    /** Cómo quedó cada elemento (V61): «Válvulas › Válvula mariposa: Malo, Válvulas › Válvula cheque: Bueno». */
+    private static String estados(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> m.estado() != null)
+                .map(m -> dondeEsta(m) + m.nombre() + ": " + MarcasDeVisita.estadoLegible(m.estado()))
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 

@@ -7,16 +7,15 @@ import com.app.usochicamochabackend.common.excel.Periodo;
 import com.app.usochicamochabackend.common.excel.reporte.PeticionReporte;
 import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
+import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoFila;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCambio;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
-import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
-import com.app.usochicamochabackend.substation.infrastructure.repository.ProgramacionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,10 +48,10 @@ public class ExportacionHojaVidaService {
 
     private final SubstationHojaVidaService hojaVida;
     private final DisciplinaRepository disciplinaRepository;
-    private final ProgramacionRepository programacionRepository;
     private final EstacionRepository estacionRepository;
     private final EquipoRepository equipoRepository;
     private final CalendarioMantenimiento calendario;
+    private final com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposEquipo;
 
     /** Filtros pedidos: estación (obligatoria), disciplina (la primera con equipos si no viene), año (el actual) y equipo (opcional). */
     record Pedido(Long estacionId, String disciplina, String disciplinaNombre, int anio, Long equipoId) {
@@ -181,7 +180,9 @@ public class ExportacionHojaVidaService {
         libro.nota("Formato F18-P01-M tomado del Excel de referencia. Código, versión y fecha en blanco hasta que "
                 + "Calidad confirme los vigentes. Las filas vacías al final de cada bloque son para escribir a mano.");
 
-        List<String[]> preventivoCronograma = preventivoDelCronograma(q);
+        // Componentes y preventivo salen del tipo de cada equipo (V61); se leen todos de una vez.
+        Map<Long, TipoEquipoResponse> tipos = tiposEquipo.porIds(todo.fichas().stream()
+                .map(f -> f.hoja().equipo().tipoEquipoId()).filter(java.util.Objects::nonNull).distinct().toList());
         // Por subsistema (D12, como el original: «SUBSISTEMA 1» con su bomba, motor y válvulas); los que no son de
         // una línea, al final por conjunto. Dentro, por conjunto y nombre; una ficha debajo de otra.
         Map<String, List<FormatoF18.Ficha>> porConjunto = new LinkedHashMap<>();
@@ -195,21 +196,23 @@ public class ExportacionHojaVidaService {
                     visitas.sort(Comparator.comparing(HojaVidaVisitaResponse::fecha)); // en papel va de la más vieja a la más nueva
                     porConjunto.computeIfAbsent(f.subsistemaNombre() != null ? f.subsistemaNombre() : f.conjuntoNombre(),
                                     k -> new ArrayList<>())
-                            .add(fichaF18(e, visitas, preventivoCronograma));
+                            .add(fichaF18(e, visitas, e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId())));
                 });
         FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
                         "Hoja de vida F18-P01-M · " + nEquipos(porConjunto.values().stream().mapToInt(List::size).sum())),
                 porConjunto.values().stream().flatMap(List::stream).toList());
     }
 
-    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<HojaVidaVisitaResponse> visitas, List<String[]> cronograma) {
+    /**
+     * Una ficha F18. Componentes y preventivo son los del tipo del equipo (V61); sin tipo, o sin filas, salen vacíos
+     * como en el papel. La fila del preventivo enlazada a un repuesto lleva la vida útil del repuesto.
+     */
+    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<HojaVidaVisitaResponse> visitas, TipoEquipoResponse tipo) {
         EquipoResponse eq = e.equipo();
-        List<String[]> componentes = e.elementos().stream().map(el -> new String[]{"", el.nombre(), ""}).toList();
-        List<String[]> preventivo = new ArrayList<>(cronograma);
-        e.repuestos().stream()
-                .filter(r -> !"REEMPLAZADO".equals(r.estado()) && r.vidaUtil() != null)
-                .forEach(r -> preventivo.add(new String[]{"Cambio de " + r.repuesto() + " · " + r.elemento(),
-                        "Cada " + r.vidaUtil(), r.repuesto()}));
+        List<String[]> componentes = tipo == null ? List.of() : tipo.componentes().stream()
+                .map(c -> new String[]{nn(c.codigo()), c.descripcion(), nn(c.cantidad())}).toList();
+        List<String[]> preventivo = tipo == null ? List.of() : tipo.preventivo().stream()
+                .map(p -> new String[]{p.actividad(), nn(p.periodicidad()), nn(p.materiales())}).toList();
         List<String[]> historial = visitas.stream().map(v -> new String[]{
                 v.inicio().format(DD_MM_YYYY), v.fecha().format(DD_MM_YYYY),
                 (v.origen().startsWith("Orden") ? v.origen().replace("Orden ", "") + ": " : "")
@@ -237,31 +240,7 @@ public class ExportacionHojaVidaService {
                 eq.nombre().toUpperCase(), eq.codigo(), eq.cargoResponsable(), eq.estacionNombre().toUpperCase(),
                 marca.isEmpty() ? null : marca.toUpperCase(), eq.modelo(), eq.serie(),
                 eq.anioAdquisicion() != null ? eq.anioAdquisicion().toString() : null, eq.tieneManual(),
-                componentes, preventivo, historial, observaciones);
-    }
-
-    /** Actividades publicadas de la disciplina en la estación, con su periodicidad según las citas del año. */
-    private List<String[]> preventivoDelCronograma(Pedido q) {
-        Map<String, Long> citas = programacionRepository.findByAnioAndStatusTrueAndEstado(q.anio(), ProgramacionEntity.PUBLICADA)
-                .stream()
-                .filter(c -> c.getEstacion().getId().equals(q.estacionId()))
-                .filter(c -> q.disciplina().equals(c.getActividad().getDisciplina().getCodigo()))
-                .collect(Collectors.groupingBy(c -> c.getActividad().getNombre(), java.util.TreeMap::new, Collectors.counting()));
-        return citas.entrySet().stream()
-                .map(en -> new String[]{en.getKey(), periodicidad(en.getValue()), ""})
-                .toList();
-    }
-
-    static String periodicidad(long citasAlAnio) {
-        return switch ((int) citasAlAnio) {
-            case 12 -> "Mensual";
-            case 6 -> "Bimestral";
-            case 4 -> "Trimestral";
-            case 3 -> "Cuatrimestral";
-            case 2 -> "Semestral";
-            case 1 -> "Anual";
-            default -> citasAlAnio + " veces al año";
-        };
+                eq.ubicacionManual(), componentes, preventivo, historial, observaciones);
     }
 
     // ---------------------------------------------------------------------

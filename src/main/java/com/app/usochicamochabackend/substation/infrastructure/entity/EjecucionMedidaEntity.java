@@ -47,6 +47,10 @@ public class EjecucionMedidaEntity {
     @Column(length = 30)
     private String unidad;
 
+    /** El grupo de la medida tal como estaba (V61, D27); null = sin grupo. */
+    @Column(length = 60)
+    private String grupo;
+
     /** Normalizado: número con punto («12.5»), SI / NO, o el texto exacto de la opción. */
     @Column(nullable = false, length = 120)
     private String valor;

@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
@@ -233,7 +234,8 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 .map(v -> new HojaVidaEquipoResponse.Historia(v.getFecha(), v.getId(), origen(v),
                         // La nota del elemento: lo que se escribió y lo que se midió (D13).
                         suyas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
-                                .map(m -> unir(Stream.of(m.getDetalle(), HojaVidaVisita.medidasTexto(m)).filter(Objects::nonNull)))
+                                .map(m -> unir(Stream.of(estadoTexto(m), m.getDetalle(), HojaVidaVisita.medidasTexto(m))
+                                        .filter(Objects::nonNull)))
                                 .filter(Objects::nonNull).findFirst().orElse(null),
                         unir(susRepuestos.stream().filter(r -> r.getEjecucion().getId().equals(v.getId()))
                                 .map(r -> HojaVidaVisita.etiquetaRepuesto(r) + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad()))),
@@ -293,7 +295,8 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 v.getTipoActividad(), v.getTipoMantenimiento(),
                 unir(marcas.stream().filter(m -> m.getEjecucion().getId().equals(v.getId()))
                         .map(m -> m.getElemento().getNombre() + (m.getDetalle() != null ? " (" + m.getDetalle() + ")" : "")
-                                // Lo medido (D13) y si es componente crítico (pregunta 21).
+                                // Cómo quedó (V61), lo medido (D13) y si es componente crítico (pregunta 21).
+                                + (m.getEstado() != null ? " · " + MarcasDeVisita.estadoLegible(m.getEstado()) : "")
                                 + (HojaVidaVisita.medidasTexto(m) != null ? " [" + HojaVidaVisita.medidasTexto(m) + "]" : "")
                                 + (Boolean.TRUE.equals(m.getCritico()) ? " · crítico" : "")
                                 + (Boolean.TRUE.equals(m.getConHallazgo())
@@ -341,7 +344,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         Map<Long, List<EjecucionRepuestoEntity>> repuestos = ejecucionRepuestoRepository.deEquipos(ids).stream()
                 .filter(r -> deLaDisciplina.test(r.getEjecucion()))
                 .collect(Collectors.groupingBy(r -> r.getEquipo().getId()));
-        Map<Long, List<LecturaHorasEntity>> lecturas = lecturaHorasRepository.deEquipos(ids).stream()
+        // Con las del motor de cada bomba de un par: la bomba lleva sus horas (D25).
+        Set<Long> conHorometro = new LinkedHashSet<>(ids);
+        equipos.forEach(e -> conHorometro.add(catalogoEquipos.equipoDeHoras(e).getId()));
+        Map<Long, List<LecturaHorasEntity>> lecturas = lecturaHorasRepository.deEquipos(List.copyOf(conHorometro)).stream()
                 .collect(Collectors.groupingBy(l -> l.getEquipo().getId()));
 
         // Visitas de cada equipo: las que le marcaron algo, le cambiaron un repuesto o le leyeron horas.
@@ -626,5 +632,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         }).toList();
         return new FichasEstacion(new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año,
                 t.cifras(), t.filas()), fichas);
+    }
+
+    /** «Estado: Malo» (V61); null si el elemento no lo trae. */
+    private static String estadoTexto(EjecucionElementoEntity m) {
+        return m.getEstado() == null ? null : "Estado: " + MarcasDeVisita.estadoLegible(m.getEstado());
     }
 }

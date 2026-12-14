@@ -37,7 +37,13 @@ public record EquipoResponse(
         @Schema(description = "Todos los conjuntos donde aparece (D10), el de origen incluido. El móvil busca aquí, no en conjuntoId")
         List<Long> conjuntoIds,
         @Schema(description = "Subsistema (línea de bombeo), D12; null si no es de una línea") Long subsistemaId,
-        @Schema(example = "Subsistema 1") String subsistemaNombre
+        @Schema(example = "Subsistema 1") String subsistemaNombre,
+        @Schema(description = "MOTOR o BOMBA en el par de su línea (V61); null si no es de un par. La bomba lleva las "
+                + "horas de su motor") String rolPar,
+        @Schema(description = "Clase de máquina (V61); null = sin tipo (componentes y preventivo vacíos en el F18)")
+        Long tipoEquipoId,
+        @Schema(example = "Bomba de eje horizontal") String tipoEquipoNombre,
+        @Schema(description = "Dónde está el manual (F18)") String ubicacionManual
 ) {
     public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha) {
         return fromEntity(e, ultimaLecturaHoras, ultimaLecturaFecha, false);
@@ -54,7 +60,11 @@ public record EquipoResponse(
                 ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa,
                 e.conjuntosVigentes().stream().map(ConjuntoEntity::getId).sorted().toList(),
                 e.getSubsistema() != null ? e.getSubsistema().getId() : null,
-                e.getSubsistema() != null ? e.getSubsistema().getNombre() : null);
+                e.getSubsistema() != null ? e.getSubsistema().getNombre() : null,
+                e.getRolPar(),
+                e.getTipoEquipo() != null ? e.getTipoEquipo().getId() : null,
+                e.getTipoEquipo() != null ? e.getTipoEquipo().getNombre() : null,
+                e.getUbicacionManual());
     }
 
     /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */

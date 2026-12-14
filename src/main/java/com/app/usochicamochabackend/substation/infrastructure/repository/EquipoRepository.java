@@ -46,6 +46,15 @@ public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
         """)
     List<EquipoEntity> activosEnConjunto(@Param("estacionId") Long estacionId, @Param("conjuntoId") Long conjuntoId);
 
+    /** El equipo activo con ese papel en una línea (V61, D24): el motor de la bomba, para sus horas (D25). */
+    @Query("""
+        SELECT e FROM EquipoEntity e
+        WHERE e.estacion.id = :estacionId AND e.subsistema.id = :subsistemaId AND e.rolPar = :rol AND e.status = TRUE
+        ORDER BY e.orden, e.id
+        """)
+    List<EquipoEntity> conRolEnLinea(@Param("estacionId") Long estacionId, @Param("subsistemaId") Long subsistemaId,
+            @Param("rol") String rol);
+
     /**
      * Estaciones con más de un equipo activo del conjunto, con cuántos tiene cada una (la que más primero).
      * Mientras haya alguna, el conjunto no puede pasar a «uno por estación».
@@ -61,6 +70,9 @@ public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
 
     /** Equipos activos de un subsistema (D12): mientras haya, no se puede quitar. */
     long countBySubsistema_IdAndStatusTrue(Long subsistemaId);
+
+    /** Equipos activos de una clase de máquina (V61). */
+    long countByTipoEquipo_IdAndStatusTrue(Long tipoEquipoId);
 
     @Query("""
         SELECT e FROM EquipoEntity e

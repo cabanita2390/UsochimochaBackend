@@ -69,7 +69,10 @@ public class SubstationController {
             // Dos envíos simultáneos del mismo registro (reintento del móvil mientras el primero
             // seguía en curso): el segundo choca con el índice único de uuidCliente. Se responde
             // con el que ya quedó guardado; un 409 haría que el móvil lo marcara como fallido.
-            saved = ejecucionUseCase.buscarPorUuidCliente(request.uuidCliente()).orElseThrow(() -> e);
+            // Si no es eso, dos teléfonos crearon a la vez lo mismo por «Otro» (un repuesto, V61):
+            // un segundo intento, en otra transacción, ya encuentra el del otro teléfono.
+            saved = ejecucionUseCase.buscarPorUuidCliente(request.uuidCliente())
+                    .orElseGet(() -> ejecucionUseCase.registrarEjecucion(request, usuario));
         }
         return ResponseEntity.created(new URI("/api/v1/substation/ejecuciones/" + saved.id())).body(saved);
     }
@@ -120,6 +123,16 @@ public class SubstationController {
             @RequestParam(required = false) String disciplina,
             @RequestParam(required = false) Integer limite) {
         return ResponseEntity.ok(ejecucionUseCase.observacionesFrecuentes(disciplina, limite));
+    }
+
+    @GetMapping("/criticos/frecuentes")
+    @Operation(summary = "Componentes críticos escritos más usados",
+            description = "Sugerencias de «¿Otro componente crítico?» en el móvil (V61), de los registros reales. "
+                    + "Se agrupan sin mayúsculas, tildes ni espacios de más. limite: 1–30, por defecto 10.")
+    public ResponseEntity<List<String>> criticosFrecuentes(
+            @RequestParam String disciplina,
+            @RequestParam(required = false) Integer limite) {
+        return ResponseEntity.ok(ejecucionUseCase.criticosFrecuentes(disciplina, limite));
     }
 
     @GetMapping("/ejecuciones")

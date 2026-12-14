@@ -71,6 +71,7 @@ public class HojaVidaVisita {
             }
             EquipoEntity equipo = equipoRepository.findById(r.equipoId())
                     .filter(e -> e.getEstacion().getId().equals(visita.getEstacion().getId()))
+                    .map(catalogoEquipos::equipoDeHoras) // la bomba de un par lleva las horas de su motor (D25)
                     .orElse(null);
             if (equipo == null) {
                 rechazar(estricto, "El equipo " + r.equipoId() + " no es de " + visita.getEstacion().getNombre());
@@ -151,7 +152,13 @@ public class HojaVidaVisita {
             }
             cantidad = BigDecimal.ONE;
         }
-        EquipoEntity equipo = catalogoEquipos.paraMarca(visita.getEstacion(), conjunto, r.equipoId(), disciplina, estricto);
+        EquipoEntity equipo = Boolean.TRUE.equals(conjunto.getEsPar())
+                // En un par el repuesto va al motor o a la bomba según el destino del elemento (D24).
+                ? catalogoEquipos.paraRepuestoEnPar(visita.getEstacion(), conjunto, r.equipoId(), r.subsistemaId(),
+                        conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                                .map(ConjuntoElementoEntity::getDestino).orElse(null),
+                        disciplina, estricto)
+                : catalogoEquipos.paraMarca(visita.getEstacion(), conjunto, r.equipoId(), disciplina, estricto);
 
         // El repuesto: botón del catálogo, «Se cambió completo» u «Otro».
         RepuestoEntity repuesto = null;
@@ -160,8 +167,9 @@ public class HojaVidaVisita {
         String otro = SubstationService.textoCorto(r.repuestoOtro(), CatalogoRepuestos.LARGO_NOMBRE);
         if (r.repuestoId() != null) {
             repuesto = repuestoRepository.findById(r.repuestoId())
-                    .filter(x -> x.getConjuntoElemento().getConjunto().getId().equals(conjunto.getId())
-                            && x.getConjuntoElemento().getElemento().getId().equals(elemento.getId()))
+                    // Uno del elemento en ese conjunto o de su lista (V61).
+                    .filter(x -> conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                            .map(ce -> CatalogoRepuestos.sirveEn(x, ce)).orElse(false))
                     .orElse(null);
             if (repuesto == null) {
                 rechazar(estricto, "El repuesto " + r.repuestoId() + " no es de «" + elemento.getNombre() + "»");

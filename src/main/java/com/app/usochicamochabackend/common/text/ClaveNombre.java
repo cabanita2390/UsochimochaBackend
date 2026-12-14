@@ -1,4 +1,4 @@
-package com.app.usochicamochabackend.substation.application.service;
+package com.app.usochicamochabackend.common.text;
 
 import java.text.Normalizer;
 import java.util.Locale;
@@ -26,11 +26,11 @@ public final class ClaveNombre {
     }
 
     /**
-     * Clave de una referencia (D26): además sin separadores. «6311-ZZ», «6311 zz» y «6311ZZ» son el mismo rodamiento.
-     * Igual a {@code mant_clave_referencia} en la base.
+     * Clave de una referencia (D26): además sin espacios, guiones ni guiones bajos. «6311-ZZ», «6311 zz» y «6311ZZ»
+     * son el mismo rodamiento; «4/0» y «40» no (la barra y el punto sí cuentan). Igual a {@code mant_clave_referencia}.
      */
     public static String sinSeparadores(String referencia) {
         String clave = de(referencia);
-        return clave == null ? null : clave.replaceAll("[^\\p{L}\\p{N}]", "");
+        return clave == null ? null : clave.replaceAll("[\\s_-]", "");
     }
 }

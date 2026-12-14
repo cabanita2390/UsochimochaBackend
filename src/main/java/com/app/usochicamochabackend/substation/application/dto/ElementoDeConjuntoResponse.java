@@ -15,8 +15,19 @@ public record ElementoDeConjuntoResponse(
         @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica (V58)", example = "24")
         Integer vidaUtilMeses,
         @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica (V58)") Integer vidaUtilHoras,
-        @Schema(description = "Lo que se mide al marcarlo (D13), en orden; vacío si nada") List<MedidaResponse> medidas
+        @Schema(description = "Lo que se mide al marcarlo (D13), en orden; vacío si nada") List<MedidaResponse> medidas,
+        @Schema(description = "Conjunto por par (V61): MOTOR, BOMBA o AMBOS; null = los dos", example = "BOMBA") String destino,
+        @Schema(description = "El móvil lo pregunta en su propio paso (V61)") Boolean pasoPropio,
+        @Schema(description = "Lista de repuestos compartida que usa (V61); null = los suyos. repuestos ya trae los de la lista",
+                example = "4") Long listaRepuestosId,
+        @Schema(example = "Rodamientos de bombas") String listaRepuestosNombre
 ) {
+    /** Sin destino ni paso propio (anterior a V61). */
+    public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
+            List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaResponse> medidas) {
+        this(id, nombre, pideDetalle, provisional, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, null, false, null, null);
+    }
+
     /** Sin repuestos (clientes anteriores a la hoja de vida). */
     public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional) {
         this(id, nombre, pideDetalle, provisional, List.of());
@@ -43,6 +54,9 @@ public record ElementoDeConjuntoResponse(
     public static ElementoDeConjuntoResponse fromEntity(ConjuntoElementoEntity ce, List<RepuestoResponse> repuestos,
             List<MedidaResponse> medidas) {
         return new ElementoDeConjuntoResponse(ce.getElemento().getId(), ce.getElemento().getNombre(),
-                ce.getPideDetalle(), ce.getProvisional(), repuestos, ce.getVidaUtilMeses(), ce.getVidaUtilHoras(), medidas);
+                ce.getPideDetalle(), ce.getProvisional(), repuestos, ce.getVidaUtilMeses(), ce.getVidaUtilHoras(), medidas,
+                ce.getDestino(), Boolean.TRUE.equals(ce.getPasoPropio()),
+                ce.getListaRepuestos() != null ? ce.getListaRepuestos().getId() : null,
+                ce.getListaRepuestos() != null ? ce.getListaRepuestos().getNombre() : null);
     }
 }
