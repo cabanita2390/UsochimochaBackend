@@ -30,9 +30,9 @@ public record ConjuntoElementosRequest(
             @Schema(description = "Al marcarlo se escribe cómo se encuentra", example = "false") Boolean pideDetalle,
             @Schema(description = "Repuestos del elemento en este conjunto, en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todos")
             @Valid List<RepuestoItem> repuestos,
-            @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica. "
+            @Schema(description = "«Cambio total»: cada cuántos meses se cambia el elemento entero; null si no aplica. "
                     + "Solo se toma cuando vienen los repuestos", example = "24") Integer vidaUtilMeses,
-            @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica. Solo se toma cuando vienen los repuestos")
+            @Schema(description = "«Cambio total»: cada cuántas horas; null si no aplica. Solo se toma cuando vienen los repuestos")
             Integer vidaUtilHoras,
             @Schema(description = "Lo que se mide al marcarlo (D13), en orden. null = no se cambian (clientes anteriores); lista vacía = se quitan todas")
             @Valid List<MedidaItem> medidas,

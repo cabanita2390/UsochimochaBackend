@@ -66,6 +66,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -405,7 +406,7 @@ class SubstationHojaVidaIntegrationTest {
         assertEquals(LocalDate.of(2026, 9, 22), t.proximoCambioFecha(), "fecha de la visita + 6 meses");
         var completo = v.repuestos().get(1);
         assertTrue(completo.elementoCompleto());
-        assertEquals("Cableado y conexión", completo.repuestoNombre(), "«Se cambió completo» = el elemento mismo");
+        assertEquals("Cableado y conexión", completo.repuestoNombre(), "«Cambio total» = el elemento mismo");
         var otro = v.repuestos().get(2);
         assertEquals("Terminal 4/0 grande", otro.repuestoNombre());
         assertTrue(otro.porRevisar(), "«Otro» queda por revisar en Configuración");
@@ -456,9 +457,39 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void unCambioTotalReemplazaLasPiezasQueSeLeHabianCambiadoAntes() {
+        // Prueba de punta a punta 15/12/2026: el terminal de Borneras se cambió hace 8 meses (vida de 6:
+        // vencido); hace un mes se cambiaron las Borneras enteras. El terminal viejo ya no está en el equipo.
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        LocalDate hoy = calendario.hoy();
+        ejecucionUseCase.registrarEjecucion(visita(hoy.minusMonths(8), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
+                null), usuario);
+        ejecucionUseCase.registrarEjecucion(visita(hoy.minusMonths(1), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId()),
+                        new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), null, true, null, BigDecimal.ONE),
+                        new RepuestoVisitaRequest(motor3.getId(), motores.getId(), cableado.getId(), null, true, null, BigDecimal.ONE)),
+                null), usuario);
+        entityManager.flush();
+        entityManager.clear();
+
+        HojaVidaEquipoResponse hv = hojaVidaUseCase.hojaVidaEquipo(motor3.getId(), "ELECTRICO", hoy.getYear());
+        assertNotEquals(HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR, hv.estado(), "el terminal vencido se fue con las borneras viejas");
+        assertTrue(hv.atencion().isEmpty(), String.valueOf(hv.atencion()));
+        var viejo = hv.repuestos().stream()
+                .filter(r -> r.fecha().equals(hoy.minusMonths(8))).findFirst().orElseThrow();
+        assertEquals("REEMPLAZADO", viejo.estado());
+        var deOtroElemento = hv.repuestos().stream()
+                .filter(r -> r.fecha().equals(hoy.minusMonths(1)) && "Cableado y conexión".equals(r.elemento())).findFirst().orElseThrow();
+        assertNotEquals("REEMPLAZADO", deOtroElemento.estado(), "el cambio total de Borneras no toca el Cableado");
+    }
+
+    @Test
     void seCambioCompletoTomaLaVidaUtilDelElementoYAlPonerlaSeRecalculaLoYaRegistrado() {
         terminalCadaSeisMeses();
-        // Visita de marzo con «Se cambió completo» en Cableado, cuando el elemento todavía no tenía vida útil.
+        // Visita de marzo con «Cambio total» en Cableado, cuando el elemento todavía no tenía vida útil.
         EjecucionResponse marzo = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
                 List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
@@ -529,15 +560,34 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void unaLecturaQueSubeMasDe24HorasPorDiaQuedaMarcada() {
+        // Prueba de punta a punta 15/12/2026: 1.240 h y el mismo día 1.300 h; el celular pidió «¿Seguro?» y el
+        // operario confirmó. Se guarda, pero la hoja de vida y el F18 avisan que no cuadra.
+        LocalDate hoy = LocalDate.of(2026, 12, 15);
+        ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1240))), usuario);
+        EjecucionResponse salto = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1300))), usuario);
+        assertTrue(salto.lecturasHoras().get(0).sospechosa(), "60 h en el mismo día");
+        EjecucionResponse normal = ejecucionUseCase.registrarEjecucion(visita(hoy.plusDays(10), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1540))), usuario);
+        assertFalse(normal.lecturasHoras().get(0).sospechosa(), "240 h en 10 días sí caben");
+    }
+
+    @Test
     void editarUnaVisitaViejaNoVuelveSospechosaSuLecturaPorUnaPosteriorDelMismoDia() {
-        // Prueba de punta a punta 01/12/2026: visita 1 con 1.200 h y, el mismo día, visita 2 con 1.300 h.
+        // Prueba de punta a punta 01/12/2026: visita 1 con 1.200 h y, el mismo día, visita 2 con 1.220 h.
         LocalDate hoy = LocalDate.of(2026, 12, 1);
         EjecucionResponse v1 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
                 List.of(new LecturaHorasRequest(motor3.getId(), 1200))), usuario);
         EjecucionResponse v2 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
-                List.of(new LecturaHorasRequest(motor3.getId(), 1300))), usuario);
+                List.of(new LecturaHorasRequest(motor3.getId(), 1220))), usuario);
         assertFalse(v2.lecturasHoras().get(0).sospechosa());
 
         // Se edita la visita 1 (otra observación, las mismas horas): sus 1.200 h siguen bien.
@@ -550,7 +600,7 @@ class SubstationHojaVidaIntegrationTest {
         // Una tercera visita ese día con menos horas que la 2 sí queda marcada.
         EjecucionResponse v3 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
-                List.of(new LecturaHorasRequest(motor3.getId(), 1250))), usuario);
+                List.of(new LecturaHorasRequest(motor3.getId(), 1210))), usuario);
         assertTrue(v3.lecturasHoras().get(0).sospechosa());
     }
 

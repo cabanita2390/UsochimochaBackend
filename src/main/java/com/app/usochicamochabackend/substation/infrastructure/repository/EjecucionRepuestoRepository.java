@@ -31,7 +31,7 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
     @Query("SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e WHERE r.repuesto.id = :repuesto")
     List<EjecucionRepuestoEntity> deRepuesto(@Param("repuesto") Long repuestoId);
 
-    /** «Se cambió completo» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
+    /** «Cambio total» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
     @Query("""
         SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e
         WHERE r.elementoCompleto = TRUE AND r.repuesto IS NULL AND r.conjunto.id = :conjunto AND r.elemento.id = :elemento

@@ -427,11 +427,11 @@ public class ExportacionEstacionesService {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
-    /** «Motor 1 › Borneras: Se cambió completo · 1 unidad». «Completo» no repite el nombre del elemento. */
+    /** «Motor 1 › Borneras: Cambio total · 1 unidad». «Cambio total» no repite el nombre del elemento. */
     private static String repuestos(EjecucionResponse e) {
         return e.repuestos() == null ? "" : e.repuestos().stream()
                 .map(r -> (r.equipoNombre() != null ? r.equipoNombre() + " › " : "") + r.elementoNombre() + ": "
-                        + (Boolean.TRUE.equals(r.elementoCompleto()) ? "Se cambió completo" : r.repuestoNombre())
+                        + (Boolean.TRUE.equals(r.elementoCompleto()) ? "Cambio total" : r.repuestoNombre())
                         + " · " + HojaVidaVisita.cantidadTexto(r.cantidad(), r.unidad()))
                 .collect(java.util.stream.Collectors.joining("; "));
     }

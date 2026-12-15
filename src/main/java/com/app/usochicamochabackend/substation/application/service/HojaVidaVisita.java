@@ -23,6 +23,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,14 +105,24 @@ public class HojaVidaVisita {
     }
 
     /**
-     * Menor que la lectura inmediatamente anterior a esta visita: se guarda pero queda marcada. Se compara con
-     * la anterior en el tiempo (no con la última del equipo): al editar una visita vieja, una lectura posterior
-     * (aunque sea del mismo día) no la vuelve sospechosa.
+     * Unas horas que no cuadran con la lectura inmediatamente anterior a esta visita: se guardan pero quedan
+     * marcadas. No cuadran si son menores (el horómetro no se devuelve) o si suben más de 24 por cada día que
+     * pasó (mínimo un día), la misma regla con la que el celular pide «¿Seguro?»: el operario las confirmó, pero
+     * conviene revisarlas. Se compara con la anterior en el tiempo (no con la última del equipo): al editar una
+     * visita vieja, una lectura posterior (aunque sea del mismo día) no la vuelve sospechosa.
      */
     private boolean esSospechosa(EquipoEntity equipo, Integer horas, EjecucionEntity visita) {
         return lecturaHorasRepository.anteriorA(equipo.getId(), visita.getFecha(), visita.getId())
-                .map(anterior -> horas < anterior.getHoras())
+                .map(anterior -> noCuadran(anterior.getHoras(), anterior.getFecha(), horas, visita.getFecha()))
                 .orElse(false);
+    }
+
+    static boolean noCuadran(int horasAntes, LocalDate fechaAntes, int horas, LocalDate fecha) {
+        if (horas < horasAntes) {
+            return true;
+        }
+        long dias = Math.max(1, ChronoUnit.DAYS.between(fechaAntes, fecha));
+        return horas - horasAntes > dias * 24;
     }
 
     /**
@@ -160,7 +172,7 @@ public class HojaVidaVisita {
                         disciplina, estricto)
                 : catalogoEquipos.paraMarca(visita.getEstacion(), conjunto, r.equipoId(), disciplina, estricto);
 
-        // El repuesto: botón del catálogo, «Se cambió completo» u «Otro».
+        // El repuesto: botón del catálogo, «Cambio total» u «Otro».
         RepuestoEntity repuesto = null;
         String nombre;
         boolean completo = Boolean.TRUE.equals(r.elementoCompleto());
@@ -192,7 +204,7 @@ public class HojaVidaVisita {
         }
 
         Integer horasBase = catalogoEquipos.horasEnLaVisita(visita, equipo);
-        // Cada cuánto se cambia: el repuesto del catálogo, o el elemento entero si fue «Se cambió completo» (V58).
+        // Cada cuánto se cambia: el repuesto del catálogo, o el elemento entero si fue «Cambio total» (V58).
         CatalogoRepuestos.Vida vida = repuesto != null
                 ? new CatalogoRepuestos.Vida(repuesto.getVidaUtilMeses(), repuesto.getVidaUtilHoras())
                 : conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
@@ -245,11 +257,11 @@ public class HojaVidaVisita {
     }
 
     /**
-     * Lo que se cambió, para mostrarlo al lado del elemento: el repuesto, o «Se cambió completo» (con «completo» el
+     * Lo que se cambió, para mostrarlo al lado del elemento: el repuesto, o «Cambio total» (con un cambio total el
      * nombre guardado es el del elemento mismo, y repetirlo decía «Borneras de potencia: Borneras de potencia»).
      */
     public static String nombreRepuesto(EjecucionRepuestoEntity r) {
-        return Boolean.TRUE.equals(r.getElementoCompleto()) ? "Se cambió completo" : r.getRepuestoNombre();
+        return Boolean.TRUE.equals(r.getElementoCompleto()) ? "Cambio total" : r.getRepuestoNombre();
     }
 
     /** Lo medido en un elemento marcado (D13), para leerlo; null si no se midió nada. Ver {@link FormatoMedidas}. */
@@ -257,9 +269,9 @@ public class HojaVidaVisita {
         return FormatoMedidas.deGuardadas(m.getMedidas());
     }
 
-    /** En una lista sin columna de elemento: «Terminal de ojo 4/0», o «Borneras de potencia (completo)». */
+    /** En una lista sin columna de elemento: «Terminal de ojo 4/0», o «Borneras de potencia (cambio total)». */
     public static String etiquetaRepuesto(EjecucionRepuestoEntity r) {
-        return Boolean.TRUE.equals(r.getElementoCompleto()) ? r.getElemento().getNombre() + " (completo)" : r.getRepuestoNombre();
+        return Boolean.TRUE.equals(r.getElementoCompleto()) ? r.getElemento().getNombre() + " (cambio total)" : r.getRepuestoNombre();
     }
 
     /** Para avisos sueltos (sin columna de elemento): «Terminal de ojo 4/0» (Borneras) o «Borneras» completo. */

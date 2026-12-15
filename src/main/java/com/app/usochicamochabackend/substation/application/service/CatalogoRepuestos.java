@@ -48,7 +48,7 @@ public class CatalogoRepuestos {
 
     /**
      * Vida útil de lo que se cambió en una visita: la del repuesto del catálogo, o la del elemento en su
-     * conjunto si fue «Se cambió completo» (V58).
+     * conjunto si fue «Cambio total» (V58).
      */
     public Vida vidaDe(EjecucionRepuestoEntity r) {
         if (r.getRepuesto() != null) {
@@ -63,7 +63,7 @@ public class CatalogoRepuestos {
     }
 
     /**
-     * Guarda la vida útil de «Se cambió completo» de un elemento en su conjunto. Si cambió, recalcula el
+     * Guarda la vida útil de «Cambio total» de un elemento en su conjunto. Si cambió, recalcula el
      * próximo cambio de todo lo ya registrado como completo en ese elemento (decisión 01/12/2026) y
      * devuelve cuántos registros se recalcularon.
      */

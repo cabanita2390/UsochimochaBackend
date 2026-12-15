@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -477,6 +478,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         for (EjecucionRepuestoEntity r : datos.repuestos().getOrDefault(e.getId(), List.of())) {
             vigentes.putIfAbsent(claveRepuesto(r), r);
         }
+        sinLasPiezasDeUnCambioTotal(vigentes.values());
         HojaVidaProximoCambio proximo = vigentes.values().stream()
                 .filter(r -> r.getProximoCambioFecha() != null || r.getProximoCambioHoras() != null)
                 .sorted(Comparator.comparingInt((EjecucionRepuestoEntity r) -> prioridadRepuesto(estadoRepuesto(r, horas)))
@@ -534,7 +536,34 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         return " en " + donde + ": " + (que.isBlank() ? frase(v.getObservaciones()) : frase(que));
     }
 
-    /** El mismo repuesto del mismo elemento: por catálogo, o por nombre si fue «Se cambió completo». */
+    /**
+     * Un cambio total del elemento (el elemento entero nuevo) también reemplaza las piezas sueltas que se le
+     * habían cambiado antes: su próximo cambio ya no cuenta. Las que se pusieron en la misma visita o después
+     * sí siguen. Recibe los vigentes del más reciente al más viejo.
+     */
+    static void sinLasPiezasDeUnCambioTotal(Collection<EjecucionRepuestoEntity> vigentes) {
+        Map<String, EjecucionRepuestoEntity> ultimoTotal = new HashMap<>();
+        for (EjecucionRepuestoEntity r : vigentes) {
+            if (Boolean.TRUE.equals(r.getElementoCompleto())) {
+                ultimoTotal.putIfAbsent(claveElemento(r), r);
+            }
+        }
+        vigentes.removeIf(r -> {
+            EjecucionRepuestoEntity total = ultimoTotal.get(claveElemento(r));
+            return total != null && !Boolean.TRUE.equals(r.getElementoCompleto()) && antesQue(r, total);
+        });
+    }
+
+    private static String claveElemento(EjecucionRepuestoEntity r) {
+        return (r.getConjunto() != null ? r.getConjunto().getId() : "-") + ":" + r.getElemento().getId();
+    }
+
+    private static boolean antesQue(EjecucionRepuestoEntity r, EjecucionRepuestoEntity otro) {
+        int porFecha = r.getEjecucion().getFecha().compareTo(otro.getEjecucion().getFecha());
+        return porFecha < 0 || (porFecha == 0 && r.getEjecucion().getId() < otro.getEjecucion().getId());
+    }
+
+    /** El mismo repuesto del mismo elemento: por catálogo, o por nombre si fue «Cambio total». */
     private static String claveRepuesto(EjecucionRepuestoEntity r) {
         return r.getElemento().getId() + ":" + (r.getRepuesto() != null ? "r" + r.getRepuesto().getId()
                 : "n" + ClaveNombre.de(r.getRepuestoNombre()));
@@ -617,7 +646,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         return orden == null ? base : base + " · " + textoOrden(orden).replace(".", "");
     }
 
-    /** «6 meses», «2 años», «2.000 horas»: la del repuesto, o la del elemento si fue «Se cambió completo» (V58). */
+    /** «6 meses», «2 años», «2.000 horas»: la del repuesto, o la del elemento si fue «Cambio total» (V58). */
     private String vidaUtil(EjecucionRepuestoEntity r) {
         CatalogoRepuestos.Vida vida = catalogoRepuestos.vidaDe(r);
         if (vida.meses() != null) {

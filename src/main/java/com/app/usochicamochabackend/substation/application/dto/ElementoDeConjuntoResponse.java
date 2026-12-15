@@ -12,9 +12,9 @@ public record ElementoDeConjuntoResponse(
         @Schema(description = "Al marcarlo se escribe cómo se encuentra") Boolean pideDetalle,
         @Schema(description = "Lo agregó un operario con \"Otro\": falta revisarlo") Boolean provisional,
         @Schema(description = "Repuestos de este elemento en este conjunto, en orden (V55)") List<RepuestoResponse> repuestos,
-        @Schema(description = "«Se cambió completo»: cada cuántos meses se cambia el elemento entero; null si no aplica (V58)", example = "24")
+        @Schema(description = "«Cambio total»: cada cuántos meses se cambia el elemento entero; null si no aplica (V58)", example = "24")
         Integer vidaUtilMeses,
-        @Schema(description = "«Se cambió completo»: cada cuántas horas; null si no aplica (V58)") Integer vidaUtilHoras,
+        @Schema(description = "«Cambio total»: cada cuántas horas; null si no aplica (V58)") Integer vidaUtilHoras,
         @Schema(description = "Lo que se mide al marcarlo (D13), en orden; vacío si nada") List<MedidaResponse> medidas,
         @Schema(description = "Conjunto por par (V61): MOTOR, BOMBA o AMBOS; null = los dos", example = "BOMBA") String destino,
         @Schema(description = "El móvil lo pregunta en su propio paso (V61)") Boolean pasoPropio,
