@@ -93,10 +93,20 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
                 .filter(ActividadEntity::getStatus)
                 .filter(a -> !Boolean.TRUE.equals(a.getDeUnUso())) // la de una orden no se programa
                 .orElseThrow(() -> badRequest("Actividad inexistente o inactiva: id=" + request.actividadId()));
-        List<Integer> meses = request.meses().stream().distinct().sorted().toList();
-        if (meses.stream().anyMatch(m -> m == null || m < 1 || m > 12)) {
+        boolean sinMes = Boolean.TRUE.equals(request.sinMes());
+        List<Integer> pedidos = request.meses() == null ? List.of() : request.meses();
+        if (sinMes && !pedidos.isEmpty()) {
+            throw badRequest("Una cita sin mes no lleva meses");
+        }
+        if (!sinMes && pedidos.isEmpty()) {
+            throw badRequest("Elija al menos un mes o «Sin mes fijo»");
+        }
+        if (pedidos.stream().anyMatch(m -> m == null || m < 1 || m > 12)) {
             throw badRequest("Los meses deben estar entre 1 y 12");
         }
+        // La cita sin mes (V62) es una sola por estación y actividad, con mes null.
+        List<Integer> meses = sinMes ? java.util.Collections.singletonList(null)
+                : pedidos.stream().distinct().sorted().toList();
         List<Long> estacionIds = request.estacionIds().stream().distinct().toList();
         Map<Long, EstacionEntity> estaciones = estacionRepository.findAllById(estacionIds).stream()
                 .collect(Collectors.toMap(EstacionEntity::getId, Function.identity()));
@@ -169,6 +179,10 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
                 + cita.getAnio() + " la cita " + describir(cita));
     }
 
+    /**
+     * Copia las citas publicadas de un año al borrador de otro, también las sin mes (V62): en el destino quedan sin
+     * mes, con plazo hasta su 31/12. Lo que ya está (misma estación, actividad y mes, o sin mes) no se repite.
+     */
     @Override
     @Transactional
     public AsignacionResultado copiarAnio(CopiarAnioRequest request, UserPrincipal usuario) {
@@ -241,7 +255,8 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
                         e.getValue().stream()
                                 .map(c -> new ResumenBorradorResponse.Cambio(c.getId(), c.getMes(),
                                         c.getActividad().getNombre(), esAlta(c) ? "ALTA" : "BAJA"))
-                                .sorted(Comparator.comparing(ResumenBorradorResponse.Cambio::mes)
+                                .sorted(Comparator.comparing(ResumenBorradorResponse.Cambio::mes,
+                                                Comparator.nullsLast(Comparator.naturalOrder()))
                                         .thenComparing(ResumenBorradorResponse.Cambio::tipo)
                                         .thenComparing(ResumenBorradorResponse.Cambio::actividadNombre))
                                 .toList()))
@@ -405,7 +420,7 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
         return estacionId + "-" + actividadId + "-" + mes;
     }
 
-    private static ProgramacionEntity nuevoBorrador(int anio, int mes, EstacionEntity estacion,
+    private static ProgramacionEntity nuevoBorrador(int anio, Integer mes, EstacionEntity estacion,
             ActividadEntity actividad, UserEntity autor) {
         return ProgramacionEntity.builder()
                 .anio(anio)
@@ -418,7 +433,8 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
     }
 
     private static String describir(ProgramacionEntity c) {
-        return c.getActividad().getNombre() + " · " + c.getEstacion().getNombre() + " · mes " + c.getMes();
+        return c.getActividad().getNombre() + " · " + c.getEstacion().getNombre() + " · "
+                + (c.getMes() == null ? "sin mes" : "mes " + c.getMes());
     }
 
     private static ResponseStatusException badRequest(String mensaje) {
@@ -433,7 +449,7 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
         long ejecuciones = ((Number) fila[8]).longValue();
         return new CronogramaResponse.Cita(
                 (Long) fila[0],
-                ((Number) fila[1]).intValue(),
+                fila[1] == null ? null : ((Number) fila[1]).intValue(), // null = sin mes (V62)
                 (Long) fila[2],
                 (Long) fila[3],
                 (String) fila[4],

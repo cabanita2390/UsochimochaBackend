@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.substation.web;
 
 import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaRequest;
 import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.ActividadRequest;
@@ -44,6 +45,16 @@ public class SubstationCatalogAdminController {
                     + "elementos, equipos y controles. La web y el móvil no tienen estas reglas en su código.")
     public ResponseEntity<List<DisciplinaResponse>> listarDisciplinas() {
         return ResponseEntity.ok(catalogAdminUseCase.listarDisciplinas());
+    }
+
+    @PutMapping("/disciplinas/{codigo}")
+    @Operation(summary = "Cambiar cómo se registra una disciplina",
+            description = "Lo que el celular le pregunta al operario: captura móvil, conjuntos, hoja de vida de equipos, "
+                    + "repuestos, componentes críticos y estado por elemento. Campos null = no cambian. 400 si la combinación "
+                    + "no tiene sentido; 409 si quitaría conjuntos o equipos activos; 404 si no existe.")
+    public ResponseEntity<DisciplinaResponse> actualizarDisciplina(
+            @PathVariable String codigo, @RequestBody DisciplinaRequest request, Authentication authentication) {
+        return ResponseEntity.ok(catalogAdminUseCase.actualizarDisciplina(codigo, request, usuario(authentication)));
     }
 
     @GetMapping("/estaciones")

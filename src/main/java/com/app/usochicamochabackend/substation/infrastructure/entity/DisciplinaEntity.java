@@ -57,10 +57,6 @@ public class DisciplinaEntity {
     @Column(name = "usa_equipos", nullable = false)
     private Boolean usaEquipos = false;
 
-    @Builder.Default
-    @Column(name = "usa_controles", nullable = false)
-    private Boolean usaControles = false;
-
     /** La visita pregunta «¿Cambiaste algún repuesto?» y las horas de los equipos que las llevan (V55). */
     @Builder.Default
     @Column(name = "usa_repuestos", nullable = false)

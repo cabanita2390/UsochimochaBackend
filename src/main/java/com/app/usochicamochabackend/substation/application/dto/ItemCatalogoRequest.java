@@ -48,10 +48,13 @@ public record ItemCatalogoRequest(
         this(nombre, disciplina, icono, null, null, null, null);
     }
 
-    /** Íconos que conocen la web y el móvil. Agregar uno exige dibujarlo en los dos. */
+    /**
+     * Íconos que conocen la web y el móvil. Agregar uno exige dibujarlo en los dos. BOMBA y VALVULA son de
+     * Electromecánico: un móvil anterior que no los conoce dibuja el ícono por el nombre del conjunto.
+     */
     public static final Set<String> ICONOS = Set.of(
             "SUBESTACION", "GABINETE", "RED_MT", "GENERADOR", "ILUMINACION", "MOTOR",
-            "TRANSFORMADOR", "POSTE", "SENSOR", "CONTROL", "ENERGIA");
+            "TRANSFORMADOR", "POSTE", "SENSOR", "CONTROL", "ENERGIA", "BOMBA", "VALVULA");
 
     /** Sin ícono (crear y editar elementos, clientes anteriores). */
     public ItemCatalogoRequest(String nombre, String disciplina) {

@@ -21,7 +21,7 @@ public record ResumenBorradorResponse(
 
     public record Cambio(
             @Schema(example = "812") Long citaId,
-            @Schema(description = "Mes 1-12", example = "11") Integer mes,
+            @Schema(description = "Mes 1-12; null = sin mes (V62), va al final", example = "11") Integer mes,
             @Schema(example = "Pintura muros estaciones (segun estado)") String actividadNombre,
             @Schema(description = "ALTA o BAJA", example = "ALTA") String tipo
     ) {

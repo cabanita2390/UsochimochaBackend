@@ -252,7 +252,11 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         String nota = suyas.stream().sorted(Comparator.comparing(EjecucionElementoEntity::getEjecucion, POR_FECHA_DESC))
                 .map(EjecucionElementoEntity::getDetalle).filter(Objects::nonNull).findFirst().orElse(null);
         String nombresRepuestos = unir(susRepuestos.stream().map(EjecucionRepuestoEntity::getRepuestoNombre).distinct());
-        return new HojaVidaEquipoResponse.Elemento(elementoId, nombre, veces, ultima, nota, nombresRepuestos, historia, hallazgoAbierto);
+        // Cómo quedó (V61): el de la visita más reciente que lo dijo; las que no lo preguntaron no lo borran.
+        String estado = suyas.stream().sorted(Comparator.comparing(EjecucionElementoEntity::getEjecucion, POR_FECHA_DESC))
+                .map(EjecucionElementoEntity::getEstado).filter(Objects::nonNull).findFirst().orElse(null);
+        return new HojaVidaEquipoResponse.Elemento(elementoId, nombre, veces, ultima, nota, nombresRepuestos, historia,
+                hallazgoAbierto, estado);
     }
 
     @Override
@@ -368,6 +372,81 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                 : ordenTrabajoRepository.vigentesDeHallazgos(List.copyOf(seguimientos.keySet())).stream()
                         .collect(Collectors.toMap(o -> o.getEjecucionOrigen().getId(), Function.identity(), (a, b) -> a));
         return new Datos(marcas, repuestos, lecturas, visitas, seguimientos, ordenes);
+    }
+
+    /** Lo cargado con todas las disciplinas, dejando solo las visitas de [disciplina] (las horas son del equipo). */
+    private static Datos soloDe(Datos todas, String disciplina) {
+        if (disciplina == null) {
+            return todas;
+        }
+        java.util.function.Predicate<EjecucionEntity> deEsta = v -> disciplina.equals(v.getDisciplina().getCodigo());
+        Map<Long, List<EjecucionElementoEntity>> marcas = filtrar(todas.marcas(), m -> deEsta.test(m.getEjecucion()));
+        Map<Long, List<EjecucionRepuestoEntity>> repuestos = filtrar(todas.repuestos(), r -> deEsta.test(r.getEjecucion()));
+        Map<Long, List<EjecucionEntity>> visitas = filtrar(todas.visitas(), deEsta);
+        return new Datos(marcas, repuestos, todas.lecturas(), visitas, todas.seguimientos(), todas.ordenes());
+    }
+
+    private static <T> Map<Long, List<T>> filtrar(Map<Long, List<T>> porEquipo, java.util.function.Predicate<T> deja) {
+        Map<Long, List<T>> r = new HashMap<>();
+        porEquipo.forEach((k, lista) -> {
+            List<T> quedan = lista.stream().filter(deja).toList();
+            if (!quedan.isEmpty()) {
+                r.put(k, quedan);
+            }
+        });
+        return r;
+    }
+
+    /** Una visita para el historial del F18 de [equipo] (ver [VisitaF18]). */
+    private VisitaF18 visitaF18(EjecucionEntity v, EquipoEntity equipo, Datos datos, String disciplina) {
+        List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of()).stream()
+                .filter(m -> m.getEjecucion().getId().equals(v.getId())).toList();
+        String actividad = (v.getOrden() != null ? v.getOrden().getConsecutivo() + ": " : "")
+                + nn(v.getActividad() != null ? v.getActividad().getNombre() : v.getDescripcionLibre())
+                // De otra disciplina (el motor en Eléctrico): se dice cuál.
+                + (disciplina != null && !disciplina.equals(v.getDisciplina().getCodigo())
+                        ? " (" + nombreDisciplina(v.getDisciplina()) + ")" : "");
+        String elementos = unirCon(", ", marcas.stream().map(m -> m.getElemento().getNombre()
+                + (m.getDetalle() != null ? " (" + m.getDetalle() + ")" : "")
+                + (HojaVidaVisita.medidasTexto(m) != null ? " [" + HojaVidaVisita.medidasTexto(m) + "]" : "")
+                + (Boolean.TRUE.equals(m.getCritico()) ? " · crítico" : "")).toList());
+        String descripcion = unirCon(". ", java.util.stream.Stream.of(actividad, elementos, v.getObservaciones())
+                .filter(x -> x != null && !x.isBlank()).map(String::trim).toList());
+        String averia = unirCon("; ", marcas.stream().filter(m -> Boolean.TRUE.equals(m.getConHallazgo()))
+                .map(m -> m.getElemento().getNombre() + (m.getHallazgoDetalle() != null ? ": " + m.getHallazgoDetalle() : "")).toList());
+        String repuestos = unirCon("; ", datos.repuestos().getOrDefault(equipo.getId(), List.of()).stream()
+                .filter(r -> r.getEjecucion().getId().equals(v.getId()))
+                .map(r -> HojaVidaVisita.etiquetaRepuesto(r) + " · " + HojaVidaVisita.cantidadTexto(r.getCantidad(), r.getUnidad())).toList());
+        List<String> estado = new ArrayList<>(marcas.stream().filter(m -> m.getEstado() != null)
+                .map(m -> m.getElemento().getNombre() + ": " + MarcasDeVisita.estadoLegible(m.getEstado())).toList());
+        datos.lecturas().getOrDefault(equipo.getId(), List.of()).stream()
+                .filter(l -> l.getEjecucion().getId().equals(v.getId())).findFirst()
+                .ifPresent(l -> estado.add("Horas: " + miles(l.getHoras())
+                        + (Boolean.TRUE.equals(l.getSospechosa()) ? " (no cuadra con la lectura anterior: revisar)" : "")));
+        LocalDate inicio = v.getOrden() != null && v.getOrden().getCreadoEn() != null
+                && v.getOrden().getCreadoEn().toLocalDate().isBefore(v.getFecha())
+                ? v.getOrden().getCreadoEn().toLocalDate() : v.getFecha();
+        return new VisitaF18(inicio, v.getFecha(), descripcion, averia, repuestos, unirCon(" · ", estado), responsable(v));
+    }
+
+    private static String nombreDisciplina(com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity d) {
+        return d.getNombre() != null ? d.getNombre() : d.getCodigo();
+    }
+
+    /** De la más vieja a la más nueva, como el papel (Java 17: sin List.reversed()). */
+    private static <T> List<T> alReves(List<T> lista) {
+        List<T> copia = new ArrayList<>(lista);
+        java.util.Collections.reverse(copia);
+        return copia;
+    }
+
+    /** Los textos unidos con [separador]; null si no hay ninguno. */
+    private static String unirCon(String separador, List<String> textos) {
+        return textos.isEmpty() ? null : String.join(separador, textos);
+    }
+
+    private static String nn(String texto) {
+        return texto == null ? "" : texto;
     }
 
     private static void agregar(Map<Long, Map<Long, EjecucionEntity>> porEquipo, Long equipoId, EjecucionEntity v) {
@@ -599,7 +678,22 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
     }
 
     /** Un equipo de la estación con todo lo que muestran el Excel y el F18. */
-    public record FichaEquipo(HojaVidaEquipoFila fila, HojaVidaEquipoResponse hoja, List<HojaVidaVisitaResponse> visitas) {
+    public record FichaEquipo(HojaVidaEquipoFila fila, HojaVidaEquipoResponse hoja, List<HojaVidaVisitaResponse> visitas,
+                              List<VisitaF18> f18) {
+    }
+
+    /**
+     * Una visita en el historial del F18 (plan Electromecánico 5.5), de la más vieja a la más nueva y de cualquier
+     * disciplina: la ficha es de la máquina. Textos listos para la celda; null = celda vacía.
+     *
+     * @param descripcion «OT-…: actividad», lo marcado en este equipo (con medidas por grupo y «crítico») y las
+     *                    observaciones, con cualquier resultado
+     * @param averia      solo «¿Dónde está el problema?» y «¿Qué le encontraste?» de este equipo
+     * @param repuestos   lo cambiado en este equipo, sin el próximo cambio (ese va en el preventivo)
+     * @param estado      cómo quedó cada elemento (Bueno, Regular o Malo) y las horas: «Observaciones sobre el estado»
+     */
+    public record VisitaF18(LocalDate inicio, LocalDate termina, String descripcion, String averia, String repuestos,
+                            String estado, String responsable) {
     }
 
     /** La hoja de vida de una estación con la ficha de cada equipo. */
@@ -619,7 +713,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<EquipoEntity> equipos = equipoRepository.deEstacion(estacionId, false).stream()
                 .filter(e -> deDisciplina(e, disciplina))
                 .toList();
-        Datos datos = cargar(equipos, disciplina, false);
+        // Una sola carga con las visitas de todas las disciplinas: el F18 es de la máquina (un motor lleva las de
+        // Eléctrico y Electromecánico); la tabla, las cifras y la hoja de vida siguen siendo de la disciplina pedida.
+        Datos todas = cargar(equipos, disciplina, true);
+        Datos datos = soloDe(todas, disciplina);
         Tabla t = tabla(equipos, datos, año, disciplina);
         Map<Long, EquipoEntity> porId = equipos.stream().collect(Collectors.toMap(EquipoEntity::getId, Function.identity()));
         Map<Long, EquipoResponse> ficha = catalogoEquipos.conUltimaLectura(equipos).stream()
@@ -628,7 +725,8 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<FichaEquipo> fichas = t.filas().stream().map(f -> {
             EquipoEntity e = porId.get(f.equipoId());
             return new FichaEquipo(f, hojaDe(e, datos, año, disciplina, ficha.get(e.getId()), elementosPorConjunto),
-                    visitasFiltradas(e, datos, año, false).stream().map(v -> visitaDe(v, e, datos)).toList());
+                    visitasFiltradas(e, datos, año, false).stream().map(v -> visitaDe(v, e, datos)).toList(),
+                    alReves(visitasFiltradas(e, todas, año, false)).stream().map(v -> visitaF18(v, e, todas, disciplina)).toList());
         }).toList();
         return new FichasEstacion(new HojaVidaEstacionResponse(estacion.getId(), estacion.getNombre(), disciplina, año,
                 t.cifras(), t.filas()), fichas);

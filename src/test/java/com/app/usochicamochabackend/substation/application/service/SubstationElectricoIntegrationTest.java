@@ -437,6 +437,14 @@ class SubstationElectricoIntegrationTest {
     }
 
     @Test
+    void conjunto_aceptaLosIconosDeBombaYValvula() {
+        assertEquals("BOMBA", catalogAdminUseCase.crearConjunto(
+                new ItemCatalogoRequest("Bomba", "ELECTRICO", "BOMBA"), usuario).icono());
+        assertEquals("VALVULA", catalogAdminUseCase.crearConjunto(
+                new ItemCatalogoRequest("Válvula mariposa", "ELECTRICO", "VALVULA"), usuario).icono());
+    }
+
+    @Test
     void listarSinFechas_muestraTambienUnaVisitaConFechaDeManana() {
         // El teléfono en UTC de noche guarda la fecha de mañana; igual debe aparecer en la lista.
         EjecucionRequest manana = new EjecucionRequest(LocalDate.now().plusDays(1), LocalDate.now().plusDays(1).getMonthValue(), 1,

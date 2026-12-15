@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.port;
 
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaRequest;
 import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.ActividadRequest;
@@ -21,6 +22,14 @@ public interface SubstationCatalogAdminUseCase {
 
     /** Disciplinas con sus características, en su orden. Las leen la web y el móvil. */
     List<DisciplinaResponse> listarDisciplinas();
+
+    /**
+     * Cambia «cómo se registra» la disciplina (campos null = no cambian). 400 si la combinación no
+     * tiene sentido (equipos sin conjuntos, repuestos sin equipos, crítico o estado sin elementos);
+     * 409 si quitaría conjuntos o equipos que siguen activos.
+     */
+    DisciplinaResponse actualizarDisciplina(String codigo, DisciplinaRequest request,
+            UserPrincipal usuario);
 
     // ----- Estaciones -----
 

@@ -44,7 +44,10 @@ public class SubstationIndicadoresService implements SubstationIndicadoresUseCas
     private final CalendarioMantenimiento calendario;
 
     @Override
-    public List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina) {
+    public List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina, boolean incluirSinMes) {
+        if (mes == null && !incluirSinMes) {
+            return List.of(); // sin mes = las citas sin mes (V62), solo si se piden
+        }
         var citas = disciplina == null
                 ? cumplimientoViewRepository.findByAnioAndMesOrderByEstacionNombreAsc(anio, mes)
                 : cumplimientoViewRepository.findByAnioAndMesAndDisciplinaOrderByEstacionNombreAsc(anio, mes, disciplina);
@@ -54,11 +57,13 @@ public class SubstationIndicadoresService implements SubstationIndicadoresUseCas
     }
 
     @Override
-    public List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina) {
+    public List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina,
+            boolean incluirSinMes) {
         var citas = disciplina == null
                 ? cumplimientoViewRepository.findByEstacionIdAndAnioOrderByMesAsc(estacionId, anio)
                 : cumplimientoViewRepository.findByEstacionIdAndAnioAndDisciplinaOrderByMesAsc(estacionId, anio, disciplina);
         return citas.stream()
+                .filter(v -> incluirSinMes || v.getMes() != null)
                 .map(CumplimientoResponse::fromEntity)
                 .toList();
     }
@@ -162,6 +167,9 @@ public class SubstationIndicadoresService implements SubstationIndicadoresUseCas
                 ? cumplimientoViewRepository.findByAnio(anio)
                 : cumplimientoViewRepository.findByAnioAndDisciplina(anio, disciplina);
         for (CumplimientoView v : filas) {
+            if (v.getMes() == null) {
+                continue; // la cita sin mes no cuenta en el avance ni en el cumplimiento (V62, D21)
+            }
             Citas c = porClave.computeIfAbsent(clave.apply(v), k -> new Citas());
             c.programado++;
             c.estaciones.add(v.getEstacionId());

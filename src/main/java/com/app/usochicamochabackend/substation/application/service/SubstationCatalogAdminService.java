@@ -8,6 +8,7 @@ import com.app.usochicamochabackend.substation.application.dto.ActividadRequest;
 import com.app.usochicamochabackend.substation.application.dto.ActividadResponse;
 import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
 import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
+import com.app.usochicamochabackend.substation.application.dto.DisciplinaRequest;
 import com.app.usochicamochabackend.substation.application.dto.DisciplinaResponse;
 import com.app.usochicamochabackend.substation.application.dto.EstacionRequest;
 import com.app.usochicamochabackend.substation.application.dto.EstacionResponse;
@@ -75,6 +76,85 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         return disciplinaRepository.findAllByOrderByOrdenAscCodigoAsc().stream()
                 .map(DisciplinaResponse::fromEntity)
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public DisciplinaResponse actualizarDisciplina(String codigo,
+            DisciplinaRequest request, UserPrincipal usuario) {
+        DisciplinaEntity d = disciplinaRepository.findByCodigo(codigo)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Disciplina inexistente: " + codigo));
+        String nombre = d.getNombre() != null ? d.getNombre() : codigo;
+
+        boolean capturaMovil = valorNuevo(request.capturaMovil(), d.getCapturaMovil());
+        String conjuntos = request.conjuntos() != null ? request.conjuntos().trim().toUpperCase(Locale.ROOT) : d.getConjuntos();
+        if (!Set.of(DisciplinaEntity.CONJUNTOS_NO, DisciplinaEntity.CONJUNTOS_OPCIONAL, DisciplinaEntity.CONJUNTOS_OBLIGATORIO)
+                .contains(conjuntos)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Conjuntos debe ser NO, OPCIONAL u OBLIGATORIO");
+        }
+        boolean usaEquipos = valorNuevo(request.usaEquipos(), d.getUsaEquipos());
+        boolean usaRepuestos = valorNuevo(request.usaRepuestos(), d.getUsaRepuestos());
+        boolean usaCriticos = valorNuevo(request.usaCriticos(), d.getUsaCriticos());
+        boolean usaEstado = valorNuevo(request.usaEstado(), d.getUsaEstado());
+        boolean conConjuntos = !DisciplinaEntity.CONJUNTOS_NO.equals(conjuntos);
+        boolean usaElementos = Boolean.TRUE.equals(d.getUsaElementos());
+
+        // Lo que depende de otra cosa: los equipos viven en conjuntos, los repuestos en la hoja de vida
+        // de un equipo, y el crítico y el estado se guardan en cada elemento marcado.
+        if (usaEquipos && !conConjuntos) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Para que sus equipos tengan hoja de vida, la visita tiene que elegir conjunto");
+        }
+        if (usaRepuestos && !usaEquipos) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Los repuestos se anotan en la hoja de vida de un equipo: primero «¿Sus equipos tienen hoja de vida?»");
+        }
+        if ((usaCriticos || usaEstado) && !usaElementos) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El componente crítico y el estado se preguntan por elemento, y " + nombre + " no marca elementos");
+        }
+        // No dejar huérfano lo que ya está cargado.
+        if (!conConjuntos && !DisciplinaEntity.CONJUNTOS_NO.equals(d.getConjuntos())) {
+            int activos = conjuntoRepository.findByDisciplina_CodigoAndStatusTrueOrderByNombreAsc(codigo).size();
+            if (activos > 0) {
+                throw conflicto(nombre + " tiene " + activos + (activos == 1 ? " conjunto activo" : " conjuntos activos")
+                        + ": desactívalos antes de dejar de pedir conjunto");
+            }
+        }
+        if (!usaEquipos && Boolean.TRUE.equals(d.getUsaEquipos())) {
+            int activos = equipoRepository.activosDeDisciplina(codigo).size();
+            if (activos > 0) {
+                throw conflicto(nombre + " tiene " + activos + (activos == 1 ? " equipo activo" : " equipos activos")
+                        + ": dalos de baja antes de quitarle la hoja de vida");
+            }
+        }
+
+        List<String> cambios = new java.util.ArrayList<>();
+        if (capturaMovil != Boolean.TRUE.equals(d.getCapturaMovil())) cambios.add("celular " + siNo(capturaMovil));
+        if (!conjuntos.equals(d.getConjuntos())) cambios.add("conjuntos " + conjuntos);
+        if (usaEquipos != Boolean.TRUE.equals(d.getUsaEquipos())) cambios.add("hoja de vida " + siNo(usaEquipos));
+        if (usaRepuestos != Boolean.TRUE.equals(d.getUsaRepuestos())) cambios.add("repuestos " + siNo(usaRepuestos));
+        if (usaCriticos != Boolean.TRUE.equals(d.getUsaCriticos())) cambios.add("críticos " + siNo(usaCriticos));
+        if (usaEstado != Boolean.TRUE.equals(d.getUsaEstado())) cambios.add("estado " + siNo(usaEstado));
+        if (cambios.isEmpty()) {
+            return DisciplinaResponse.fromEntity(d);
+        }
+        d.setCapturaMovil(capturaMovil);
+        d.setConjuntos(conjuntos);
+        d.setUsaEquipos(usaEquipos);
+        d.setUsaRepuestos(usaRepuestos);
+        d.setUsaCriticos(usaCriticos);
+        d.setUsaEstado(usaEstado);
+        DisciplinaEntity guardada = disciplinaRepository.save(d);
+
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha cambiado cómo se registra " + nombre + ": "
+                + String.join(", ", cambios));
+        return DisciplinaResponse.fromEntity(guardada);
+    }
+
+    private static boolean valorNuevo(Boolean pedido, Boolean actual) {
+        return pedido != null ? pedido : Boolean.TRUE.equals(actual);
+    }
+
+    private static String siNo(boolean v) {
+        return v ? "sí" : "no";
     }
 
     // ---------------------------------------------------------------------

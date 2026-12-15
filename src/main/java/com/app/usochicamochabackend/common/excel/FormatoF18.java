@@ -28,40 +28,45 @@ import java.util.TreeMap;
 
 /**
  * Hoja de vida en el formato del Sistema de Gestión de Calidad (F18-P01-M), con la forma del Excel de
- * referencia {@code Documentos-estaciones/01-fuentes/HOJAS DE VIDA ESTACIONES.xlsx}: cada ficha ocupa las
- * columnas B a L, con el logo y el encabezado del SGC, Arial con bordes negros y los bloques Componentes,
- * Mantenimiento preventivo necesario, Historial y Observaciones.
+ * referencia {@code Documentos-estaciones/01-fuentes/HOJAS DE VIDA ESTACIONES.xlsx} (medida sobre la hoja de
+ * Surba, plan Electromecánico 5.5):
+ * <ul>
+ *   <li>Una columna por subsistema (línea de bombeo), una al lado de la otra: B–L, N–X, Z–AJ… con
+ *       «SUBSISTEMA  1» combinado arriba. Sin líneas, una sola columna y sin título.</li>
+ *   <li>En cada columna las fichas por franja (Bomba → Motor → Válvula de control → Mariposas → lo demás), y
+ *       cada franja a la misma altura en todas las columnas: toma el alto de la ficha más larga.</li>
+ *   <li>Cada ficha con las celdas combinadas del original: logo B:C, título D:J, código K:L; Nombre B:E, Código
+ *       F:G, Cargo H:L; Ubicación, Marca, Modelo, Serie y Año en la fila 8; el manual en una sola celda;
+ *       Componentes, Preventivo, Historial y la tabla de observaciones (sin renglón de título).</li>
+ * </ul>
+ * Para imprimir: un salto de página al final de cada franja y de cada columna (una ficha por hoja).
  *
- * <p>Las fichas van una debajo de otra, con salto de página entre cada una: al imprimir sale una ficha
- * por hoja, como el formato en papel. (Una al lado de otra, como el original, descuadraba las filas
- * cuando los equipos tienen bloques de distinto largo.)
- *
- * <p>No sabe de dónde salen los datos: recibe {@link Ficha}s ya armadas.
+ * <p>No sabe de dónde salen los datos: recibe {@link Ficha}s ya armadas y dónde va cada una.
  */
 public final class FormatoF18 {
 
-    /**
-     * Código, versión y fecha del formato. En blanco a propósito: el Excel de referencia es solo eso,
-     * referencia, y no se sabe si su «F18-P01-M · Versión 01 · 18-02-2015» es el vigente. Se llenan
-     * aquí cuando Calidad lo confirme.
-     */
-    public static final String CODIGO = "";
-    public static final String VERSION = "";
-    public static final String FECHA = "";
+    /** Código, versión y fecha del formato, como el Excel de referencia (pendiente que Calidad confirme que siguen vigentes). */
+    public static final String CODIGO = "F18-P01-M";
+    public static final String VERSION = "01";
+    public static final String FECHA = "18-02-2015";
 
     static final String LOGO = "excel/logo-usochicamocha.jpeg";
-    private static final String[] TITULO = {"USOCHICAMOCHA", "Sistema de Gestión de Calidad", "HOJA DE VIDA - MAQUINARIA"};
+    static final String TITULO = "USOCHICAMOCHA\nSistema de Gestión de Calidad\nHOJA DE VIDA - MAQUINARIA";
     /** Columna B (la A queda de margen). */
     private static final int C0 = 1;
     private static final int COLUMNAS = 11;
-    /** Anchos de B a L en caracteres: los del original, un poco más holgados para que el texto no se corte. */
-    private static final double[] ANCHOS = {11.5, 11.5, 12, 12, 12, 12, 14, 12, 12, 12, 12};
+    /** Columnas de una ficha más la de separación (B–L y M). */
+    static final int PASO_COLUMNA = COLUMNAS + 1;
+    /** Fila de la primera ficha (la 3 del original): arriba van «SUBSISTEMA  1» y una vacía. */
+    static final int FILA_INICIO = 2;
+    /** Anchos de B a L en caracteres, los del original (hoja de Surba). */
+    private static final double[] ANCHOS = {10.14, 9.86, 13, 14.29, 13, 13, 13, 13, 13.14, 11.43, 13};
+    private static final double ANCHO_SEPARACION = 2.57;
     private static final int FILAS_VACIAS = 2;
     private static final float ALTO_LINEA = 13.5f;
 
     /** Una ficha F18. Los textos null salen vacíos. */
     public record Ficha(
-            String grupo,
             String nombreMaquina,
             String codigo,
             String cargoResponsable,
@@ -84,83 +89,110 @@ public final class FormatoF18 {
             List<String[]> observaciones) {
     }
 
-    private enum Estilo { GRUPO, TITULO, TITULO_GRANDE, TITULO_FINAL, SGC, NOMBRE, TEXTO, CENTRO, SECCION, CABECERA, VACIO }
+    /**
+     * Dónde va una ficha: [columna] (0 = la primera, B–L) y [franja] (el tipo de equipo; las fichas de la misma franja
+     * empiezan a la misma altura en todas las columnas). Dos fichas de la misma columna y franja van una debajo de otra.
+     */
+    public record Ubicada(int columna, int franja, Ficha ficha) {
+    }
+
+    private enum Estilo { COLUMNA, TITULO, SGC, NOMBRE, TEXTO, CENTRO, SECCION, CABECERA, VACIO }
 
     /** Un bloque de celdas (fila y columna relativas a la ficha; columna 0 = B). */
-    private record Pieza(int fila, int col, int filas, int cols, String texto, Estilo estilo) {
+    record Pieza(int fila, int col, int filas, int cols, String texto, Estilo estilo) {
     }
 
     private FormatoF18() {
     }
 
-    /** Escribe las fichas, una debajo de otra, y cierra la hoja. Devuelve cuántas escribió. */
-    public static int escribir(LibroExcel.HojaLibre hoja, List<Ficha> fichas) throws IOException {
+    /**
+     * Escribe las fichas y cierra la hoja. [titulos]: el de cada columna («SUBSISTEMA  1»); null o vacío = sin
+     * título. Devuelve cuántas fichas escribió.
+     */
+    public static int escribir(LibroExcel.HojaLibre hoja, List<String> titulos, List<Ubicada> fichas) throws IOException {
         SXSSFSheet s = hoja.hoja();
         SXSSFWorkbook libro = hoja.libro();
         Estilos estilos = new Estilos(libro);
         int logo = logo(libro);
+        int columnas = Math.max(1, Math.max(titulos.size(), fichas.stream().mapToInt(u -> u.columna() + 1).max().orElse(1)));
 
         s.setColumnWidth(0, 2 * 256);
-        for (int c = 0; c < COLUMNAS; c++) {
-            s.setColumnWidth(C0 + c, (int) (ANCHOS[c] * 256));
+        for (int k = 0; k < columnas; k++) {
+            int base = C0 + k * PASO_COLUMNA;
+            for (int c = 0; c < COLUMNAS; c++) {
+                s.setColumnWidth(base + c, (int) (ANCHOS[c] * 256));
+            }
+            if (k < columnas - 1) {
+                s.setColumnWidth(base + COLUMNAS, (int) (ANCHO_SEPARACION * 256));
+                s.setColumnBreak(base + COLUMNAS - 1);
+            }
         }
         s.setDisplayGridlines(false);
         s.setPrintGridlines(false);
 
-        int base = 1;
-        for (Ficha f : fichas) {
-            List<Pieza> piezas = piezas(f);
-            int alto = piezas.stream().mapToInt(p -> p.fila() + p.filas()).max().orElse(0);
-            Map<Integer, Float> altos = new HashMap<>();
-            Map<Integer, Map<Integer, Object[]>> grilla = new TreeMap<>();
-            for (Pieza p : piezas) {
-                for (int r = 0; r < p.filas(); r++) {
-                    for (int c = 0; c < p.cols(); c++) {
-                        // Bordes solo por fuera del bloque: por dentro de una combinación no se ven líneas.
-                        int bordes = (r == 0 ? Estilos.ARRIBA : 0) | (r == p.filas() - 1 ? Estilos.ABAJO : 0)
-                                | (c == 0 ? Estilos.IZQUIERDA : 0) | (c == p.cols() - 1 ? Estilos.DERECHA : 0);
-                        grilla.computeIfAbsent(p.fila() + r, x -> new TreeMap<>())
-                                .put(C0 + p.col() + c, new Object[]{r == 0 && c == 0 ? p.texto() : null, p.estilo(), bordes});
+        // Toda la hoja en memoria y después fila por fila: SXSSF solo escribe hacia abajo.
+        Map<Integer, Map<Integer, Object[]>> grilla = new TreeMap<>();
+        Map<Integer, Float> altos = new HashMap<>();
+        List<int[]> logos = new ArrayList<>();
+        for (int k = 0; k < titulos.size(); k++) {
+            String t = titulos.get(k);
+            if (t != null && !t.isBlank()) {
+                poner(s, grilla, altos, 0, C0 + k * PASO_COLUMNA, new Pieza(0, 0, 1, COLUMNAS, t, Estilo.COLUMNA));
+            }
+        }
+        Map<Integer, Map<Integer, List<Ficha>>> porFranja = new TreeMap<>();
+        for (Ubicada u : fichas) {
+            porFranja.computeIfAbsent(u.franja(), x -> new TreeMap<>())
+                    .computeIfAbsent(u.columna(), x -> new ArrayList<>()).add(u.ficha());
+        }
+        int fila = FILA_INICIO;
+        for (Map<Integer, List<Ficha>> franja : porFranja.values()) {
+            int alto = 0;
+            for (Map.Entry<Integer, List<Ficha>> col : franja.entrySet()) {
+                int base = C0 + col.getKey() * PASO_COLUMNA;
+                int r = fila;
+                for (Ficha f : col.getValue()) {
+                    List<Pieza> piezas = piezas(f);
+                    for (Pieza p : piezas) {
+                        poner(s, grilla, altos, r, base, p);
                     }
+                    logos.add(new int[]{r, base});
+                    r += altoDe(piezas);
                 }
-                if (p.filas() > 1 || p.cols() > 1) {
-                    s.addMergedRegion(new CellRangeAddress(base + p.fila(), base + p.fila() + p.filas() - 1,
-                            C0 + p.col(), C0 + p.col() + p.cols() - 1));
-                }
-                if (p.filas() == 1) {
-                    altos.merge(p.fila(), altoDe(p), Math::max);
+                alto = Math.max(alto, r - fila);
+            }
+            fila += alto;
+            s.setRowBreak(fila - 1);
+        }
+        for (Map.Entry<Integer, Map<Integer, Object[]>> f : grilla.entrySet()) {
+            Row row = s.createRow(f.getKey());
+            row.setHeightInPoints(altos.getOrDefault(f.getKey(), 16f));
+            for (Map.Entry<Integer, Object[]> e : f.getValue().entrySet()) {
+                Object[] v = e.getValue();
+                Cell cell = row.createCell(e.getKey());
+                cell.setCellStyle(estilos.de((Estilo) v[1], (int) v[2]));
+                if (v[0] != null) {
+                    cell.setCellValue((String) v[0]);
                 }
             }
-            for (int r = 0; r < alto; r++) {
-                Row row = s.createRow(base + r);
-                row.setHeightInPoints(altos.getOrDefault(r, 16f));
-                for (Map.Entry<Integer, Object[]> e : grilla.getOrDefault(r, Map.of()).entrySet()) {
-                    Object[] v = e.getValue();
-                    Cell cell = row.createCell(e.getKey());
-                    cell.setCellStyle(estilos.de((Estilo) v[1], (int) v[2]));
-                    if (v[0] != null) {
-                        cell.setCellValue((String) v[0]);
-                    }
-                }
-            }
-            if (logo >= 0) {
+        }
+        if (logo >= 0) {
+            var dibujo = s.createDrawingPatriarch();
+            for (int[] l : logos) {
                 ClientAnchor ancla = libro.getCreationHelper().createClientAnchor();
-                ancla.setCol1(C0);
-                ancla.setRow1(base + 1);
-                ancla.setCol2(C0 + 2);
-                ancla.setRow2(base + 4);
+                ancla.setCol1(l[1]);
+                ancla.setRow1(l[0]);
+                ancla.setCol2(l[1] + 2);
+                ancla.setRow2(l[0] + 3);
                 ancla.setDx1(60_000);
                 ancla.setDy1(40_000);
                 ancla.setAnchorType(ClientAnchor.AnchorType.MOVE_AND_RESIZE);
-                s.createDrawingPatriarch().createPicture(ancla, logo);
+                dibujo.createPicture(ancla, logo);
             }
-            s.setRowBreak(base + alto);
-            base += alto + 2;
         }
+        // Una ficha por hoja al imprimir (los saltos de arriba); sin «ajustar a una página», que los ignora.
         PrintSetup ps = s.getPrintSetup();
-        ps.setFitWidth((short) 1);
-        ps.setFitHeight((short) 0);
-        s.setFitToPage(true);
+        ps.setScale((short) 70);
         s.setHorizontallyCenter(true);
         s.setMargin(org.apache.poi.ss.usermodel.Sheet.LeftMargin, 0.4);
         s.setMargin(org.apache.poi.ss.usermodel.Sheet.RightMargin, 0.4);
@@ -168,32 +200,51 @@ public final class FormatoF18 {
         return fichas.size();
     }
 
-    /** Las piezas de una ficha. */
-    private static List<Pieza> piezas(Ficha f) {
+    /** Pone un bloque en la grilla (fila [r] y columna [c] de la esquina de la ficha), con su combinación y su alto. */
+    private static void poner(SXSSFSheet s, Map<Integer, Map<Integer, Object[]>> grilla, Map<Integer, Float> altos,
+                              int r0, int c0, Pieza p) {
+        for (int r = 0; r < p.filas(); r++) {
+            for (int c = 0; c < p.cols(); c++) {
+                // Bordes solo por fuera del bloque: por dentro de una combinación no se ven líneas.
+                int bordes = (r == 0 ? Estilos.ARRIBA : 0) | (r == p.filas() - 1 ? Estilos.ABAJO : 0)
+                        | (c == 0 ? Estilos.IZQUIERDA : 0) | (c == p.cols() - 1 ? Estilos.DERECHA : 0);
+                grilla.computeIfAbsent(r0 + p.fila() + r, x -> new TreeMap<>())
+                        .put(c0 + p.col() + c, new Object[]{r == 0 && c == 0 ? p.texto() : null, p.estilo(), bordes});
+            }
+        }
+        if (p.filas() > 1 || p.cols() > 1) {
+            s.addMergedRegion(new CellRangeAddress(r0 + p.fila(), r0 + p.fila() + p.filas() - 1, c0 + p.col(), c0 + p.col() + p.cols() - 1));
+        }
+        if (p.filas() == 1) {
+            altos.merge(r0 + p.fila(), altoDe(p), Math::max);
+        }
+    }
+
+    private static int altoDe(List<Pieza> piezas) {
+        return piezas.stream().mapToInt(p -> p.fila() + p.filas()).max().orElse(0);
+    }
+
+    /** Las piezas de una ficha, con las combinaciones del original (fila 0 = la 3 de Surba; columna 0 = B). */
+    static List<Pieza> piezas(Ficha f) {
         List<Pieza> p = new ArrayList<>();
-        int r = 0;
-        p.add(new Pieza(r++, 0, 1, 11, nn(f.grupo()), Estilo.GRUPO));
-        // Encabezado del SGC: logo (B:C, se dibuja aparte), título en tres renglones (D:J) y código, versión y fecha (K:L).
-        p.add(new Pieza(r, 0, 3, 2, "", Estilo.VACIO));
-        p.add(new Pieza(r, 2, 1, 7, TITULO[0], Estilo.TITULO_GRANDE));
-        p.add(new Pieza(r + 1, 2, 1, 7, TITULO[1], Estilo.TITULO));
-        p.add(new Pieza(r + 2, 2, 1, 7, TITULO[2], Estilo.TITULO_FINAL));
-        p.add(new Pieza(r, 9, 1, 2, "Código: " + CODIGO, Estilo.SGC));
-        p.add(new Pieza(r + 1, 9, 1, 2, "Versión: " + VERSION, Estilo.SGC));
-        p.add(new Pieza(r + 2, 9, 1, 2, "Fecha: " + FECHA, Estilo.SGC));
-        r += 4;
-        // Los mismos datos del original, repartidos en tres filas para que ninguno se corte.
-        p.add(new Pieza(r, 0, 1, 5, "Nombre Máquina:  " + nn(f.nombreMaquina()), Estilo.NOMBRE));
-        p.add(new Pieza(r, 5, 1, 2, "Código: " + nn(f.codigo()), Estilo.NOMBRE));
-        p.add(new Pieza(r++, 7, 1, 4, "Cargo responsable: " + nn(f.cargoResponsable()), Estilo.NOMBRE));
-        p.add(new Pieza(r, 0, 1, 2, "Ubicación:  " + nn(f.ubicacion()), Estilo.TEXTO));
-        p.add(new Pieza(r, 2, 1, 5, "Marca: " + nn(f.marca()), Estilo.TEXTO));
-        p.add(new Pieza(r++, 7, 1, 4, "Modelo: " + nn(f.modelo()), Estilo.TEXTO));
-        p.add(new Pieza(r, 0, 1, 4, "No. de serie: " + nn(f.serie()), Estilo.TEXTO));
-        p.add(new Pieza(r, 4, 1, 3, "Año adquisición: " + nn(f.anioAdquisicion()), Estilo.TEXTO));
-        p.add(new Pieza(r++, 7, 1, 4, "Cuenta con manual:   SI: " + (Boolean.TRUE.equals(f.tieneManual()) ? "X" : "  ")
-                + "     NO: " + (Boolean.FALSE.equals(f.tieneManual()) ? "X" : "  ")
-                + "     Ubicación del manual: " + nn(f.ubicacionManual()), Estilo.TEXTO));
+        // Encabezado del SGC: logo B:C (se dibuja aparte), título D:J y código, versión y fecha K:L.
+        p.add(new Pieza(0, 0, 3, 2, "", Estilo.VACIO));
+        p.add(new Pieza(0, 2, 3, 7, TITULO, Estilo.TITULO));
+        p.add(new Pieza(0, 9, 1, 2, "Código: " + CODIGO, Estilo.SGC));
+        p.add(new Pieza(1, 9, 1, 2, "Versión: " + VERSION, Estilo.SGC));
+        p.add(new Pieza(2, 9, 1, 2, "Fecha:" + FECHA, Estilo.SGC));
+        int r = 4; // la fila 6 del original va vacía
+        p.add(new Pieza(r, 0, 1, 4, "Nombre Máquina:  " + nn(f.nombreMaquina()), Estilo.NOMBRE));
+        p.add(new Pieza(r, 4, 1, 2, "Código:" + conEspacio(f.codigo()), Estilo.TEXTO));
+        p.add(new Pieza(r++, 6, 1, 5, "Cargo responsable:  " + nn(f.cargoResponsable()), Estilo.TEXTO));
+        p.add(new Pieza(r, 0, 1, 3, "Ubicación:  " + nn(f.ubicacion()), Estilo.TEXTO));
+        p.add(new Pieza(r, 3, 1, 2, "Marca:" + conEspacio(f.marca()), Estilo.TEXTO));
+        p.add(new Pieza(r, 5, 1, 2, "Modelo:  " + nn(f.modelo()), Estilo.TEXTO));
+        p.add(new Pieza(r, 7, 1, 2, "No. de  serie:" + conEspacio(f.serie()), Estilo.TEXTO));
+        p.add(new Pieza(r++, 9, 1, 2, "Año adquisición:" + conEspacio(f.anioAdquisicion()), Estilo.TEXTO));
+        p.add(new Pieza(r++, 0, 1, 11, "Cuenta con manual:     SI:  " + (Boolean.TRUE.equals(f.tieneManual()) ? "X" : " ")
+                + "     NO:  " + (Boolean.FALSE.equals(f.tieneManual()) ? "X" : " ")
+                + "          Ubicación del manual:" + conEspacio(f.ubicacionManual()), Estilo.TEXTO));
 
         r = seccion(p, r, "COMPONENTES");
         p.add(new Pieza(r, 0, 1, 2, "Código", Estilo.CABECERA));
@@ -206,36 +257,36 @@ public final class FormatoF18 {
         }
 
         r = seccion(p, r, "DESCRIPCIÓN DEL MANTENIMIENTO PREVENTIVO NECESARIO");
-        p.add(new Pieza(r, 0, 1, 7, "Actividad", Estilo.CABECERA));
-        p.add(new Pieza(r, 7, 1, 2, "Periodicidad", Estilo.CABECERA));
-        p.add(new Pieza(r++, 9, 1, 2, "Materiales a utilizar", Estilo.CABECERA));
+        p.add(new Pieza(r, 0, 1, 5, "Actividad", Estilo.CABECERA));
+        p.add(new Pieza(r, 5, 1, 2, "Periodicidad", Estilo.CABECERA));
+        p.add(new Pieza(r++, 7, 1, 4, "Materiales a utilizar", Estilo.CABECERA));
         for (String[] c : conVacias(f.preventivo(), 3)) {
-            p.add(new Pieza(r, 0, 1, 7, c[0], Estilo.TEXTO));
-            p.add(new Pieza(r, 7, 1, 2, c[1], Estilo.CENTRO));
-            p.add(new Pieza(r++, 9, 1, 2, c[2], Estilo.TEXTO));
+            p.add(new Pieza(r, 0, 1, 5, c[0], Estilo.TEXTO));
+            p.add(new Pieza(r, 5, 1, 2, c[1], Estilo.CENTRO));
+            p.add(new Pieza(r++, 7, 1, 4, c[2], Estilo.TEXTO));
         }
 
         r = seccion(p, r, "HISTORIAL DE MANTENIMIENTOS REALIZADOS");
         p.add(new Pieza(r, 0, 1, 2, "Fechas", Estilo.CABECERA));
-        p.add(new Pieza(r, 2, 2, 3, "Descripción del mantenimiento", Estilo.CABECERA));
-        p.add(new Pieza(r, 5, 2, 2, "Avería o daño encontrado", Estilo.CABECERA));
-        p.add(new Pieza(r, 7, 2, 2, "Repuestos", Estilo.CABECERA));
-        p.add(new Pieza(r++, 9, 2, 2, "Responsable", Estilo.CABECERA));
+        p.add(new Pieza(r, 2, 2, 4, "Descripción del mantenimiento", Estilo.CABECERA));
+        p.add(new Pieza(r, 6, 2, 2, "Averia o daño encontrado", Estilo.CABECERA));
+        p.add(new Pieza(r, 8, 2, 1, "Repuestos", Estilo.CABECERA));
+        p.add(new Pieza(r++, 9, 2, 2, "Nombre del responsable del mantenimiento", Estilo.CABECERA));
         p.add(new Pieza(r, 0, 1, 1, "Inicio", Estilo.CABECERA));
         p.add(new Pieza(r++, 1, 1, 1, "Termina", Estilo.CABECERA));
         for (String[] c : conVacias(f.historial(), 6)) {
             p.add(new Pieza(r, 0, 1, 1, c[0], Estilo.CENTRO));
             p.add(new Pieza(r, 1, 1, 1, c[1], Estilo.CENTRO));
-            p.add(new Pieza(r, 2, 1, 3, c[2], Estilo.TEXTO));
-            p.add(new Pieza(r, 5, 1, 2, c[3], Estilo.TEXTO));
-            p.add(new Pieza(r, 7, 1, 2, c[4], Estilo.TEXTO));
+            p.add(new Pieza(r, 2, 1, 4, c[2], Estilo.TEXTO));
+            p.add(new Pieza(r, 6, 1, 2, c[3], Estilo.TEXTO));
+            p.add(new Pieza(r, 8, 1, 1, c[4], Estilo.TEXTO));
             p.add(new Pieza(r++, 9, 1, 2, c[5], Estilo.TEXTO));
         }
 
-        r = seccion(p, r, "OBSERVACIONES SOBRE EL ESTADO");
+        // La tabla de observaciones va sin renglón de título, como el original.
         p.add(new Pieza(r, 0, 1, 2, "Fecha", Estilo.CABECERA));
         p.add(new Pieza(r, 2, 1, 6, "Observaciones sobre el estado de la maquinaria o equipo", Estilo.CABECERA));
-        p.add(new Pieza(r++, 8, 1, 3, "Responsable", Estilo.CABECERA));
+        p.add(new Pieza(r++, 8, 1, 3, "Nombre del responsable del mantenimiento", Estilo.CABECERA));
         for (String[] c : conVacias(f.observaciones(), 3)) {
             p.add(new Pieza(r, 0, 1, 2, c[0], Estilo.CENTRO));
             p.add(new Pieza(r, 2, 1, 6, c[1], Estilo.TEXTO));
@@ -269,8 +320,8 @@ public final class FormatoF18 {
 
     /** Alto de la fila para que el texto ajustado se vea completo (Excel no lo calcula en celdas combinadas). */
     private static float altoDe(Pieza p) {
-        if (p.estilo() == Estilo.TITULO_GRANDE) {
-            return 20f;
+        if (p.estilo() == Estilo.COLUMNA) {
+            return 18.75f;
         }
         if (p.texto() == null || p.texto().isEmpty()) {
             return 16f;
@@ -306,7 +357,7 @@ public final class FormatoF18 {
             this.libro = libro;
             normal = fuente(false, 10);
             negrita = fuente(true, 10);
-            grande = fuente(true, 13);
+            grande = fuente(true, 12);
         }
 
         CellStyle de(Estilo estilo, int bordes) {
@@ -316,29 +367,22 @@ public final class FormatoF18 {
         private CellStyle crear(Estilo e, int bordes) {
             XSSFCellStyle st = (XSSFCellStyle) libro.createCellStyle();
             st.setFont(switch (e) {
-                case TITULO_GRANDE -> grande;
-                case GRUPO, TITULO, TITULO_FINAL, NOMBRE, SECCION, CABECERA -> negrita;
+                case COLUMNA, TITULO -> grande;
+                case NOMBRE, SECCION, CABECERA -> negrita;
                 default -> normal;
             });
             st.setAlignment(switch (e) {
-                case GRUPO, TITULO, TITULO_GRANDE, TITULO_FINAL, CENTRO, SECCION, CABECERA -> HorizontalAlignment.CENTER;
+                case COLUMNA, TITULO, CENTRO, SECCION, CABECERA -> HorizontalAlignment.CENTER;
                 default -> HorizontalAlignment.LEFT;
             });
             st.setVerticalAlignment(VerticalAlignment.CENTER);
             st.setWrapText(true);
-            // El título del SGC va sin líneas entre sus tres renglones, como el original.
-            int b = switch (e) {
-                case TITULO_GRANDE -> bordes & ~ABAJO;
-                case TITULO -> bordes & (IZQUIERDA | DERECHA);
-                case TITULO_FINAL -> bordes & ~ARRIBA;
-                default -> bordes;
-            };
+            int b = bordes;
             st.setBorderTop((b & ARRIBA) != 0 ? BorderStyle.THIN : BorderStyle.NONE);
             st.setBorderBottom((b & ABAJO) != 0 ? BorderStyle.THIN : BorderStyle.NONE);
             st.setBorderLeft((b & IZQUIERDA) != 0 ? BorderStyle.THIN : BorderStyle.NONE);
             st.setBorderRight((b & DERECHA) != 0 ? BorderStyle.THIN : BorderStyle.NONE);
             byte[] fondo = switch (e) {
-                case GRUPO -> new byte[]{(byte) 0xCC, (byte) 0xFF, (byte) 0xCC};
                 case NOMBRE -> new byte[]{(byte) 0xCC, (byte) 0xEC, (byte) 0xFF};
                 case SECCION -> new byte[]{(byte) 0xF2, (byte) 0xF2, (byte) 0xF2};
                 default -> null;
@@ -361,5 +405,10 @@ public final class FormatoF18 {
 
     private static String nn(String texto) {
         return texto == null ? "" : texto;
+    }
+
+    /** « valor» o nada: «Código:» queda sin espacio al final cuando no hay código, como el original. */
+    private static String conEspacio(String texto) {
+        return texto == null || texto.isBlank() ? "" : " " + texto;
     }
 }

@@ -806,9 +806,19 @@ class SubstationHojaVidaIntegrationTest {
             assertTrue(t.contains("Cada 6 meses"), "periodicidad: la vida útil del terminal");
             assertTrue(t.contains("Bornera de potencia"), "componentes del tipo");
             assertTrue(t.contains("Ubicación del manual: Copia magnética (Mantenimiento)"));
-            assertTrue(t.contains("Código: "), "código del formato en blanco");
-            assertFalse(t.contains("F18-P01-M"), "el código del formato no se inventa");
+            assertTrue(t.contains("Código: F18-P01-M"), "código del formato como el original (decisión F1)");
+            assertTrue(t.contains("Fecha:18-02-2015"));
             assertFalse(hoja.getMergedRegions().isEmpty());
+            // Historial (plan 5.5): lo marcado con cualquier resultado (fue Conforme), las observaciones y el repuesto sin «próximo».
+            assertTrue(t.contains("Borneras de potencia"), "elementos de la visita en la descripción, aunque fue Conforme");
+            assertTrue(t.contains("Se cambia terminal y se reaprietan conexiones"));
+            assertTrue(t.contains("Terminal de ojo 4/0 · 1 unidad"));
+            assertFalse(t.contains("próximo"), "el próximo cambio va en el preventivo, no en el historial");
+            // Observaciones sobre el estado: las horas leídas.
+            assertTrue(t.contains("Horas: 1.240"));
+            assertFalse(t.contains("OBSERVACIONES SOBRE EL ESTADO"), "la tabla de observaciones va sin título, como el original");
+            // Eléctrico no tiene conjuntos por par: una sola columna, sin «SUBSISTEMA».
+            assertFalse(t.contains("SUBSISTEMA"));
         }
         assertEquals("hoja_vida_ayalas_electrico_f18", exportacion.nombreArchivo(p, true));
         // Desde la ventana de un equipo: el archivo dice de cuál.

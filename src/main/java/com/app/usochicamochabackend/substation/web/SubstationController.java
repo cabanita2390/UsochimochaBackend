@@ -168,16 +168,19 @@ public class SubstationController {
     @GetMapping("/indicadores/cumplimiento")
     @Operation(summary = "Cumplimiento del cronograma",
             description = "Sin estacionId: todas las estaciones para un mes+año dado. Con estacionId: esa estación a lo largo del año (ignora mes). "
-                    + "disciplina opcional: sin ella, todas las disciplinas (el móvil las muestra todas).")
+                    + "disciplina opcional: sin ella, todas las disciplinas (el móvil las muestra todas). "
+                    + "Las citas sin mes (V62, mes null, plazo 31/12) solo salen con incluirSinMes=true: los móviles "
+                    + "anteriores leen el mes como número; sin estacionId y sin mes, son solo esas.")
     public ResponseEntity<List<CumplimientoResponse>> cumplimiento(
             @RequestParam(required = false) Long estacionId,
             @RequestParam Integer anio,
             @RequestParam(required = false) Integer mes,
-            @RequestParam(required = false) String disciplina) {
+            @RequestParam(required = false) String disciplina,
+            @RequestParam(defaultValue = "false") boolean incluirSinMes) {
         if (estacionId != null) {
-            return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorEstacion(estacionId, anio, disciplina));
+            return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorEstacion(estacionId, anio, disciplina, incluirSinMes));
         }
-        return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorMes(anio, mes, disciplina));
+        return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorMes(anio, mes, disciplina, incluirSinMes));
     }
 
     @GetMapping("/indicadores/por-estacion")

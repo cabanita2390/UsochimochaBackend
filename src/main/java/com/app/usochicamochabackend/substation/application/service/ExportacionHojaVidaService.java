@@ -13,7 +13,11 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaEquipoRes
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionResponse;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaProximoCambio;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.SubsistemaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +29,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -48,6 +51,8 @@ public class ExportacionHojaVidaService {
 
     private final SubstationHojaVidaService hojaVida;
     private final DisciplinaRepository disciplinaRepository;
+    private final ConjuntoRepository conjuntoRepository;
+    private final SubsistemaRepository subsistemaRepository;
     private final EstacionRepository estacionRepository;
     private final EquipoRepository equipoRepository;
     private final CalendarioMantenimiento calendario;
@@ -177,66 +182,80 @@ public class ExportacionHojaVidaService {
         Map<Long, SubstationHojaVidaService.FichaEquipo> fichas = todo.fichas().stream()
                 .collect(Collectors.toMap(f -> f.fila().equipoId(), f -> f));
         portada(libro, estacion, q, filas);
-        libro.nota("Formato F18-P01-M tomado del Excel de referencia. Código, versión y fecha en blanco hasta que "
-                + "Calidad confirme los vigentes. Las filas vacías al final de cada bloque son para escribir a mano.");
+        libro.nota("Formato F18-P01-M como el Excel de referencia: una columna por subsistema y cada tipo de equipo a la misma "
+                + "altura. El historial de cada máquina trae las visitas de todas las disciplinas. Las filas vacías al final de "
+                + "cada bloque son para escribir a mano.");
 
         // Componentes y preventivo salen del tipo de cada equipo (V61); se leen todos de una vez.
         Map<Long, TipoEquipoResponse> tipos = tiposEquipo.porIds(todo.fichas().stream()
                 .map(f -> f.hoja().equipo().tipoEquipoId()).filter(java.util.Objects::nonNull).distinct().toList());
-        // Por subsistema (D12, como el original: «SUBSISTEMA 1» con su bomba, motor y válvulas); los que no son de
-        // una línea, al final por conjunto. Dentro, por conjunto y nombre; una ficha debajo de otra.
-        Map<String, List<FormatoF18.Ficha>> porConjunto = new LinkedHashMap<>();
+        List<FormatoF18.Ubicada> ubicadas = new ArrayList<>();
+        List<String> titulos = ubicarF18(filas, fichas, tipos, ubicadas);
+        FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
+                "Hoja de vida F18-P01-M · " + nEquipos(ubicadas.size())), titulos, ubicadas);
+    }
+
+    /**
+     * Dónde va cada ficha (plan 5.5). Por líneas solo si la disciplina tiene un conjunto por par (Electromecánico): una
+     * columna por subsistema, en su orden, y al final «OTROS EQUIPOS» con lo que no es de una línea. Sin pares (Eléctrico),
+     * una sola columna sin título. Franjas: la bomba del par, el motor y después cada conjunto (en el orden en que se
+     * crearon: válvula de control, mariposas, lo de Holanda). Devuelve el título de cada columna.
+     */
+    private List<String> ubicarF18(List<HojaVidaEquipoFila> filas, Map<Long, SubstationHojaVidaService.FichaEquipo> fichas,
+                                   Map<Long, TipoEquipoResponse> tipos, List<FormatoF18.Ubicada> ubicadas) {
+        List<Long> conjuntoIds = filas.stream().map(HojaVidaEquipoFila::conjuntoId).filter(java.util.Objects::nonNull).distinct().toList();
+        boolean porLineas = conjuntoRepository.findAllById(conjuntoIds).stream().anyMatch(c -> Boolean.TRUE.equals(c.getEsPar()));
+        List<Long> lineas = !porLineas ? List.of() : subsistemaRepository.findAllById(filas.stream()
+                        .map(HojaVidaEquipoFila::subsistemaId).filter(java.util.Objects::nonNull).distinct().toList()).stream()
+                .sorted(Comparator.comparing((SubsistemaEntity x) -> x.getOrden() == null ? 0 : x.getOrden())
+                        .thenComparing(SubsistemaEntity::getNombre, String.CASE_INSENSITIVE_ORDER))
+                .map(SubsistemaEntity::getId).toList();
+        Map<Long, String> nombresLinea = filas.stream().filter(f -> f.subsistemaId() != null)
+                .collect(Collectors.toMap(HojaVidaEquipoFila::subsistemaId, HojaVidaEquipoFila::subsistemaNombre, (a, b) -> a));
+        List<String> titulos = new ArrayList<>(lineas.stream().map(id -> nombresLinea.get(id).toUpperCase()).toList());
+        boolean hayOtros = porLineas && filas.stream().anyMatch(f -> f.subsistemaId() == null || !lineas.contains(f.subsistemaId()));
+        if (hayOtros) {
+            titulos.add("OTROS EQUIPOS");
+        }
+        List<Long> franjas = filas.stream().map(HojaVidaEquipoFila::conjuntoId).filter(java.util.Objects::nonNull)
+                .distinct().sorted().toList();
         filas.stream()
-                .sorted(Comparator.comparing(HojaVidaEquipoFila::subsistemaNombre, Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(HojaVidaEquipoFila::conjuntoNombre).thenComparing(HojaVidaEquipoFila::nombre))
+                .sorted(Comparator.comparing(HojaVidaEquipoFila::conjuntoNombre, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
+                        .thenComparing(HojaVidaEquipoFila::nombre, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
                 .forEach(f -> {
                     SubstationHojaVidaService.FichaEquipo ficha = fichas.get(f.equipoId());
                     HojaVidaEquipoResponse e = ficha.hoja();
-                    List<HojaVidaVisitaResponse> visitas = new ArrayList<>(ficha.visitas());
-                    visitas.sort(Comparator.comparing(HojaVidaVisitaResponse::fecha)); // en papel va de la más vieja a la más nueva
-                    porConjunto.computeIfAbsent(f.subsistemaNombre() != null ? f.subsistemaNombre() : f.conjuntoNombre(),
-                                    k -> new ArrayList<>())
-                            .add(fichaF18(e, visitas, e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId())));
+                    int columna = !porLineas ? 0
+                            : f.subsistemaId() != null && lineas.contains(f.subsistemaId()) ? lineas.indexOf(f.subsistemaId()) : lineas.size();
+                    String rol = e.equipo().rolPar();
+                    int franja = EquipoEntity.ROL_BOMBA.equals(rol) ? 0 : EquipoEntity.ROL_MOTOR.equals(rol) ? 1
+                            : 2 + (f.conjuntoId() == null ? franjas.size() : franjas.indexOf(f.conjuntoId()));
+                    ubicadas.add(new FormatoF18.Ubicada(columna, franja, fichaF18(e, ficha.f18(),
+                            e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId()))));
                 });
-        FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
-                        "Hoja de vida F18-P01-M · " + nEquipos(porConjunto.values().stream().mapToInt(List::size).sum())),
-                porConjunto.values().stream().flatMap(List::stream).toList());
+        return titulos;
     }
 
     /**
      * Una ficha F18. Componentes y preventivo son los del tipo del equipo (V61); sin tipo, o sin filas, salen vacíos
-     * como en el papel. La fila del preventivo enlazada a un repuesto lleva la vida útil del repuesto.
+     * como en el papel. La fila del preventivo enlazada a un repuesto lleva la vida útil del repuesto. El historial trae
+     * las visitas de todas las disciplinas (la ficha es de la máquina); «Observaciones sobre el estado», cómo quedó cada
+     * elemento y las horas.
      */
-    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<HojaVidaVisitaResponse> visitas, TipoEquipoResponse tipo) {
+    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<SubstationHojaVidaService.VisitaF18> visitas, TipoEquipoResponse tipo) {
         EquipoResponse eq = e.equipo();
         List<String[]> componentes = tipo == null ? List.of() : tipo.componentes().stream()
                 .map(c -> new String[]{nn(c.codigo()), c.descripcion(), nn(c.cantidad())}).toList();
         List<String[]> preventivo = tipo == null ? List.of() : tipo.preventivo().stream()
                 .map(p -> new String[]{p.actividad(), nn(p.periodicidad()), nn(p.materiales())}).toList();
         List<String[]> historial = visitas.stream().map(v -> new String[]{
-                v.inicio().format(DD_MM_YYYY), v.fecha().format(DD_MM_YYYY),
-                (v.origen().startsWith("Orden") ? v.origen().replace("Orden ", "") + ": " : "")
-                        + nn(v.actividad()) + (v.observaciones() != null ? ". " + v.observaciones() : ""),
-                "CONFORME".equals(v.resultado()) ? "" : nn(v.elementos()),
-                // El próximo cambio ya sale en «Mantenimiento preventivo necesario».
-                nn(v.repuestos()).replaceAll(" · próximo \\d{2}/\\d{2}/\\d{4}", ""),
-                v.responsable()}).toList();
-        List<String[]> observaciones = new ArrayList<>();
-        for (HojaVidaVisitaResponse v : visitas) {
-            if (!"CONFORME".equals(v.resultado()) && v.elementos() != null) {
-                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), v.elementos()
-                        + (v.seguimiento() != null ? " · " + v.seguimiento() : ""), v.responsable()});
-            }
-            if (v.horas() != null) {
-                observaciones.add(new String[]{v.fecha().format(DD_MM_YYYY), "Horas: " + SubstationHojaVidaService.miles(v.horas())
-                        + (Boolean.TRUE.equals(v.horasSospechosas()) ? " (no cuadra con la lectura anterior: revisar)" : ""), v.responsable()});
-            }
-        }
+                v.inicio().format(DD_MM_YYYY), v.termina().format(DD_MM_YYYY),
+                nn(v.descripcion()), nn(v.averia()), nn(v.repuestos()), v.responsable()}).toList();
+        List<String[]> observaciones = visitas.stream().filter(v -> v.estado() != null)
+                .map(v -> new String[]{v.termina().format(DD_MM_YYYY), v.estado(), v.responsable()}).toList();
         String marca = String.join(" ", java.util.stream.Stream.of(eq.marca(), eq.potencia())
                 .filter(x -> x != null && !x.isBlank()).toList());
         return new FormatoF18.Ficha(
-                ((eq.subsistemaNombre() != null ? eq.subsistemaNombre() : eq.conjuntoNombre()) + " · " + eq.nombre()).toUpperCase()
-                        + (eq.compartido() ? " (compartido)" : ""),
                 eq.nombre().toUpperCase(), eq.codigo(), eq.cargoResponsable(), eq.estacionNombre().toUpperCase(),
                 marca.isEmpty() ? null : marca.toUpperCase(), eq.modelo(), eq.serie(),
                 eq.anioAdquisicion() != null ? eq.anioAdquisicion().toString() : null, eq.tieneManual(),

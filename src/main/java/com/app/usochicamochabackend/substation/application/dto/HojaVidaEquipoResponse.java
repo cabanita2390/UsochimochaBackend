@@ -26,7 +26,9 @@ public record HojaVidaEquipoResponse(
             @Schema(description = "Lo último que se escribió en «¿cómo se encuentra?»") String ultimaNota,
             @Schema(description = "Repuestos cambiados en este elemento (nombres)") String repuestos,
             List<Historia> historia,
-            @Schema(description = "Aquí está el problema de un hallazgo que sigue abierto (V57)") Boolean hallazgoAbierto
+            @Schema(description = "Aquí está el problema de un hallazgo que sigue abierto (V57)") Boolean hallazgoAbierto,
+            @Schema(description = "Cómo quedó la última vez que se reportó: BUENO, REGULAR o MALO (V61); null si nunca",
+                    example = "REGULAR") String estado
     ) {
     }
 

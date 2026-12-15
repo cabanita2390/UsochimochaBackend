@@ -274,6 +274,17 @@ class SubstationServiceIntegrationTest {
                 .build());
     }
 
+    /** Cita sin mes (V62), publicada. */
+    private ProgramacionEntity programarSinMes(EstacionEntity estacion, ActividadEntity actividad, int anio) {
+        return programacionRepository.save(ProgramacionEntity.builder()
+                .anio(anio)
+                .mes(null)
+                .estacion(estacion)
+                .actividad(actividad)
+                .status(true)
+                .build());
+    }
+
     private ProgramacionEntity programarEnEstado(EstacionEntity estacion, ActividadEntity actividad,
             int anio, int mes, String estado) {
         ProgramacionEntity cita = programar(estacion, actividad, anio, mes);
@@ -2306,5 +2317,124 @@ class SubstationServiceIntegrationTest {
         var lista = catalogAdminUseCase.listarActividades(null, true);
         assertTrue(lista.stream().filter(a -> a.id().equals(actividadUno.getId())).findFirst().orElseThrow().enUso());
         assertFalse(lista.stream().filter(a -> a.id().equals(actividadDos.getId())).findFirst().orElseThrow().enUso());
+    }
+
+    // ---------------------------------------------------------------------
+    // Citas sin mes (V62): plazo 31/12, fuera del avance
+    // ---------------------------------------------------------------------
+
+    @Test
+    void sinMes_asignarCreaUnaPorEstacion_sinDuplicar_yNoSeMezclaConMeses() {
+        AsignacionResultado r = cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId(), estacionDos.getId()), null, true), usuario);
+        assertEquals(2, r.creadas());
+        assertEquals(2, programacionRepository.findByAnioAndStatusTrueAndEstado(2026, ProgramacionEntity.BORRADOR).stream()
+                .filter(c -> c.getMes() == null).count());
+
+        // Otra vez: ya están. Una cita de octubre de la misma actividad es otra cosa.
+        AsignacionResultado otraVez = cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(), true), usuario);
+        assertEquals(0, otraVez.creadas());
+        assertEquals(1, otraVez.omitidasDuplicadas());
+        assertEquals(1, cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(10)), usuario).creadas());
+
+        conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(10), true), usuario));
+        conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(), false), usuario));
+
+        // En la grilla sale con mes null y en el resumen del borrador va al final.
+        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2026, "CIVIL");
+        assertEquals(2, cronograma.citas().stream().filter(c -> c.mes() == null).count());
+        List<ResumenBorradorResponse.Cambio> cambiosUno = cronogramaUseCase.resumenBorrador(2026).porEstacion().stream()
+                .filter(e -> e.estacionId().equals(estacionUno.getId())).findFirst().orElseThrow().cambios();
+        assertEquals(java.util.Arrays.asList(10, null), cambiosUno.stream().map(ResumenBorradorResponse.Cambio::mes).toList());
+    }
+
+    @Test
+    void sinMes_elMovilViejoNoLaRecibe_yQuienLaPideLaVeConPlazoAl31DeDiciembre() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        ProgramacionEntity octubre = programar(estacionUno, actividadUno, 2026, 10);
+        entityManager.flush();
+        entityManager.clear();
+
+        // Lo que piden los móviles instalados: nunca una cita con mes null.
+        assertEquals(List.of(octubre.getId()), indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL")
+                .stream().map(CumplimientoResponse::programacionId).toList());
+        assertTrue(indicadoresUseCase.cumplimientoPorMes(2026, null, "CIVIL").isEmpty());
+
+        List<CumplimientoResponse> todas = indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL", true);
+        CumplimientoResponse laSinMes = todas.stream().filter(c -> c.programacionId().equals(sinMes.getId())).findFirst().orElseThrow();
+        assertNull(laSinMes.mes());
+        assertEquals(LocalDate.of(2026, 12, 31), laSinMes.plazo());
+        assertEquals(LocalDate.of(2026, 10, 31), todas.stream().filter(c -> c.programacionId().equals(octubre.getId()))
+                .findFirst().orElseThrow().plazo());
+        assertEquals(List.of(sinMes.getId()), indicadoresUseCase.cumplimientoPorMes(2026, null, "CIVIL", true).stream()
+                .map(CumplimientoResponse::programacionId).toList());
+    }
+
+    @Test
+    void sinMes_hecha_noCuentaEnElAvance_peroLaVisitaSiQuedaEnlazada() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        programar(estacionUno, actividadUno, 2026, 3); // marzo, cerrada y sin hacer
+        EjecucionResponse visita = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2026, 9, 10), 9, 2, estacionUno.getId(), "CIVIL", "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), sinMes.getId(), null, "CONFORME", "Hecho cuando se pudo.", null,
+                UUID.randomUUID()), usuario);
+        assertEquals(sinMes.getId(), visita.programacionId());
+        entityManager.flush();
+        entityManager.clear();
+
+        IndicadorEstacionResponse fila = filaDe(indicadoresUseCase.indicadoresPorEstacion(2026, "CIVIL"), estacionUno);
+        assertEquals(1, fila.programado(), "solo marzo");
+        assertEquals(0, fila.cumple());
+        assertEquals(0.0, fila.porcentajeCumplimiento().doubleValue(), "la sin mes hecha no sube el %");
+        assertEquals(1, filaDe(indicadoresUseCase.resumenPorActividad("CIVIL", 2026), actividadUno).programadoAnual());
+
+        // Pero la cita sí quedó cumplida para quien la consulta.
+        assertTrue(indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL", true).stream()
+                .filter(c -> c.programacionId().equals(sinMes.getId())).findFirst().orElseThrow().cumple());
+    }
+
+    @Test
+    void sinMes_seQuitaHastaQueTermineSuAnio_yLaVisitaAUnaRetiradaVaALaVigente() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        cronogramaUseCase.quitar(sinMes.getId(), usuario); // septiembre: su plazo (31/12) sigue abierto
+        assertTrue(recargar(sinMes).getPendienteRetiro());
+
+        ProgramacionEntity delAnioPasado = programarSinMes(estacionDos, actividadUno, 2025);
+        conStatus(409, () -> cronogramaUseCase.quitar(delAnioPasado.getId(), usuario));
+
+        // Una visita hecha sin señal a una sin mes que se retiró se enlaza a la sin mes vigente igual.
+        ProgramacionEntity retirada = programarEnEstado(estacionTres, actividadUno, 2026, 1, ProgramacionEntity.RETIRADA);
+        retirada.setMes(null);
+        programacionRepository.save(retirada);
+        ProgramacionEntity vigente = programarSinMes(estacionTres, actividadUno, 2026);
+        EjecucionResponse visita = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2026, 9, 10), 9, 2, estacionTres.getId(), "CIVIL", "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), retirada.getId(), null, "CONFORME", "Hecho.", null, UUID.randomUUID()), usuario);
+        assertEquals(vigente.getId(), visita.programacionId());
+    }
+
+    @Test
+    void sinMes_copiarElAnioTambienLasCopia_sinRepetirlas() {
+        programarSinMes(estacionUno, actividadUno, 2026);
+        programar(estacionUno, actividadUno, 2026, 11);
+        programarSinMes(estacionDos, actividadUno, 2026);
+        // Ya está en el borrador de 2027: no se repite.
+        cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(), List.of(estacionDos.getId()),
+                null, true), usuario);
+
+        AsignacionResultado r = cronogramaUseCase.copiarAnio(new CopiarAnioRequest(2026, 2027), usuario);
+        assertEquals(2, r.creadas(), "la sin mes y noviembre de la estación uno");
+        assertEquals(1, r.omitidasDuplicadas());
+        assertEquals(0, r.omitidasMesCerrado(), "en 2027 nada está cerrado");
+
+        List<ProgramacionEntity> borrador = programacionRepository.findByAnioAndStatusTrueAndEstado(2027, ProgramacionEntity.BORRADOR);
+        assertEquals(java.util.Arrays.asList(11, null), borrador.stream()
+                .filter(c -> c.getEstacion().getId().equals(estacionUno.getId()))
+                .map(ProgramacionEntity::getMes).sorted(java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())).toList());
+        assertEquals(1, borrador.stream().filter(c -> c.getEstacion().getId().equals(estacionDos.getId())).count());
     }
 }

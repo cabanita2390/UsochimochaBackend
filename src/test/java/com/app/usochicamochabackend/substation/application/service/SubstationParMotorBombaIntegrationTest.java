@@ -46,6 +46,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,8 +133,16 @@ class SubstationParMotorBombaIntegrationTest {
 
     private EjecucionRequest visita(List<ElementoMarcadoRequest> marcas, List<ElementoOtroRequest> otros,
             List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturas) {
-        LocalDate fecha = LocalDate.of(2026, 3, 22);
-        return new EjecucionRequest(fecha, 3, 4, ayalas.getId(), "ELECTROMECANICO", "PREVENTIVO", "MANTENIMIENTO",
+        return visitaEl(LocalDate.of(2026, 3, 22), marcas, otros, repuestos, lecturas);
+    }
+
+    private EjecucionRequest visitaEl(LocalDate fecha, List<ElementoMarcadoRequest> marcas) {
+        return visitaEl(fecha, marcas, null, null, null);
+    }
+
+    private EjecucionRequest visitaEl(LocalDate fecha, List<ElementoMarcadoRequest> marcas, List<ElementoOtroRequest> otros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturas) {
+        return new EjecucionRequest(fecha, fecha.getMonthValue(), 4, ayalas.getId(), "ELECTROMECANICO", "PREVENTIVO", "MANTENIMIENTO",
                 inspeccion.getId(), null, null, "CONFORME", "Mantenimiento de la línea", null, UUID.randomUUID(), null,
                 List.of(par.id()), null, null, null, marcas, otros, repuestos, lecturas, null, null, null);
     }
@@ -249,5 +258,21 @@ class SubstationParMotorBombaIntegrationTest {
         var selloEnLaBomba = hojaVidaUseCase.hojaVidaEquipo(bomba1.id(), "ELECTROMECANICO", 2026).elementos().stream()
                 .filter(e -> e.nombre().equals("Sello mecánico")).findFirst().orElseThrow();
         assertEquals("Estado: Malo", selloEnLaBomba.historia().get(0).nota());
+        assertEquals("MALO", selloEnLaBomba.estado());
+    }
+
+    @Test
+    void elEstadoDelElementoEsElDeLaUltimaVisitaQueLoDijo() {
+        ejecucionUseCase.registrarEjecucion(visita(List.of(enLinea(sello, linea1, "MALO")), null, null, null), usuario);
+        ejecucionUseCase.registrarEjecucion(visitaEl(LocalDate.of(2026, 5, 10), List.of(enLinea(sello, linea1, "BUENO"))), usuario);
+        // Una visita más nueva sin estado (un celular sin actualizar) no lo borra.
+        ejecucionUseCase.registrarEjecucion(visitaEl(LocalDate.of(2026, 6, 2), List.of(enLinea(sello, linea1, null))), usuario);
+        entityManager.flush();
+        entityManager.clear();
+
+        var elementos = hojaVidaUseCase.hojaVidaEquipo(bomba1.id(), "ELECTROMECANICO", 2026).elementos();
+        assertEquals("BUENO", elementos.stream().filter(e -> e.nombre().equals("Sello mecánico")).findFirst().orElseThrow().estado());
+        assertNull(elementos.stream().filter(e -> e.nombre().equals("Alineación")).findFirst().orElseThrow().estado(),
+                "Nunca se marcó: sin estado");
     }
 }

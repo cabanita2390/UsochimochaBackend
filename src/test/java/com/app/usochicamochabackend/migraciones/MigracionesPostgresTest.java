@@ -45,6 +45,8 @@ class MigracionesPostgresTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository ejecucionRepository;
     @Autowired private jakarta.persistence.EntityManager entityManager;
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationIndicadoresUseCase indicadoresUseCase;
+    @Autowired private com.app.usochicamochabackend.substation.infrastructure.repository.ProgramacionRepository programacionRepository;
 
     @Test
     void todasLasMigracionesCorrenYQuedaLaUltima() {
@@ -148,5 +150,48 @@ class MigracionesPostgresTest {
             assertEquals(ClaveNombre.de(nombre), jdbc.queryForObject("SELECT mant_clave_nombre(?)", String.class, nombre),
                     "«" + nombre + "»");
         }
+    }
+
+    /** V62: la cita sin mes es única como las demás, sale en la lista de citas y no en el avance. */
+    @Test
+    void laCitaSinMesNoSeRepiteYNoCuentaEnElAvance() {
+        Long disciplina = jdbc.queryForObject(
+                "INSERT INTO mant_disciplina (codigo, nombre, sigla) VALUES ('PRUEBA_V62', 'Prueba', 'S') RETURNING id", Long.class);
+        Long estacion = jdbc.queryForObject("INSERT INTO mant_estacion (nombre, tipo, frecuencia_base) "
+                + "VALUES ('Prueba V62', 'BOMBEO', 'TRIMESTRAL') RETURNING id", Long.class);
+        Long actividad = jdbc.queryForObject(
+                "INSERT INTO mant_actividad (nombre, disciplina_id) VALUES ('Limpieza de rejillas', ?) RETURNING id", Long.class, disciplina);
+        String insertar = "INSERT INTO mant_programacion (anio, mes, estacion_id, actividad_id) VALUES (2031, ?, ?, ?) RETURNING id";
+        Long sinMes = jdbc.queryForObject(insertar, Long.class, null, estacion, actividad);
+        jdbc.queryForObject(insertar, Long.class, 4, estacion, actividad);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.queryForObject(insertar, Long.class, null, estacion, actividad), "dos sin mes iguales");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update("INSERT INTO mant_programacion (anio, mes, estacion_id, actividad_id) VALUES (2031, 0, ?, ?)",
+                        estacion, actividad), "el mes 0 no existe");
+        // Retirada, deja volver a programarla.
+        jdbc.update("UPDATE mant_programacion SET estado = 'RETIRADA' WHERE id = ?", sinMes);
+        Long otraVez = jdbc.queryForObject(insertar, Long.class, null, estacion, actividad);
+
+        // La lista de citas la trae con mes NULL; los totales de las vistas, no.
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM v_mant_cumplimiento WHERE estacion_id = ?", Integer.class, estacion));
+        assertEquals(1, jdbc.queryForObject("SELECT programado FROM v_mant_indicadores_estacion WHERE estacion_id = ?",
+                Integer.class, estacion));
+        assertEquals(1, jdbc.queryForObject("SELECT programado_anual FROM v_mant_resumen_actividad WHERE actividad_id = ?",
+                Integer.class, actividad));
+
+        // Lo mismo desde Java, sobre la base real.
+        assertEquals(1, indicadoresUseCase.cumplimientoPorEstacion(estacion, 2031, "PRUEBA_V62").size());
+        assertEquals(java.util.Arrays.asList(4, null), indicadoresUseCase.cumplimientoPorEstacion(estacion, 2031, "PRUEBA_V62", true)
+                .stream().map(c -> c.mes()).toList());
+        assertEquals(1, indicadoresUseCase.indicadoresPorEstacion(2031, "PRUEBA_V62").stream()
+                .filter(f -> f.estacionId().equals(estacion)).findFirst().orElseThrow().programado());
+        assertTrue(programacionRepository.existsByAnioAndMesAndEstacion_IdAndActividad_IdAndStatusTrueAndEstadoNot(
+                2031, null, estacion, actividad, "RETIRADA"), "el mes null se busca como IS NULL");
+        assertEquals(otraVez, programacionRepository.findFirstByAnioAndMesAndEstacion_IdAndActividad_IdAndStatusTrueAndEstadoNot(
+                2031, null, estacion, actividad, "RETIRADA").orElseThrow().getId());
+        assertEquals(java.util.Arrays.asList(4, null), programacionRepository.citasDelCronograma(2031).stream()
+                .filter(f -> f[2].equals(estacion)).map(f -> f[1] == null ? null : ((Number) f[1]).intValue()).toList(),
+                "en la grilla la sin mes va al final");
     }
 }
