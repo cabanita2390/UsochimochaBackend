@@ -61,7 +61,7 @@ class SubstationTiposEquipoIntegrationTest {
                 .username("admin.tipos").fullName("Administrador").email("tipos@example.com")
                 .role("ADMIN").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
-        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO").nombre("Electromecánico")
+        disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO").nombre("Electromecánico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).usaEquipos(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());

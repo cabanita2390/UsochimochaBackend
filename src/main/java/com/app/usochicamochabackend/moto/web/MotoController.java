@@ -217,15 +217,22 @@ public class MotoController {
     @Operation(summary = "Obtener imagen de documento", description = "Retorna el flujo de bytes de la imagen del documento")
     public ResponseEntity<Resource> getDocumentoImagen(@PathVariable String fileName) {
         try {
-            Path path = Paths.get("uploads/documents").resolve(fileName);
+            // H-21: la ruta se normaliza y tiene que quedar dentro de uploads/documents.
+            Path base = Paths.get("uploads/documents").toAbsolutePath().normalize();
+            Path path = base.resolve(fileName).normalize();
+            if (!path.startsWith(base)) {
+                log.warn("Ruta de documento fuera de uploads/documents rechazada: {}", fileName);
+                return ResponseEntity.notFound().build();
+            }
             Resource resource = new UrlResource(path.toUri());
-            if (resource.exists() || resource.isReadable()) {
+            if (resource.exists() && resource.isReadable()) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.IMAGE_JPEG)
+                        .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "private, max-age=86400")
                         .body(resource);
             }
         } catch (Exception e) {
-            // Log error
+            log.warn("No se pudo servir el documento {}", fileName, e);
         }
         return ResponseEntity.notFound().build();
     }
@@ -252,7 +259,15 @@ public class MotoController {
         // 1. Valida que el vehículo existe (lanza IllegalArgumentException si no existe)
         // 2. Guarda el registro de cambio de aceite
         // 3. Actualiza kilometraje y fecha de último reporte
-        vehicleOilChangeService.registerChange(request);
+        try {
+            vehicleOilChangeService.registerChange(request);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Dos envíos simultáneos del mismo cambio (reintento del móvil): ya quedó registrado.
+            if (!vehicleOilChangeService.yaRegistrado(
+                    com.app.usochicamochabackend.update.application.service.ReintentoMovil.uuidCliente(request.uuidCliente()))) {
+                throw e;
+            }
+        }
 
         log.info("✅ Cambio de aceite registrado para moto: {}", placa);
         return ResponseEntity.status(HttpStatus.CREATED).body(1L);

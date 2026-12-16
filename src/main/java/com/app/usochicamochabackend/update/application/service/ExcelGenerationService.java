@@ -317,6 +317,7 @@ public class ExcelGenerationService {
                 revision("SOAT", VehicleInspectionReportDTO::checkSoat),
                 revision("Tecnomecánica", VehicleInspectionReportDTO::checkTecno),
                 revision("Extintor", VehicleInspectionReportDTO::checkExtintor),
+                revision("Licencia", VehicleInspectionReportDTO::checkLicencia),
                 siNoCol("Botiquín", VehicleInspectionReportDTO::tieneBotiquin),
                 siNoCol("Señalización", VehicleInspectionReportDTO::tieneSeñalizacion),
                 siNoCol("Líneas de emergencia", VehicleInspectionReportDTO::tieneLineasEmergencia),

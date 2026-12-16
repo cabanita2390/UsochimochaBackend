@@ -113,14 +113,14 @@ class SubstationElectricoIntegrationTest {
                 .build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico").conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).build());
-        civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").nombre("Eléctrico").conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).build());
+        civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").build());
 
         estacionUno = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Estación Eléctrica Uno").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
         estacionDos = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Estación Eléctrica Dos").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
-        inspeccionGeneral = actividadRepository.save(ActividadEntity.builder()
+        inspeccionGeneral = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Inspección eléctrica general de prueba").disciplina(electrico)
                 .capturaMovilHabilitada(true).status(true).build());
 
@@ -257,7 +257,7 @@ class SubstationElectricoIntegrationTest {
 
     @Test
     void electromecanico_tampocoAceptaOtro() {
-        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO").build());
+        disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO").build());
         EjecucionRequest otro = new EjecucionRequest(LocalDate.of(2026, 9, 7), 9, 2, estacionUno.getId(),
                 "ELECTROMECANICO", "CORRECTIVO", "OTRO", null, null, "OTRO", "CONFORME",
                 "Cambio de sello", "Algo no catalogado", UUID.randomUUID());
@@ -291,7 +291,7 @@ class SubstationElectricoIntegrationTest {
 
     @Test
     void registrarDesdeElMovilConUnaActividadDeOtraDisciplina_seGuardaComoNoProgramada() {
-        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Pintura de prueba").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         EjecucionRequest base = visita(estacionUno, "MANTENIMIENTO", null, null, null, null);
         EjecucionRequest conPintura = new EjecucionRequest(base.fecha(), base.mesEjecucion(), base.semanaEjecucion(),
@@ -309,7 +309,7 @@ class SubstationElectricoIntegrationTest {
 
     @Test
     void editarConUnaActividadDeOtraDisciplina_esUn400() {
-        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity pintura = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Pintura de prueba").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(
                 visita(estacionUno, "INSPECCION", null, null, null, null), usuario);

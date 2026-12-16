@@ -99,13 +99,13 @@ class SubstationOrdenIntegrationTest {
         operario = new UserPrincipal(operarioEntity.getId(), operarioEntity.getUsername());
         supervisor = new UserPrincipal(sup.getId(), sup.getUsername());
 
-        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").build());
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
         estacion = estacionRepository.save(EstacionEntity.builder().nombre("Estación OT").tipo("BOMBEO")
                 .frecuenciaBase("TRIMESTRAL").status(true).build());
-        correccion = actividadRepository.save(ActividadEntity.builder().nombre("Corrección hallazgos civiles")
+        correccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Corrección hallazgos civiles")
                 .disciplina(civil).capturaMovilHabilitada(true).status(true).build());
-        electrica = actividadRepository.save(ActividadEntity.builder().nombre("Termografía")
+        electrica = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Termografía")
                 .disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
     }
 
@@ -205,6 +205,26 @@ class SubstationOrdenIntegrationTest {
         // Sin cambios reales no se agrega nada.
         ordenUseCase.editar(orden.id(), new EditarOrdenRequest("ALTA", null, null, null, null, null), supervisor);
         assertThat(ordenUseCase.detalle(orden.id()).eventos()).hasSize(2);
+    }
+
+    @Test
+    void editar_conVersionViejaResponde409() {
+        // S-03: dos supervisores editan la misma orden; el segundo no pisa lo del primero.
+        OrdenResumenResponse orden = ordenUseCase.crear(pedido(visita("CON_HALLAZGOS").id()), supervisor);
+        assertThat(orden.version()).isZero();
+
+        OrdenResumenResponse primera = ordenUseCase.editar(orden.id(),
+                new EditarOrdenRequest(null, HOY.plusDays(20), null, null, null, null, null, 0), supervisor);
+        assertThat(primera.version()).isEqualTo(1);
+
+        var e = assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> ordenUseCase.editar(orden.id(),
+                new EditarOrdenRequest(null, HOY.plusDays(30), null, null, null, null, null, 0), supervisor));
+        assertThat(e.getStatusCode().value()).isEqualTo(409);
+        assertThat(e.getReason()).contains("Otra persona cambió la orden");
+        assertThat(ordenUseCase.detalle(orden.id()).orden().fechaLimite()).isEqualTo(HOY.plusDays(20));
+
+        assertThat(ordenUseCase.editar(orden.id(),
+                new EditarOrdenRequest(null, HOY.plusDays(30), null, null, null, null, null, 1), supervisor).version()).isEqualTo(2);
     }
 
     @Test

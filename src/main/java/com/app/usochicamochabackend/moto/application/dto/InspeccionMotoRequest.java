@@ -47,10 +47,18 @@ public record InspeccionMotoRequest(
         // Identificador de la inspección en el teléfono: un reintento con el mismo valor devuelve la ya
         // registrada en vez de crear otra. Opcional (versiones viejas del móvil no lo envían).
         @Schema(description = "UUID de la inspección en el móvil; reenviarla con el mismo valor no la duplica", example = "1b4e28ba-2fa1-11d2-883f-0016d3cca427")
-        String uuidCliente) {
+        String uuidCliente,
+
+        @Schema(description = "Estado de la licencia del conductor (Vigente / Próximo a Vencer / Vencido)", example = "Vigente")
+        String checkLicencia) {
+
+    /** Sin licencia: clientes que no la envían. */
+    public InspeccionMotoRequest(Integer idVehiculo, Integer kilometrajeReportado, String estadoVehiculo, String observacionesFinales, String checkSoat, String checkTecno, String checkExtintor, String checkNivelAceite, String checkEstadoLlantas, String checkEstadoLuces, Integer idUbicacion, List<LecturaPresionLlantaRequest> presionesLlantas, String uuidCliente) {
+        this(idVehiculo, kilometrajeReportado, estadoVehiculo, observacionesFinales, checkSoat, checkTecno, checkExtintor, checkNivelAceite, checkEstadoLlantas, checkEstadoLuces, idUbicacion, presionesLlantas, uuidCliente, null);
+    }
 
     /** Sin uuidCliente: clientes anteriores a V52. */
     public InspeccionMotoRequest(Integer idVehiculo, Integer kilometrajeReportado, String estadoVehiculo, String observacionesFinales, String checkSoat, String checkTecno, String checkExtintor, String checkNivelAceite, String checkEstadoLlantas, String checkEstadoLuces, Integer idUbicacion, List<LecturaPresionLlantaRequest> presionesLlantas) {
-        this(idVehiculo, kilometrajeReportado, estadoVehiculo, observacionesFinales, checkSoat, checkTecno, checkExtintor, checkNivelAceite, checkEstadoLlantas, checkEstadoLuces, idUbicacion, presionesLlantas, null);
+        this(idVehiculo, kilometrajeReportado, estadoVehiculo, observacionesFinales, checkSoat, checkTecno, checkExtintor, checkNivelAceite, checkEstadoLlantas, checkEstadoLuces, idUbicacion, presionesLlantas, null, null);
     }
 }

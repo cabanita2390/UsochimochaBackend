@@ -24,6 +24,9 @@ class UbicacionServiceTest {
     @Mock
     private UbicacionRepository ubicacionRepository;
 
+    @Mock
+    private com.app.usochicamochabackend.actions.application.port.SaveActionUseCase saveActionUseCase;
+
     @InjectMocks
     private UbicacionService ubicacionService;
 
@@ -31,7 +34,7 @@ class UbicacionServiceTest {
     @DisplayName("findAll: retorna lista mapeada")
     void findAll_RetornaLista() {
         UbicacionEntity entity = UbicacionEntity.builder().id(1).nombreUbicacion("Bodega Central").activo(true).build();
-        when(ubicacionRepository.findAll()).thenReturn(List.of(entity));
+        when(ubicacionRepository.findByStatusTrue()).thenReturn(List.of(entity));
 
         List<CatalogDTO> result = ubicacionService.findAll();
 
@@ -43,7 +46,7 @@ class UbicacionServiceTest {
     @DisplayName("create: nombre válido → guarda y retorna DTO")
     void create_NombreValido_Guarda() {
         UbicacionEntity saved = UbicacionEntity.builder().id(3).nombreUbicacion("Predio Norte").activo(true).build();
-        when(ubicacionRepository.existsByNombreUbicacionIgnoreCase(anyString())).thenReturn(false);
+        when(ubicacionRepository.findFirstByNombreUbicacionIgnoreCase(anyString())).thenReturn(Optional.empty());
         when(ubicacionRepository.save(any())).thenReturn(saved);
 
         CatalogDTO result = ubicacionService.create(new CatalogDTO(null, "predio norte", true));
@@ -63,7 +66,8 @@ class UbicacionServiceTest {
     @Test
     @DisplayName("create: nombre duplicado → lanza 409")
     void create_NombreDuplicado_LanzaConflict() {
-        when(ubicacionRepository.existsByNombreUbicacionIgnoreCase(anyString())).thenReturn(true);
+        when(ubicacionRepository.findFirstByNombreUbicacionIgnoreCase(anyString()))
+                .thenReturn(Optional.of(UbicacionEntity.builder().id(8).nombreUbicacion("X").activo(true).status(true).build()));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> ubicacionService.create(new CatalogDTO(null, "Bodega", true)));
@@ -76,7 +80,7 @@ class UbicacionServiceTest {
         UbicacionEntity existing = UbicacionEntity.builder().id(2).nombreUbicacion("Vieja").activo(true).build();
         UbicacionEntity saved = UbicacionEntity.builder().id(2).nombreUbicacion("Nueva").activo(true).build();
 
-        when(ubicacionRepository.findById(2)).thenReturn(Optional.of(existing));
+        when(ubicacionRepository.findByIdAndStatusTrue(2)).thenReturn(Optional.of(existing));
         when(ubicacionRepository.existsByNombreUbicacionIgnoreCaseAndIdNot(anyString(), eq(2))).thenReturn(false);
         when(ubicacionRepository.save(any())).thenReturn(saved);
 
@@ -87,14 +91,20 @@ class UbicacionServiceTest {
     @Test
     @DisplayName("update: id no existe → lanza excepción")
     void update_IdNoExiste_LanzaExcepcion() {
-        when(ubicacionRepository.findById(99)).thenReturn(Optional.empty());
+        when(ubicacionRepository.findByIdAndStatusTrue(99)).thenReturn(Optional.empty());
         assertThrows(Exception.class, () -> ubicacionService.update(99, new CatalogDTO(null, "x", true)));
     }
 
     @Test
-    @DisplayName("delete: delega al repositorio")
-    void delete_LlamaDeleteById() {
+    @DisplayName("delete: borrado lógico, nunca DELETE")
+    void delete_BorradoLogico() {
+        UbicacionEntity u = UbicacionEntity.builder().id(5).nombreUbicacion("Predio").activo(true).status(true).build();
+        when(ubicacionRepository.findByIdAndStatusTrue(5)).thenReturn(Optional.of(u));
+
         ubicacionService.delete(5);
-        verify(ubicacionRepository).deleteById(5);
+
+        assertFalse(u.getStatus());
+        verify(ubicacionRepository, never()).deleteById(any());
+        verify(saveActionUseCase).save(contains("Predio"));
     }
 }

@@ -49,7 +49,14 @@ public class InspectionController {
             @ApiResponse(responseCode = "500", description = "Internal server error")
     })
     public ResponseEntity<InspectionFormResponse> createInspection(@RequestBody InspectionFormRequest request) throws URISyntaxException {
-        InspectionFormResponse saved = createInspectionOnlyDataUseCase.createInspectionOnlyData(request);
+        InspectionFormResponse saved;
+        try {
+            saved = createInspectionOnlyDataUseCase.createInspectionOnlyData(request);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // La misma inspección enviada dos veces a la vez: la segunda choca con el índice único de uuid
+            // (V52). Se responde con la que quedó guardada; un error haría que el móvil la reintentara.
+            saved = createInspectionOnlyDataUseCase.registradaConUuid(request.UUID()).orElseThrow(() -> e);
+        }
 
         return ResponseEntity
                 .created(new URI("/api/v1/inspection/" + saved.id()))

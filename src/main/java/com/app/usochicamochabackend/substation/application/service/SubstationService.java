@@ -67,6 +67,13 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class SubstationService implements SubstationCatalogUseCase, SubstationEjecucionUseCase {
 
+    /**
+     * Días hacia el futuro que se aceptan en la fecha de una visita (S-01). 1 = holgura de zona
+     * horaria. Solo el perfil de pruebas lo amplía: sus tests simulan años venideros.
+     */
+    @org.springframework.beans.factory.annotation.Value("${app.subestaciones.dias-futuros-visita:1}")
+    private int diasFuturosVisita = 1;
+
     private final EstacionRepository estacionRepository;
     private final ActividadRepository actividadRepository;
     private final DisciplinaRepository disciplinaRepository;
@@ -144,6 +151,12 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         // La corrección de un hallazgo (orden de trabajo) no es una cita: con orden no se toca el cronograma.
         OrdenTrabajoEntity orden = ordenDeLaVisita(request.ordenId(), estacion, disciplina);
+        // S-02: lo que no se registra desde el celular tampoco se acepta por la API del operario.
+        // Una orden de trabajo sí: la asignó un supervisor, aunque su actividad sea de un solo uso.
+        if (orden == null && !Boolean.TRUE.equals(disciplina.getCapturaMovil())) {
+            throw new BadRequestException("La disciplina " + disciplina.getNombre()
+                    + " no se registra desde el celular.");
+        }
 
         ActividadEntity actividad = null;
         ProgramacionEntity programacion = null;
@@ -152,6 +165,10 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         if (request.actividadId() != null) {
             actividad = actividadRepository.findById(request.actividadId())
                     .orElseThrow(() -> new ResourceNotFoundException("Actividad no encontrada: id=" + request.actividadId()));
+            if (orden == null && !Boolean.TRUE.equals(actividad.getCapturaMovilHabilitada())) {
+                throw new BadRequestException("La actividad «" + actividad.getNombre()
+                        + "» no se registra desde el celular.");
+            }
             // Una actividad de otra disciplina descuadra los indicadores por disciplina. Rechazarla
             // dejaría al móvil reintentando para siempre (catálogo viejo, sin señal): la visita se
             // guarda como un trabajo no programado, con el nombre de la actividad como descripción.
@@ -552,13 +569,17 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         requerido(fecha, "fecha");
         requerido(mes, "mesEjecucion");
         requerido(semana, "semanaEjecucion");
-        // El móvil ya no deja elegir fechas futuras; aquí solo se frenan años absurdos (2099).
-        // No se exige "hasta hoy": los tests de integración simulan años futuros con registros
-        // en 2030 (reloj fijo en 2026), y un tope corto los invalidaría.
-        LocalDate fechaMaxima = LocalDate.of(calendario.anioActual() + AÑOS_FUTUROS_PERMITIDOS, 12, 31);
-        if (fecha.isBefore(FECHA_MINIMA) || fecha.isAfter(fechaMaxima)) {
-            throw new BadRequestException("fecha fuera de rango: " + fecha
-                    + " (debe estar entre " + FECHA_MINIMA + " y " + fechaMaxima + ").");
+        // Una visita no puede ser de una fecha futura (S-01): un celular con la hora adelantada o un
+        // error al digitar entraba en los indicadores. Un día de holgura por la zona horaria.
+        // El mes/semana de ejecución sí puede diferir de la fecha: el móvil deja asignar la visita
+        // a otro periodo a propósito (periodoAjustadoManualmente).
+        LocalDate fechaMaxima = calendario.hoy().plusDays(diasFuturosVisita);
+        if (fecha.isBefore(FECHA_MINIMA)) {
+            throw new BadRequestException("fecha fuera de rango: " + fecha + " (debe ser desde " + FECHA_MINIMA + ").");
+        }
+        if (fecha.isAfter(fechaMaxima)) {
+            throw new BadRequestException("La fecha de la visita (" + fecha.format(DD_MM)
+                    + ") es futura. Revise la fecha y la hora del celular.");
         }
         if (mes < 1 || mes > 12) {
             throw new BadRequestException("mesEjecucion debe estar entre 1 y 12: " + mes);
@@ -620,8 +641,13 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
 
         validarPeriodo(request.fecha(), request.mesEjecucion(), request.semanaEjecucion());
         validarLargo(request.motivoEdicion(), "motivoEdicion");
-        EjecucionEntity entity = ejecucionRepository.findById(id)
+        EjecucionEntity entity = ejecucionRepository.findByIdParaEditar(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ejecución no encontrada: id=" + id));
+        // S-03: si otra persona la editó después de que se abrió el formulario, no se pisan sus cambios.
+        if (request.version() != null && !request.version().equals(entity.getVersion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Otra persona cambió esta visita mientras "
+                    + "la editabas. Recarga para ver la versión nueva y vuelve a aplicar tus cambios.");
+        }
 
         // Un registro que viene de una cita del cronograma o de una orden de trabajo conserva su actividad.
         Long actividadActualId = entity.getActividad() != null ? entity.getActividad().getId() : null;
@@ -747,6 +773,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         if (cambios.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La edición no modifica ningún campo");
         }
+        entity.subirVersion();
         ejecucionRepository.save(entity);
 
         UserEntity usuarioEntity = userRepositoryJpa.getUserEntityById(usuario.id());
@@ -790,7 +817,11 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .hashSha256(stored.hashSha256())
                 .build();
 
-        return EvidenciaResponse.fromEntity(evidenciaRepository.save(entity));
+        EvidenciaEntity guardada = evidenciaRepository.save(entity);
+        // S-05/H-26: la foto también queda en la auditoría (el usuario sale de la sesión).
+        saveActionUseCase.save("Se agregó una foto a la ejecución #" + ejecucionId
+                + " en la estación " + ejecucion.getEstacion().getNombre());
+        return EvidenciaResponse.fromEntity(guardada);
     }
 
     @Override

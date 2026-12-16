@@ -45,8 +45,25 @@ public record EjecucionEditRequest(
         @Schema(description = "Cita vencida: texto de «Otro motivo» (máx. 300). Ver motivoRetrasoId.")
         String motivoRetrasoDetalle,
         @Schema(description = "«¿Otro componente crítico?» (máx. 200, V61). null = no se cambia; vacío = se quita")
-        String criticoOtro
+        String criticoOtro,
+        @Schema(description = "Versión de la visita que se leyó (V66). Si otra persona la editó después, 409. "
+                + "null = no se comprueba (clientes anteriores)", example = "3")
+        Integer version
 ) {
+    /** Sin versión (clientes anteriores a V66): no se comprueba. */
+    public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
+            String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,
+            String resultado, String observaciones, String descripcionLibre, String motivoEdicion,
+            List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro, String elementoOtro,
+            List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturasHoras,
+            Long motivoRetrasoId, String motivoRetrasoDetalle, String criticoOtro) {
+        this(fecha, mesEjecucion, semanaEjecucion, tipoMantenimiento, tipoActividad, actividadId,
+                motivoNoCatalogado, resultado, observaciones, descripcionLibre, motivoEdicion,
+                conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados, elementosOtros,
+                repuestos, lecturasHoras, motivoRetrasoId, motivoRetrasoDetalle, criticoOtro, null);
+    }
+
     /** Sin crítico escrito (clientes anteriores a V61): no lo cambia. */
     public EjecucionEditRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion,
             String tipoMantenimiento, String tipoActividad, Long actividadId, String motivoNoCatalogado,
@@ -58,7 +75,7 @@ public record EjecucionEditRequest(
         this(fecha, mesEjecucion, semanaEjecucion, tipoMantenimiento, tipoActividad, actividadId,
                 motivoNoCatalogado, resultado, observaciones, descripcionLibre, motivoEdicion,
                 conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados, elementosOtros,
-                repuestos, lecturasHoras, motivoRetrasoId, motivoRetrasoDetalle, null);
+                repuestos, lecturasHoras, motivoRetrasoId, motivoRetrasoDetalle, null, null);
     }
 
     /** Sin motivo de retraso (clientes anteriores a la pregunta de citas vencidas): no lo cambia. */

@@ -7,4 +7,7 @@ import com.app.usochicamochabackend.update.application.dto.PerformChangeMotorOil
 
 public interface PerformHydraulicChangeUseCase {
     PerformChangeHydraulicOilResponse performChangeHydraulicOil(PerformChangeHydraulicOilRequest request);
+
+    /** El cambio hidráulico que el móvil ya envió con este UUID, si existe. */
+    java.util.Optional<PerformChangeHydraulicOilResponse> hidraulicoYaRegistrado(String uuidCliente);
 }

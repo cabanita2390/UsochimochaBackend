@@ -109,7 +109,9 @@ class PreventiveAlertsE2ETest {
     }
 
     private List<com.app.usochicamochabackend.notifications.infrastructure.entity.PreventiveAlertEntity> activeAlertsFor(String assetId) {
-        return alertRepository.findByAssetIdAndEstado(assetId, "ACTIVA");
+        // Las alertas resueltas quedan con status=false (borrado lógico): las vigentes son las de status=true.
+        return alertRepository.findByAssetIdAndEstado(assetId, "ACTIVA").stream()
+                .filter(a -> Boolean.TRUE.equals(a.getStatus())).toList();
     }
 
     /** Alertas de tipo DOCUMENTO únicamente (excluye las informativas VERDE de "primer cambio de aceite"). */

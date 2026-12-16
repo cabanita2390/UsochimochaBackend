@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.notifications.web;
 
+import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.notifications.application.PreventiveAlertCalculationService;
 import com.app.usochicamochabackend.notifications.application.dto.PreventiveAlertDTO;
 import com.app.usochicamochabackend.notifications.infrastructure.repository.PreventiveAlertRepository;
@@ -23,6 +24,7 @@ public class AlertsController {
     private final PreventiveAlertRepository alertRepository;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
     private final OilChangeRepository oilChangeRepository;
+    private final SaveActionUseCase saveActionUseCase;
 
     /**
      * GET /api/v1/alerts - Obtener alertas preventivas con paginación y filtros
@@ -70,6 +72,7 @@ public class AlertsController {
         log.debug("📋 Obteniendo alerta con ID: {}", id);
 
         return alertRepository.findById(id)
+                .filter(alert -> Boolean.TRUE.equals(alert.getStatus())) // retirada = no existe para la web
                 .map(alert -> {
                     log.info("✅ Alerta encontrada: {}", alert.getId());
                     return ResponseEntity.ok(PreventiveAlertDTO.fromEntity(alert));
@@ -142,21 +145,25 @@ public class AlertsController {
             var machineAlerts = alertRepository.findByAlertType("OIL_CHANGE_MACHINE", PageRequest.of(0, Integer.MAX_VALUE))
                     .getContent();
 
+            // Borrado lógico (regla del proyecto): status = false, la fila queda.
             long deletedCount = 0;
             for (var alert : machineAlerts) {
-                if (alert.getAssetId() != null && alert.getAssetId().matches("\\d+")) {
-                    alertRepository.delete(alert);
-                    deletedCount++;
+                if (Boolean.TRUE.equals(alert.getStatus())
+                        && alert.getAssetId() != null && alert.getAssetId().matches("\\d+")) {
+                    deletedCount += alertRepository.desactivar(alert.getId());
                 }
             }
 
             log.info("✅ {} alertas antiguas de máquinas eliminadas", deletedCount);
+            if (deletedCount > 0) {
+                saveActionUseCase.save("Limpieza de alertas: " + deletedCount + " alertas antiguas de máquinas retiradas");
+            }
 
             return ResponseEntity.ok(new CleanupResultDTO(true, deletedCount + " alertas eliminadas"));
         } catch (Exception e) {
             log.error("❌ Error limpiando alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CleanupResultDTO(false, "Error: " + e.getMessage())
+                    new CleanupResultDTO(false, "No se pudo limpiar las alertas. Revise el log del servidor.")
             );
         }
     }
@@ -195,7 +202,7 @@ public class AlertsController {
         } catch (Exception e) {
             log.error("❌ Error al refrescar alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CalculationResultDTO(false, "Error: " + e.getMessage(), 0, 0, 0)
+                    new CalculationResultDTO(false, "No se pudo recalcular las alertas. Revise el log del servidor.", 0, 0, 0)
             );
         }
     }
@@ -235,7 +242,7 @@ public class AlertsController {
         } catch (Exception e) {
             log.error("❌ Error durante cálculo manual de alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CalculationResultDTO(false, "Error: " + e.getMessage(), 0, 0, 0)
+                    new CalculationResultDTO(false, "No se pudo recalcular las alertas. Revise el log del servidor.", 0, 0, 0)
             );
         }
     }
@@ -252,8 +259,11 @@ public class AlertsController {
         log.debug("🗑️ Eliminando alerta con ID: {}", id);
 
         try {
-            alertRepository.deleteById(id);
-            log.info("✅ Alerta {} eliminada", id);
+            // Borrado lógico: deja de mostrarse, la fila queda. Sin cambios si no existía o ya estaba retirada.
+            if (alertRepository.desactivar(id) > 0) {
+                saveActionUseCase.save("Alerta preventiva " + id + " descartada");
+                log.info("✅ Alerta {} descartada", id);
+            }
             return ResponseEntity.noContent().build();
         } catch (Exception e) {
             log.error("❌ Error eliminando alerta {}: {}", id, e.getMessage(), e);
@@ -316,7 +326,7 @@ public class AlertsController {
             return ResponseEntity.ok(result.toString());
         } catch (Exception e) {
             log.error("❌ Error en debug: {}", e.getMessage(), e);
-            return ResponseEntity.ok("Error: " + e.getMessage());
+            return ResponseEntity.status(500).body("No se pudo leer los cambios de aceite. Revise el log del servidor.");
         }
     }
 }

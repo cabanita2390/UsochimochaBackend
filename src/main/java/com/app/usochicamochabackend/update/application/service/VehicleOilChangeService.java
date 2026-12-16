@@ -42,6 +42,13 @@ public class VehicleOilChangeService {
     public void registerChange(VehicleOilChangeRequest request) {
         logger.info("Iniciando registro de cambio de aceite para vehículo: {}", request.placa());
 
+        // Reintento del móvil (sin señal, respuesta perdida): el cambio ya está, no se crea otro.
+        String uuidCliente = ReintentoMovil.uuidCliente(request.uuidCliente());
+        if (yaRegistrado(uuidCliente)) {
+            logger.info("Cambio de aceite {} ya registrado; no se crea otro", uuidCliente);
+            return;
+        }
+
         // Validar datos de entrada
         validationService.validateOilChangeRequest(request);
 
@@ -78,6 +85,7 @@ public class VehicleOilChangeService {
                     .kmAtChange(request.kmAtChange())
                     .intervalKm(request.intervalKm())
                     .airFilterChanged(request.airFilterChanged())
+                    .uuidCliente(uuidCliente)
                     .build();
 
             // Guardar cambio de aceite
@@ -112,6 +120,9 @@ public class VehicleOilChangeService {
 
             logger.info("Cambio de aceite registrado exitosamente para: {}", placa);
 
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Dos envíos simultáneos del mismo cambio: el controlador responde con el ya guardado.
+            throw e;
         } catch (VehicleNotFoundException | BrandNotFoundException e) {
             logger.error("Error de validación al registrar cambio de aceite: {}", e.getMessage());
             throw e;
@@ -120,6 +131,12 @@ public class VehicleOilChangeService {
                 request.placa(), e);
             throw new RuntimeException("Error al registrar cambio de aceite: " + e.getMessage(), e);
         }
+    }
+
+    /** ¿El móvil ya envió este cambio de aceite (mismo UUID)? */
+    @Transactional(readOnly = true)
+    public boolean yaRegistrado(String uuidCliente) {
+        return uuidCliente != null && vehicleOilChangeRepository.findByUuidCliente(uuidCliente).isPresent();
     }
 
     public List<VehicleOilChangeHistoryDTO> getHistoryByPlaca(String placa) {

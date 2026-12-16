@@ -158,6 +158,9 @@ class SubstationServiceIntegrationTest {
     @Autowired
     private EntityManager entityManager;
 
+    @Autowired
+    private com.app.usochicamochabackend.actions.infrastructure.repository.ActionRepository actionRepository;
+
     private UserPrincipal usuario;
     private DisciplinaEntity civil;
 
@@ -194,7 +197,7 @@ class SubstationServiceIntegrationTest {
                 .build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
+        civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").build());
 
         estacionUno = crearEstacion("Estación Test Uno");
         estacionDos = crearEstacion("Estación Test Dos");
@@ -256,7 +259,7 @@ class SubstationServiceIntegrationTest {
     }
 
     private ActividadEntity crearActividadCivilCapturable(String nombre) {
-        return actividadRepository.save(ActividadEntity.builder()
+        return actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre(nombre)
                 .disciplina(civil)
                 .capturaMovilHabilitada(true)
@@ -309,14 +312,14 @@ class SubstationServiceIntegrationTest {
     void listarActividadesCapturables_filtraPorDisciplinaYCapturaMovilHabilitada() {
         // Actividad CIVIL pero no capturable, y actividad capturable de otra disciplina:
         // ninguna de las dos debe aparecer en el filtro por CIVIL capturables.
-        actividadRepository.save(ActividadEntity.builder()
+        actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Civil No Capturable")
                 .disciplina(civil)
                 .capturaMovilHabilitada(false)
                 .status(true)
                 .build());
-        DisciplinaEntity otraDisciplina = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity otraDisciplina = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Eléctrica Capturable")
                 .disciplina(otraDisciplina)
                 .capturaMovilHabilitada(true)
@@ -414,6 +417,43 @@ class SubstationServiceIntegrationTest {
     }
 
     @Test
+    void registrarEjecucion_rechazaFechasFuturasConElMargenDeProduccion() {
+        // S-01: un celular con la fecha adelantada metía visitas "del futuro" que contaban en el
+        // avance antes de tiempo. En producción el margen es 1 día (zona horaria); hoy es 15-sep-2026.
+        Object servicio = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(ejecucionUseCase);
+        Object margenAnterior = org.springframework.test.util.ReflectionTestUtils.getField(servicio, "diasFuturosVisita");
+        org.springframework.test.util.ReflectionTestUtils.setField(servicio, "diasFuturosVisita", 1);
+        try {
+            BadRequestException e = assertThrows(BadRequestException.class, () -> ejecucionUseCase
+                    .registrarEjecucion(libre(LocalDate.of(2026, 9, 17), 9, 3, "CONFORME", "obs"), usuario));
+            assertTrue(e.getMessage().contains("es futura"), e.getMessage());
+            assertNotNull(ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 16), 9, 3, "CONFORME", "obs"), usuario));
+            assertNotNull(ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3, "CONFORME", "obs"), usuario));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(servicio, "diasFuturosVisita", margenAnterior);
+        }
+    }
+
+    @Test
+    void registrarEjecucion_rechazaDisciplinasYActividadesQueNoSeRegistranDesdeElCelular() {
+        // S-02: el servidor respeta capturaMovil / capturaMovilHabilitada (antes solo lo filtraba la UI).
+        actividadUno.setCapturaMovilHabilitada(false);
+        actividadRepository.saveAndFlush(actividadUno);
+        EjecucionRequest conActividad = new EjecucionRequest(
+                LocalDate.of(2026, 9, 15), 9, 3, estacionUno.getId(), "CIVIL",
+                "PREVENTIVO", "MANTENIMIENTO", actividadUno.getId(), null, null,
+                "CONFORME", "obs", null, UUID.randomUUID());
+        BadRequestException e = assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.registrarEjecucion(conActividad, usuario));
+        assertTrue(e.getMessage().contains("no se registra desde el celular"), e.getMessage());
+
+        civil.setCapturaMovil(false);
+        disciplinaRepository.saveAndFlush(civil);
+        assertThrows(BadRequestException.class, () -> ejecucionUseCase
+                .registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3, "CONFORME", "obs"), usuario));
+    }
+
+    @Test
     void registrarEjecucion_aceptaTextosLargosDeColasViejasYLimitesDelPeriodo() {
         // Un registro ya encolado con más de 500 caracteres (el móvil no cortaba) no debe quedar
         // rechazado para siempre: el tope del backend es holgado.
@@ -461,6 +501,9 @@ class SubstationServiceIntegrationTest {
 
         EjecucionResponse detalle = ejecucionUseCase.obtenerEjecucion(ejecucion.id());
         assertEquals(1, detalle.evidencias().size());
+        // S-05: la foto queda en la auditoría.
+        assertTrue(actionRepository.findAll().stream().anyMatch(x -> x.getDetails() != null
+                && x.getDetails().contains("Se agregó una foto a la ejecución #" + ejecucion.id())));
         assertFalse(detalle.evidenciaPendiente());
     }
 
@@ -646,6 +689,34 @@ class SubstationServiceIntegrationTest {
         assertEquals(1, editada.ediciones().size());
         assertEquals("Técnico de Prueba", editada.ediciones().get(0).usuario());
         assertTrue(editada.ediciones().get(0).motivo().contains("hallazgos por error"));
+    }
+
+    @Test
+    void editarEjecucion_conVersionViejaResponde409YNoPisaLaOtraEdicion() {
+        // S-03: dos personas abren la misma visita; la segunda en guardar no borra lo de la primera.
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3,
+                "CON_HALLAZGOS", "obs original"), usuario);
+        assertEquals(0, creada.version());
+
+        EjecucionResponse primera = ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la primera", 0), usuario);
+        assertEquals(1, primera.version());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la segunda", 0), usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("Otra persona cambió esta visita"), e.getReason());
+        assertEquals("obs de la primera", ejecucionUseCase.obtenerEjecucion(creada.id()).observaciones());
+
+        // Con la versión al día sí guarda; sin versión (clientes viejos) no se comprueba.
+        assertEquals(2, ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la segunda", 1), usuario).version());
+        assertEquals(3, ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de un cliente viejo", null), usuario).version());
+    }
+
+    private EjecucionEditRequest edicionCon(String observaciones, Integer version) {
+        return new EjecucionEditRequest(LocalDate.of(2026, 9, 15), 9, 3, "PREVENTIVO", "MANTENIMIENTO", null,
+                "NO_PROGRAMADO", "CON_HALLAZGOS", observaciones, "trabajo no catalogado",
+                "Corrección de las observaciones de la visita.", null, null, null, null, null, null, null, null,
+                null, null, null, version);
     }
 
     @Test
@@ -994,8 +1065,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cumplimientoYProgramacion_sinDisciplina_devuelvenTodas_yConDisciplina_filtranComoAntes() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Revisar el alternador").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, actividadUno, 2030, 5);
         programar(estacionUno, alternador, 2030, 5);
@@ -1015,8 +1086,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void indicadores_sinDisciplina_sumanTodas_yConDisciplina_filtranComoAntes() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Arreglar el alternador").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, actividadUno, 2030, 2);
         programar(estacionUno, alternador, 2030, 3);
@@ -1452,8 +1523,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cronograma_filtroDisciplina_soloFiltraCitas_elBorradorSeCuentaCompleto() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity actividadElectrica = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity actividadElectrica = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Eléctrica").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         ProgramacionEntity civil = programar(estacionUno, actividadUno, 2030, 6);
         programarEnEstado(estacionUno, actividadElectrica, 2030, 6, ProgramacionEntity.BORRADOR);
@@ -1560,7 +1631,7 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void asignar_datosInvalidos_responde400() {
-        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Inactiva").disciplina(civil).capturaMovilHabilitada(true).status(false).build());
 
         conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2027, inactiva.getId(),
@@ -1634,7 +1705,7 @@ class SubstationServiceIntegrationTest {
         programar(estacionTres, actividadUno, 2025, 7); // estación que se desactiva
         estacionTres.setStatus(false);
         estacionRepository.save(estacionTres);
-        ActividadEntity desactivada = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity desactivada = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Que Se Desactiva").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, desactivada, 2025, 8);
         desactivada.setStatus(false);
@@ -2085,7 +2156,7 @@ class SubstationServiceIntegrationTest {
         programar(estacionDos, actividadUno, 2020, 2);
         programarEnEstado(estacionTres, actividadUno, 2020, 3, ProgramacionEntity.BORRADOR); // no cuenta
         ejecutar(programar(estacionUno, actividadUno, 2021, 1), estacionUno, actividadUno);  // otro año
-        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Inactiva Resumen").disciplina(civil).capturaMovilHabilitada(true).status(false).build());
         entityManager.flush();
         entityManager.clear();
@@ -2302,7 +2373,7 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cambiarDisciplina_bloqueadoSiLaActividadYaSeUso() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
         programar(estacionUno, actividadUno, 2026, 10);
         entityManager.flush();
 

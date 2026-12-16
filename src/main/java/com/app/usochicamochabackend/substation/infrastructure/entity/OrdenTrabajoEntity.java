@@ -105,6 +105,21 @@ public class OrdenTrabajoEntity {
     @Builder.Default
     private Boolean status = true;
 
+    /**
+     * Sube con cada edición (V66, auditoría S-03). Quien edita manda la que leyó: si otra persona guardó
+     * mientras tanto, se responde 409 en vez de pisar sus cambios. No es {@code @Version} de JPA a propósito:
+     * solo cuentan las ediciones, no cada cambio de estado que hace el sistema.
+     */
+    @Builder.Default
+    @org.hibernate.annotations.ColumnDefault("0")
+    @Column(nullable = false)
+    private Integer version = 0;
+
+    /** Una edición más (ver {@link #version}). */
+    public void subirVersion() {
+        version = (version == null ? 0 : version) + 1;
+    }
+
     /** Sigue abierta: el operario o el supervisor todavía tienen algo que hacer. */
     public boolean enCurso() {
         return ASIGNADA.equals(estado) || POR_VERIFICAR.equals(estado);

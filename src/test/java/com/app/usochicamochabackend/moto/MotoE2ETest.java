@@ -137,7 +137,7 @@ class MotoE2ETest {
                 "Bueno",
                 "Bueno",
                 "Bueno",
-                testUbicacionId, null);
+                testUbicacionId, null, null, "Vencida");
 
         mockMvc.perform(post("/api/v1/moto/inspeccion")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -148,6 +148,9 @@ class MotoE2ETest {
         assertThat(lastInspection).isPresent();
         assertThat(lastInspection.get().getKilometrajeReportado()).isEqualTo(150);
         assertThat(lastInspection.get().getObservacionesFinales()).isEqualTo("Prueba E2E terminada");
+        // H-14: la licencia que marca el inspector ya no se pierde.
+        assertThat(jdbcTemplate.queryForObject("SELECT check_licencia FROM insp_detalle_documentos WHERE id_inspeccion = ?",
+                String.class, lastInspection.get().getIdInspeccion())).isEqualTo("Vencida");
 
         // Paso 4: verificar que la inspección es visible en el panel web administrativo
         // (endpoint paginado: el frontend consume `response.content`, ver stores/data.js fetchMotoInspections)

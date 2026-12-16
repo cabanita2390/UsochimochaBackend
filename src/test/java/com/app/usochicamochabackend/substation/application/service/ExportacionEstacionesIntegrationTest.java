@@ -75,14 +75,14 @@ class ExportacionEstacionesIntegrationTest {
         UserEntity u = userRepositoryJpa.save(UserEntity.builder().username("exporta").fullName("Exporta")
                 .email("exporta@example.com").role("ADMIN").password("x").status(true).build());
         usuario = new UserPrincipal(u.getId(), u.getUsername());
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO")
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO")
                 .nombre("Eléctrico").orden(2).conjuntos("OBLIGATORIO").usaElementos(true).build());
-        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").nombre("Civil").orden(1).build());
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").nombre("Civil").orden(1).build());
         ayalas = estacionRepository.save(EstacionEntity.builder().nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
         surba = estacionRepository.save(EstacionEntity.builder().nombre("Surba").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Inspección eléctrica")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección eléctrica")
                 .disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
-        pintura = actividadRepository.save(ActividadEntity.builder().nombre("Pintura muros")
+        pintura = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Pintura muros")
                 .disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         transformador = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Transformador").disciplina(electrico).build());
         estadoFisico = elementoRepository.save(ElementoEntity.builder().nombre("Estado físico").disciplina(electrico).build());

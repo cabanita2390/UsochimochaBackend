@@ -84,14 +84,14 @@ class SubstationPorRevisarIntegrationTest {
                 .role("ADMIN").password("x").status(true).build());
         admin = new UserPrincipal(jefe.getId(), jefe.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico")
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").nombre("Eléctrico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).usaElementos(true).build());
-        electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO")
+        electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO")
                 .nombre("Electromecánico").conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true)
                 .usaCriticos(true).usaEstado(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Inspección equipos electromecánicos")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección equipos electromecánicos")
                 .disciplina(electromecanico).capturaMovilHabilitada(true).status(true).build());
         valvulas = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Válvulas").disciplina(electromecanico).build());
         ElementoEntity elemento = elementoRepository.save(ElementoEntity.builder().nombre("Válvula mariposa")

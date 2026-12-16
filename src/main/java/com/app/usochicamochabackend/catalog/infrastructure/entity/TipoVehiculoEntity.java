@@ -19,4 +19,10 @@ public class TipoVehiculoEntity {
     private String nombreTipo;
 
     private Boolean activo;
+
+    /** Borrado lógico (V65): false = eliminado, no se lista. Distinto de activo. */
+    @Builder.Default
+    @org.hibernate.annotations.ColumnDefault("true")
+    @Column(nullable = false)
+    private Boolean status = true;
 }

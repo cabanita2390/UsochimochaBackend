@@ -231,6 +231,8 @@ public class MotoService implements MotoCRUDUseCase {
                                 .checkSoat(req.checkSoat())
                                 .checkTecno(req.checkTecno())
                                 .checkExtintor(req.checkExtintor())
+                                .checkLicencia(com.app.usochicamochabackend.vehicleinspection.application.service.VehiculoInspectionService
+                                        .textoCorto(req.checkLicencia()))
                                 .build();
                 detalleDocumentosRepository.save(detalleDoc);
 

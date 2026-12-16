@@ -118,12 +118,12 @@ class SubstationHojaVidaIntegrationTest {
                 .role("OPERARIO").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico")
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").nombre("Eléctrico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).usaEquipos(true).usaRepuestos(true)
                 .build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder()
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Inspección eléctrica").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
 
         motores = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Motores").disciplina(electrico)
@@ -339,7 +339,7 @@ class SubstationHojaVidaIntegrationTest {
                 new EquipoRequest(cerrada.getId(), motores.getId(), "Motor 1", null, null, null, null, null, null, null, null, null, null, null), usuario));
         assertTrue(e.getReason().contains("está inactiva"), e.getReason());
 
-        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").nombre("Civil")
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").nombre("Civil")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_NO).build());
         ResponseStatusException c = assertThrows(ResponseStatusException.class,
                 () -> catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Muros", civil.getCodigo()), usuario));

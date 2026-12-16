@@ -18,4 +18,6 @@ public interface VehicleOilChangeRepository extends JpaRepository<VehicleOilChan
     List<VehicleOilChangeEntity> findAllByPlacaOrderByDateStampDesc(@Param("placa") String placa);
 
     Optional<VehicleOilChangeEntity> findByIdAndStatus(Long id, Boolean status);
+
+    Optional<VehicleOilChangeEntity> findByUuidCliente(String uuidCliente);
 }

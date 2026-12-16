@@ -36,6 +36,7 @@ public record VehicleInspectionReportDTO(
         @Schema(description = "Estado SOAT declarado") String checkSoat,
         @Schema(description = "Estado Tecnomecánica declarado") String checkTecno,
         @Schema(description = "Estado extintor declarado") String checkExtintor,
+        @Schema(description = "Estado de la licencia declarado (null en inspecciones anteriores a V67)") String checkLicencia,
 
         // Detalle Elementos
         @Schema(description = "Tiene botiquín") Boolean tieneBotiquin,

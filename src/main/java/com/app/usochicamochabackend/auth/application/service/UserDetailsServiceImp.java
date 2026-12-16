@@ -40,13 +40,25 @@ public class UserDetailsServiceImp
     private final SaveActionUseCase saveActionUseCase;
     private final NotificationService notificationService;
 
+    /**
+     * Un solo mensaje para usuario inexistente y contraseña mala: antes eran distintos («user not found!»
+     * / «invalid password») y desde fuera se podía averiguar qué usuarios existen (H-09).
+     */
+    static final String CREDENCIALES_INVALIDAS = "Usuario o contraseña incorrectos";
+
+    /** Hash con el que se compara cuando el usuario no existe, para que tarde lo mismo que una clave mala. */
+    private volatile String hashDeRelleno;
+
     @Override
     public AuthResponse login(AuthRequest authLoginRequest) {
         String username = authLoginRequest.username();
         String password = authLoginRequest.password();
 
-        UserEntity userEntity = userRepository.findActiveByUsername(username)
-                .orElseThrow(() -> new UsernameNotFoundException("user not found!"));
+        UserEntity userEntity = userRepository.findActiveByUsername(username).orElse(null);
+        if (userEntity == null) {
+            passwordEncoder.matches(password == null ? "" : password, hashDeRelleno());
+            throw new BadCredentialsException(CREDENCIALES_INVALIDAS);
+        }
 
         Long id = userEntity.getId();
 
@@ -70,11 +82,11 @@ public class UserDetailsServiceImp
         UserDetails userDetails = this.searchUserDetails(userPrincipal.username());
 
         if (userDetails == null) {
-            throw new BadCredentialsException("Invalid username or password");
+            throw new BadCredentialsException(CREDENCIALES_INVALIDAS);
         }
 
         if (!passwordEncoder.matches(password, userDetails.getPassword())) {
-            throw new BadCredentialsException("invalid password");
+            throw new BadCredentialsException(CREDENCIALES_INVALIDAS);
         }
 
         return new UsernamePasswordAuthenticationToken(userPrincipal, null, userDetails.getAuthorities());
@@ -83,7 +95,7 @@ public class UserDetailsServiceImp
     @Override
     public UserDetails searchUserDetails(String username) {
         UserEntity userEntity = userRepository.findActiveByUsername(username)
-                .orElseThrow(() -> new UsernameNotFoundException("user not found"));
+                .orElseThrow(() -> new UsernameNotFoundException(CREDENCIALES_INVALIDAS));
 
         GrantedAuthority role = new SimpleGrantedAuthority("ROLE_".concat(userEntity.getRole()));
 
@@ -115,6 +127,15 @@ public class UserDetailsServiceImp
         } catch (Exception e) {
             throw new BadCredentialsException("Refresh token inválido o expirado");
         }
+    }
+
+    private String hashDeRelleno() {
+        String hash = hashDeRelleno;
+        if (hash == null) {
+            hash = passwordEncoder.encode("relleno-" + java.util.UUID.randomUUID());
+            hashDeRelleno = hash;
+        }
+        return hash;
     }
 
     @Override

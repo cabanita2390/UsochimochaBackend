@@ -19,6 +19,11 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
 
     Optional<EjecucionEntity> findByUuidCliente(UUID uuidCliente);
 
+    /** La visita bloqueada para escritura: dos ediciones a la vez no leen la misma versión (S-03). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM EjecucionEntity e WHERE e.id = :id")
+    Optional<EjecucionEntity> findByIdParaEditar(@Param("id") Long id);
+
     Page<EjecucionEntity> findByProgramacion_Id(Long programacionId, Pageable pageable);
 
     Optional<EjecucionEntity> findFirstByProgramacion_IdOrderByIdDesc(Long programacionId);

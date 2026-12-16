@@ -77,12 +77,12 @@ class SubstationListasRepuestosIntegrationTest {
                 .username("admin.listas").fullName("Administrador").email("listas@example.com")
                 .role("ADMIN").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
-        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO").nombre("Electromecánico")
+        disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO").nombre("Electromecánico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).usaEquipos(true)
                 .usaRepuestos(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Mantenimiento mecánico")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Mantenimiento mecánico")
                 .disciplina(disciplinaRepository.findByCodigo("ELECTROMECANICO").orElseThrow())
                 .capturaMovilHabilitada(true).status(true).build());
 

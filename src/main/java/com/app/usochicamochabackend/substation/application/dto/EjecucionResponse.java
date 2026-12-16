@@ -44,7 +44,9 @@ public record EjecucionResponse(
         @Schema(description = "Cita vencida: nombre del motivo de la lista", example = "Faltaron repuestos o materiales") String motivoRetraso,
         @Schema(description = "Cita vencida: texto de «Otro motivo»") String motivoRetrasoDetalle,
         @Schema(description = "«¿Otro componente crítico?»: lo que escribió el operario; null si nada (V61)") String criticoOtro,
-        @Schema(description = "El administrador ya revisó el crítico escrito en «Por revisar»") Boolean criticoOtroVisto
+        @Schema(description = "El administrador ya revisó el crítico escrito en «Por revisar»") Boolean criticoOtroVisto,
+        @Schema(description = "Versión de la visita (V66): se devuelve al editar para detectar cambios de otra persona")
+        Integer version
 ) {
     public static EjecucionResponse fromEntity(
             EjecucionEntity entity, List<EvidenciaResponse> evidencias, List<EjecucionEdicionResponse> ediciones,
@@ -94,6 +96,7 @@ public record EjecucionResponse(
                 entity.getMotivoRetraso() != null ? entity.getMotivoRetraso().getNombre() : null,
                 entity.getMotivoRetrasoDetalle(),
                 entity.getCriticoOtro(),
-                entity.getCriticoOtro() != null ? Boolean.TRUE.equals(entity.getCriticoOtroVisto()) : null);
+                entity.getCriticoOtro() != null ? Boolean.TRUE.equals(entity.getCriticoOtroVisto()) : null,
+                entity.getVersion());
     }
 }

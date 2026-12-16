@@ -92,12 +92,12 @@ class SubstationParMotorBombaIntegrationTest {
                 .role("ADMIN").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO").nombre("Electromecánico")
+        disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO").nombre("Electromecánico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).usaEquipos(true)
                 .usaRepuestos(true).usaEstado(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Inspección motor-bomba")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección motor-bomba")
                 .disciplina(disciplinaRepository.findByCodigo("ELECTROMECANICO").orElseThrow())
                 .capturaMovilHabilitada(true).status(true).build());
 

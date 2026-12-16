@@ -45,4 +45,8 @@ public class OilChangeEntity {
 
     @Builder.Default
     private Boolean status = true;
+
+    /** UUID del registro pendiente en el móvil: un reintento no crea otro cambio (V64). */
+    @Column(name = "uuid_cliente", length = 36)
+    private String uuidCliente;
 }

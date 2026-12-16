@@ -185,6 +185,11 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         if (request == null) {
             throw new BadRequestException("No hay cambios.");
         }
+        // S-03: si otro supervisor la editó después de que se abrió el formulario, no se pisan sus cambios.
+        if (request.version() != null && !request.version().equals(orden.getVersion())) {
+            throw conflicto("Otra persona cambió la orden " + orden.getConsecutivo() + " mientras la editabas. "
+                    + "Recarga para ver la versión nueva y vuelve a aplicar tus cambios.");
+        }
         List<String> cambios = new ArrayList<>();
         if (request.prioridad() != null && !request.prioridad().equals(orden.getPrioridad())) {
             String nueva = prioridadValida(request.prioridad());
@@ -226,6 +231,7 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         UserEntity editor = userRepositoryJpa.getUserEntityById(usuario.id());
         LocalDateTime ahora = calendario.ahora();
         orden.setActualizadoEn(ahora);
+        orden.subirVersion();
         ordenRepository.save(orden);
         registrarEvento(orden, "EDITADA", String.join(" · ", cambios), null, editor, ahora);
         saveActionUseCase.save("El usuario " + editor.getUsername() + " editó la orden de trabajo " + orden.getConsecutivo()

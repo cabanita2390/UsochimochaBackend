@@ -103,16 +103,16 @@ class SubstationElectromecanicoIntegrationTest {
                 .role("OPERARIO").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico")
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").nombre("Eléctrico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).usaElementos(true).usaEquipos(true).usaRepuestos(true).build());
-        DisciplinaEntity electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO")
+        DisciplinaEntity electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO")
                 .nombre("Electromecánico").conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true)
                 .usaEquipos(true).usaRepuestos(true).usaCriticos(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccionElectrica = actividadRepository.save(ActividadEntity.builder().nombre("Inspección eléctrica")
+        inspeccionElectrica = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección eléctrica")
                 .disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
-        inspeccionMecanica = actividadRepository.save(ActividadEntity.builder().nombre("Inspección equipos electromecánicos")
+        inspeccionMecanica = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección equipos electromecánicos")
                 .disciplina(electromecanico).capturaMovilHabilitada(true).status(true).build());
 
         motores = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Motores").disciplina(electrico)

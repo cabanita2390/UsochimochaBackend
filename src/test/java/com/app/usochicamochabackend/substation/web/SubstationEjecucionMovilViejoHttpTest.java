@@ -81,12 +81,12 @@ class SubstationEjecucionMovilViejoHttpTest {
         operario = new UsernamePasswordAuthenticationToken(new UserPrincipal(o.getId(), o.getUsername()), null,
                 List.of(new SimpleGrantedAuthority("ROLE_OPERARIO")));
 
-        DisciplinaEntity electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTROMECANICO")
+        DisciplinaEntity electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO")
                 .nombre("Electromecánico").conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true)
                 .usaEquipos(true).usaRepuestos(true).usaCriticos(true).usaEstado(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Inspección motor-bomba")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección motor-bomba")
                 .disciplina(electromecanico).capturaMovilHabilitada(true).status(true).build());
 
         par = catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Motor-Bomba", "ELECTROMECANICO", "MOTOR",

@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.update.application.service;
 
+import com.app.usochicamochabackend.update.application.dto.PerformChangeMotorOilResponse;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.exception.BadRequestException;
@@ -359,5 +360,36 @@ class OilChangeServiceTest {
         when(machineRepository.findById(1L)).thenReturn(Optional.of(maquina(0)));
 
         assertNull(oilChangeService.getConsolidateHydraulicAndMotorOilById(1L));
+    }
+
+    // ---- Reintentos del móvil (uuidCliente, V64; auditoría E2E 2026-12-16) ----
+
+    @Test
+    void motor_MismoUuidCliente_DevuelveElYaRegistradoSinCrearOtro() {
+        OilChangeEntity guardado = new OilChangeEntity();
+        guardado.setId(77L);
+        guardado.setMachine(maquina(500));
+        guardado.setUuidCliente("uuid-motor-1");
+        when(oilChangeRepository.findByUuidCliente("uuid-motor-1")).thenReturn(Optional.of(guardado));
+
+        PerformChangeMotorOilResponse respuesta = oilChangeService.performMotorOilChange(
+                new PerformChangeMotorOilRequest(1L, LocalDateTime.now(), null, 4.0, 600.0, 250, "uuid-motor-1"));
+
+        assertEquals(77L, respuesta.id());
+        verify(oilChangeRepository, never()).save(any());
+        verify(preventiveAlertCalculationService, never()).calculateAndEmitAlerts();
+    }
+
+    @Test
+    void hidraulico_UuidNuevo_SeGuardaConElUuid() {
+        when(machineRepository.findById(1L)).thenReturn(Optional.of(maquina(500)));
+        when(oilChangeRepository.findByUuidCliente("uuid-hid-1")).thenReturn(Optional.empty());
+
+        oilChangeService.performChangeHydraulicOil(
+                new PerformChangeHydraulicOilRequest(1L, LocalDateTime.now(), null, 4.0, 600.0, 250, "uuid-hid-1"));
+
+        org.mockito.ArgumentCaptor<OilChangeEntity> guardado = org.mockito.ArgumentCaptor.forClass(OilChangeEntity.class);
+        verify(oilChangeRepository).save(guardado.capture());
+        assertEquals("uuid-hid-1", guardado.getValue().getUuidCliente());
     }
 }

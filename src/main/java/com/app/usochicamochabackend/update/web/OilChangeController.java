@@ -13,6 +13,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import com.app.usochicamochabackend.update.application.service.ReintentoMovil;
+import org.springframework.dao.DataIntegrityViolationException;
+
 import java.util.List;
 
 @RestController
@@ -35,13 +38,25 @@ public class OilChangeController {
     @PostMapping("/motor")
     @Operation(summary = "Register a motor oil change")
     public PerformChangeMotorOilResponse performMotorOilChange(@RequestBody PerformChangeMotorOilRequest request) {
-        return performMotorOilChange.performMotorOilChange(request);
+        try {
+            return performMotorOilChange.performMotorOilChange(request);
+        } catch (DataIntegrityViolationException e) {
+            // Dos envíos simultáneos del mismo cambio (reintento del móvil): el segundo choca con el
+            // índice único de uuid_cliente. Se responde con el que quedó registrado.
+            return performMotorOilChange.motorYaRegistrado(ReintentoMovil.uuidCliente(request.uuidCliente()))
+                    .orElseThrow(() -> e);
+        }
     }
 
     @PostMapping("/hydraulic")
     @Operation(summary = "Register a hydraulic oil change")
     public PerformChangeHydraulicOilResponse performHydraulicOilChange(@RequestBody PerformChangeHydraulicOilRequest request) {
-        return performHydraulicChange.performChangeHydraulicOil(request);
+        try {
+            return performHydraulicChange.performChangeHydraulicOil(request);
+        } catch (DataIntegrityViolationException e) {
+            return performHydraulicChange.hidraulicoYaRegistrado(ReintentoMovil.uuidCliente(request.uuidCliente()))
+                    .orElseThrow(() -> e);
+        }
     }
 
     @GetMapping("/machine/{machineId}/history")
