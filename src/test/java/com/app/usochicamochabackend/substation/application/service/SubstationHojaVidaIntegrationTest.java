@@ -660,6 +660,37 @@ class SubstationHojaVidaIntegrationTest {
                 "toma la vida útil del que queda (6 meses): ya no queda «Sin fecha»");
     }
 
+    /**
+     * QA 2026-12-17: aceptar en Configuración un repuesto «Por revisar» poniéndole cada cuánto se cambia, o cambiar
+     * la vida útil de una pieza propia del elemento, recalcula el próximo cambio de las visitas que ya lo usaron.
+     */
+    @Test
+    void aceptarUnPorRevisarOCambiarLaVidaDeUnaPiezaPropiaRecalculaLasVisitasQueYaLaUsaron() {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE),
+                        new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), null, null, "terminal grande", BigDecimal.ONE)),
+                null), usuario);
+        Long porRevisar = v.repuestos().get(1).repuestoId();
+        assertNull(v.repuestos().get(1).proximoCambioFecha(), "«Otro» todavía no tiene vida útil");
+
+        // Configuración acepta «Terminal grande» con 12 meses y le cambia el terminal de ojo de 6 a 3 meses.
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of(
+                        new ConjuntoElementosRequest.RepuestoItem(terminal.id(), null, null, 3, null),
+                        new ConjuntoElementosRequest.RepuestoItem(porRevisar, null, null, 12, null))),
+                new ConjuntoElementosRequest.Item(cableado.getId(), null, false))), usuario);
+        entityManager.flush();
+        entityManager.clear();
+
+        var despues = ejecucionUseCase.obtenerEjecucion(v.id()).repuestos();
+        assertEquals(LocalDate.of(2026, 6, 22), despues.get(0).proximoCambioFecha(), "la pieza propia pasa a 3 meses");
+        assertEquals(LocalDate.of(2027, 3, 22), despues.get(1).proximoCambioFecha(), "el aceptado toma sus 12 meses");
+        assertFalse(despues.get(1).porRevisar());
+    }
+
     // ---------------------------------------------------------------------
     // Hoja de vida
     // ---------------------------------------------------------------------

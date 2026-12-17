@@ -7,6 +7,8 @@ public record ElementoIntervenidoResponse(
         @Schema(example = "4") Long elementoId,
         @Schema(example = "Breaker") String nombre,
         @Schema(description = "Visitas del periodo que lo marcaron", example = "9") Integer intervenciones,
-        @Schema(description = "Estaciones distintas donde se intervino", example = "5") Integer estaciones
+        @Schema(description = "Estaciones distintas donde se intervino", example = "5") Integer estaciones,
+        @Schema(description = "Disciplina del elemento: con todas, dos «Rodamientos» se distinguen por ella", example = "ELECTRICO")
+        String disciplina
 ) {
 }

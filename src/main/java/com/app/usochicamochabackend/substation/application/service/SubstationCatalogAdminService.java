@@ -506,7 +506,11 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             ConjuntoElementoEntity guardadoCe = conjuntoElementoRepository.save(ce);
             // null = el cliente no los envía (web anterior a la hoja de vida): los repuestos no se tocan.
             if (item.repuestos() != null) {
-                catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
+                // Con lista, lo que llega en repuestos es la lista (así la devuelve la API y la reenvía la web): sus
+                // piezas se editan en la pestaña Repuestos y las propias del elemento se conservan sin tocarlas.
+                if (guardadoCe.getListaRepuestos() == null) {
+                    catalogoRepuestos.guardarRepuestos(guardadoCe, item.repuestos());
+                }
                 // La vida útil de «Cambio total» viaja con los repuestos (V58); si cambia, se recalcula lo ya registrado.
                 recalculados += catalogoRepuestos.guardarVidaCompleto(guardadoCe, item.vidaUtilMeses(), item.vidaUtilHoras());
             }

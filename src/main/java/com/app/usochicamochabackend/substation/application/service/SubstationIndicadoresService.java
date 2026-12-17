@@ -156,7 +156,7 @@ public class SubstationIndicadoresService implements SubstationIndicadoresUseCas
     public List<ElementoIntervenidoResponse> elementosIntervenidos(Integer anio, String disciplina, Long estacionId) {
         return ejecucionRepository.elementosIntervenidos(disciplina, estacionId,
                         LocalDate.of(anio, 1, 1), LocalDate.of(anio, 12, 31)).stream()
-                .map(f -> new ElementoIntervenidoResponse((Long) f[0], (String) f[1], entero(f, 2), entero(f, 3)))
+                .map(f -> new ElementoIntervenidoResponse((Long) f[0], (String) f[1], entero(f, 2), entero(f, 3), (String) f[4]))
                 .toList();
     }
 

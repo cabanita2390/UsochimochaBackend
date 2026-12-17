@@ -5,9 +5,13 @@ import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.PorRevisarResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationPorRevisarUseCase;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -27,6 +31,8 @@ public class SubstationPorRevisarService implements SubstationPorRevisarUseCase 
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final RepuestoRepository repuestoRepository;
     private final EjecucionRepository ejecucionRepository;
+    private final EjecucionElementoRepository ejecucionElementoRepository;
+    private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
     private final SaveActionUseCase saveActionUseCase;
 
     @Override
@@ -34,8 +40,16 @@ public class SubstationPorRevisarService implements SubstationPorRevisarUseCase 
     public PorRevisarResponse listar(String disciplina) {
         String codigo = disciplina == null || disciplina.isBlank() ? null : disciplina.trim();
         return new PorRevisarResponse(
-                conjuntoElementoRepository.provisionales(codigo).stream().map(PorRevisarResponse.Elemento::de).toList(),
-                repuestoRepository.provisionales(codigo).stream().map(PorRevisarResponse.Repuesto::de).toList(),
+                // QA 2026-12-17: quién y cuándo salen de la primera visita que lo usó (antes la columna quedaba en «—»).
+                conjuntoElementoRepository.provisionales(codigo).stream()
+                        .map(ce -> PorRevisarResponse.Elemento.de(ce, ejecucionElementoRepository
+                                .findFirstByConjunto_IdAndElemento_IdOrderByIdAsc(ce.getConjunto().getId(), ce.getElemento().getId())
+                                .map(EjecucionElementoEntity::getEjecucion).orElse(null)))
+                        .toList(),
+                repuestoRepository.provisionales(codigo).stream()
+                        .map(r -> PorRevisarResponse.Repuesto.de(r, ejecucionRepuestoRepository.findFirstByRepuesto_IdOrderByIdAsc(r.getId())
+                                .map(EjecucionRepuestoEntity::getEjecucion).orElse(null)))
+                        .toList(),
                 ejecucionRepository.criticosOtroSinVer(codigo).stream().map(PorRevisarResponse.Critico::de).toList());
     }
 

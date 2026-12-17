@@ -67,6 +67,20 @@ public record EquipoResponse(
                 e.getUbicacionManual());
     }
 
+    /**
+     * La misma ficha vista desde otro conjunto (D10): el Motor 1 de Eléctrico «Motores» sale en Electromecánico con
+     * su «Grupo motor-bomba». Sin conjunto, queda igual.
+     */
+    public EquipoResponse enConjunto(ConjuntoEntity c) {
+        if (c == null || c.getId().equals(conjuntoId)) {
+            return this;
+        }
+        return new EquipoResponse(id, estacionId, estacionNombre, c.getId(), c.getNombre(), nombre, origen, disciplinas,
+                llevaHoras, codigo, marca, modelo, potencia, serie, anioAdquisicion, tieneManual, cargoResponsable,
+                observaciones, orden, activo, ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa, conjuntoIds,
+                subsistemaId, subsistemaNombre, rolPar, tipoEquipoId, tipoEquipoNombre, ubicacionManual);
+    }
+
     /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */
     public boolean compartido() {
         return disciplinas != null && disciplinas.size() > 1;

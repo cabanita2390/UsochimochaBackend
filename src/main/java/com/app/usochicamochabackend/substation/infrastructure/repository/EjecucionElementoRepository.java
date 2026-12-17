@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface EjecucionElementoRepository extends JpaRepository<EjecucionElementoEntity, Long> {
 
@@ -20,4 +21,7 @@ public interface EjecucionElementoRepository extends JpaRepository<EjecucionElem
 
     /** El equipo ya tiene historia (visitas que lo tocaron). */
     boolean existsByEquipo_Id(Long equipoId);
+
+    /** La primera visita que marcó ese elemento en ese conjunto: quién lo escribió y cuándo, en «Por revisar». */
+    Optional<EjecucionElementoEntity> findFirstByConjunto_IdAndElemento_IdOrderByIdAsc(Long conjuntoId, Long elementoId);
 }

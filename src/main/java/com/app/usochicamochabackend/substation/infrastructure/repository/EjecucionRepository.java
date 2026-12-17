@@ -135,15 +135,16 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
     /**
      * Elementos marcados en las visitas del periodo. Columnas: elementoId, nombre, intervenciones
      * (visitas distintas: una visita que lo marcó en dos conjuntos cuenta una vez), estaciones
-     * distintas. De más a menos. estacionId y disciplina opcionales.
+     * distintas y la disciplina del elemento (cada disciplina tiene los suyos: «Rodamientos» de Eléctrico y de
+     * Electromecánico son dos). De más a menos. estacionId y disciplina opcionales.
      */
     @Query("""
-        SELECT el.id, el.nombre, COUNT(DISTINCT e.id), COUNT(DISTINCT e.estacion.id)
-        FROM EjecucionEntity e JOIN e.elementos marcado JOIN marcado.elemento el
+        SELECT el.id, el.nombre, COUNT(DISTINCT e.id), COUNT(DISTINCT e.estacion.id), d.codigo
+        FROM EjecucionEntity e JOIN e.elementos marcado JOIN marcado.elemento el JOIN el.disciplina d
         WHERE (:disciplina IS NULL OR e.disciplina.codigo = :disciplina)
           AND (:estacionId IS NULL OR e.estacion.id = :estacionId)
           AND e.fecha BETWEEN :desde AND :hasta
-        GROUP BY el.id, el.nombre
+        GROUP BY el.id, el.nombre, d.codigo
         ORDER BY COUNT(DISTINCT e.id) DESC, el.nombre
         """)
     List<Object[]> elementosIntervenidos(@Param("disciplina") String disciplina, @Param("estacionId") Long estacionId,

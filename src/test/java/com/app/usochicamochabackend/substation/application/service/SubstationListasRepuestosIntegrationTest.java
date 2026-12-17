@@ -41,6 +41,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -117,6 +118,39 @@ class SubstationListasRepuestosIntegrationTest {
                 List.of(new ElementoMarcadoRequest(conjunto.id(), elemento, null)), null,
                 List.of(new RepuestoVisitaRequest(null, conjunto.id(), elemento, repuestoId, null, otro, BigDecimal.ONE)),
                 null), usuario);
+    }
+
+    @Test
+    void guardarElConjuntoComoLoReenviaLaWebNoFallaYConservaLasPiezasPropias() {
+        // Una pieza propia de antes de usar la lista.
+        catalogAdminUseCase.guardarElementosConjunto(bomba.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(rodamientosDe(bomba).id(), null, false, List.of(
+                        new ConjuntoElementosRequest.RepuestoItem(null, "Retenedor", null, 6, null)), null, null, null, null, null, 0L))), usuario);
+        catalogAdminUseCase.guardarElementosConjunto(bomba.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(rodamientosDe(bomba).id(), null, false, null, null, null, null, null, null,
+                        rodamientos.id()))), usuario);
+
+        // La web reenvía lo que le dio la API: con lista, repuestos trae los de la lista (QA 2026-12-17: era un 400).
+        ElementoDeConjuntoResponse visto = rodamientosDe(bomba);
+        List<ConjuntoElementosRequest.RepuestoItem> comoLosVio = visto.repuestos().stream()
+                .map(r -> new ConjuntoElementosRequest.RepuestoItem(r.id(), r.nombre(), r.unidad(), r.vidaUtilMeses(), r.vidaUtilHoras()))
+                .toList();
+        catalogAdminUseCase.guardarElementosConjunto(bomba.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(visto.id(), visto.nombre(), true, comoLosVio, null, null, List.of(), null, false,
+                        rodamientos.id()))), usuario);
+        assertTrue(rodamientosDe(bomba).pideDetalle(), "se guardó el cambio");
+        assertEquals(List.of("6311-ZZ", "6313 2RS"), rodamientosDe(bomba).repuestos().stream().map(RepuestoResponse::nombre).toList());
+
+        // Al pasar a piezas propias con lo que se veía de la lista: quedan esas piezas, copiadas como propias.
+        catalogAdminUseCase.guardarElementosConjunto(bomba.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(visto.id(), visto.nombre(), true, comoLosVio, null, null, List.of(), null, false,
+                        0L))), usuario);
+        ElementoDeConjuntoResponse propio = rodamientosDe(bomba);
+        assertNull(propio.listaRepuestosId());
+        assertEquals(List.of("6311-ZZ", "6313 2RS"), propio.repuestos().stream().map(RepuestoResponse::nombre).toList());
+        assertTrue(propio.repuestos().stream().noneMatch(r -> visto.repuestos().stream().anyMatch(v -> v.id().equals(r.id()))),
+                "son copias propias; la lista queda igual");
+        assertEquals(2, listasUseCase.listar("ELECTROMECANICO", false).get(0).repuestos().size());
     }
 
     @Test

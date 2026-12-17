@@ -27,7 +27,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -167,8 +166,9 @@ public class ExportacionEstacionesService {
                 col("estacion", true, ColumnaExcel.texto("Estación", (FilaAvance a) -> a.i().estacionNombre())),
                 col("programado", true, ColumnaExcel.numero("Programadas", (FilaAvance a) -> a.i().programado())),
                 col("cumple", true, ColumnaExcel.numero("Cumplidas", (FilaAvance a) -> a.i().cumple())),
-                col("porcentaje", true, ColumnaExcel.porcentaje("% cumplimiento", (FilaAvance a) -> a.i().porcentajeCumplimiento())
-                        .conEstado(a -> estadoPorcentaje(a.i().porcentajeCumplimiento()))),
+                // QA 2026-12-17: el mismo «avance del año» de la web (cumplidas / programadas); antes salía el % de
+                // las vencidas, 100 % al lado de «3 de 8».
+                col("porcentaje", true, ColumnaExcel.porcentaje("% avance del año", (FilaAvance a) -> avanceDelAnio(a.i().cumple(), a.i().programado()))),
                 col("pendientes", true, ColumnaExcel.numero("Pendientes", (FilaAvance a) -> a.i().noCumple())),
                 col("atrasadas", true, ColumnaExcel.numero("Atrasadas", (FilaAvance a) -> atrasadas(a.i()))),
                 col("mantenimiento", true, ColumnaExcel.numero("Ejecutado mantenimiento", (FilaAvance a) -> a.i().ejecutadoMantenimiento())),
@@ -195,8 +195,7 @@ public class ExportacionEstacionesService {
                 col("mantenimiento", true, ColumnaExcel.numero("Mantenimiento", ResumenActividadResponse::mantenimiento)),
                 col("inspeccion", true, ColumnaExcel.numero("Inspección", ResumenActividadResponse::inspeccion)),
                 col("total", true, ColumnaExcel.numero("Total", ResumenActividadResponse::ejecutadoTotal)),
-                col("porcentaje", true, ColumnaExcel.porcentaje("% cumplimiento", ResumenActividadResponse::porcentajeCumplimiento)
-                        .conEstado(r -> estadoPorcentaje(r.porcentajeCumplimiento()))),
+                col("porcentaje", true, ColumnaExcel.porcentaje("% avance del año", r -> avanceDelAnio(r.cumple(), r.programadoAnual()))),
                 col("estaciones", false, ColumnaExcel.numero("Estaciones", ResumenActividadResponse::estaciones))),
                 f -> indicadoresUseCase.resumenPorActividad(f.disciplina(), f.anio())));
         return m;
@@ -481,6 +480,15 @@ public class ExportacionEstacionesService {
         return Math.max(0, ChronoUnit.DAYS.between(e.fecha(), fin));
     }
 
+    /** Avance del año como en la web: citas cumplidas / programadas × 100 (0-100); null si no hay citas. */
+    static Double avanceDelAnio(Integer cumple, Integer programado) {
+        int p = valor(programado);
+        if (p <= 0) {
+            return null;
+        }
+        return Math.round(valor(cumple) * 1000.0 / p) / 10.0;
+    }
+
     private static int atrasadas(IndicadorEstacionResponse i) {
         return Math.max(0, valor(i.vencidas()) - valor(i.ejecutadasVencidas()));
     }
@@ -512,14 +520,4 @@ public class ExportacionEstacionesService {
             default -> null;
         };
     }
-
-    /** Verde desde 90 %, amarillo desde 70 %, rojo por debajo; sin color si no hay citas vencidas. */
-    static Estado estadoPorcentaje(BigDecimal pct) {
-        if (pct == null) {
-            return null;
-        }
-        double v = pct.doubleValue();
-        return v >= 90 ? Estado.OK : v >= 70 ? Estado.ALERTA : Estado.MAL;
-    }
-
 }

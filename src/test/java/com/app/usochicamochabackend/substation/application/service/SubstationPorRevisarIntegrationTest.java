@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** «Por revisar» (V61): lo escrito a mano en el celular espera al administrador. */
@@ -126,6 +127,10 @@ class SubstationPorRevisarIntegrationTest {
         PorRevisarResponse r = porRevisarUseCase.listar("ELECTROMECANICO");
         assertEquals(List.of("Válvula de pie"), r.elementos().stream().map(PorRevisarResponse.Elemento::elemento).toList());
         assertEquals("Válvulas", r.elementos().get(0).conjunto());
+        // QA 2026-12-17: quién y cuándo, de la primera visita que lo usó (sin visita, vacío).
+        assertEquals("Orlando Rodríguez", r.elementos().get(0).operario());
+        assertEquals(v.fecha(), r.elementos().get(0).fecha());
+        assertNull(r.repuestos().get(0).operario(), "creado sin visita: nadie lo escribió en el celular");
         assertEquals(List.of("Empaque 8\"", "6315 C3"), r.repuestos().stream().map(PorRevisarResponse.Repuesto::nombre).toList());
         assertEquals("Válvula mariposa", r.repuestos().get(0).elemento());
         assertEquals("Rodamientos", r.repuestos().get(1).lista());

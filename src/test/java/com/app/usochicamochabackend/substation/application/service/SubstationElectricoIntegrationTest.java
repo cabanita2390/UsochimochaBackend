@@ -354,8 +354,8 @@ class SubstationElectricoIntegrationTest {
         List<ElementoIntervenidoResponse> filas = indicadoresUseCase.elementosIntervenidos(2026, "ELECTRICO", null);
 
         assertEquals(2, filas.size());
-        assertEquals(new ElementoIntervenidoResponse(variador.getId(), "Variador de velocidad", 3, 2), filas.get(0));
-        assertEquals(new ElementoIntervenidoResponse(breaker.getId(), "Breaker", 1, 1), filas.get(1));
+        assertEquals(new ElementoIntervenidoResponse(variador.getId(), "Variador de velocidad", 3, 2, "ELECTRICO"), filas.get(0));
+        assertEquals(new ElementoIntervenidoResponse(breaker.getId(), "Breaker", 1, 1, "ELECTRICO"), filas.get(1));
         assertEquals(1, indicadoresUseCase.elementosIntervenidos(2026, "ELECTRICO", estacionUno.getId())
                 .stream().filter(f -> f.elementoId().equals(variador.getId())).findFirst().orElseThrow().intervenciones());
         assertTrue(indicadoresUseCase.elementosIntervenidos(2025, "ELECTRICO", null).isEmpty());

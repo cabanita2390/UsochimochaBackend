@@ -24,10 +24,13 @@ public record PorRevisarResponse(
     }
 
     public record Elemento(Long conjuntoElementoId, Long conjuntoId, String conjunto, String elemento,
-                           String disciplina, @Schema(description = "En un par: MOTOR, BOMBA o AMBOS") String destino) {
-        public static Elemento de(ConjuntoElementoEntity ce) {
+                           String disciplina, @Schema(description = "En un par: MOTOR, BOMBA o AMBOS") String destino,
+                           @Schema(description = "Quién lo escribió: el operario de la primera visita que lo marcó") String operario,
+                           @Schema(description = "Fecha de esa visita") LocalDate fecha) {
+        public static Elemento de(ConjuntoElementoEntity ce, EjecucionEntity primera) {
             return new Elemento(ce.getId(), ce.getConjunto().getId(), ce.getConjunto().getNombre(),
-                    ce.getElemento().getNombre(), ce.getConjunto().getDisciplina().getCodigo(), ce.getDestino());
+                    ce.getElemento().getNombre(), ce.getConjunto().getDisciplina().getCodigo(), ce.getDestino(),
+                    primera != null ? Nombres.de(primera.getUsuario()) : null, primera != null ? primera.getFecha() : null);
         }
     }
 
@@ -35,16 +38,20 @@ public record PorRevisarResponse(
                            @Schema(description = "Elemento dueño; null si es de una lista") Long conjuntoElementoId,
                            Long conjuntoId, String conjunto, String elemento,
                            @Schema(description = "Lista dueña; null si es de un elemento") Long listaId, String lista,
-                           String disciplina) {
-        public static Repuesto de(RepuestoEntity r) {
+                           String disciplina,
+                           @Schema(description = "Quién lo escribió: el operario de la primera visita que lo usó") String operario,
+                           @Schema(description = "Fecha de esa visita") LocalDate fecha) {
+        public static Repuesto de(RepuestoEntity r, EjecucionEntity primera) {
+            String operario = primera != null ? Nombres.de(primera.getUsuario()) : null;
+            LocalDate fecha = primera != null ? primera.getFecha() : null;
             ConjuntoElementoEntity ce = r.getConjuntoElemento();
             if (ce != null) {
                 return new Repuesto(r.getId(), r.getNombre(), ce.getId(), ce.getConjunto().getId(),
                         ce.getConjunto().getNombre(), ce.getElemento().getNombre(), null, null,
-                        ce.getConjunto().getDisciplina().getCodigo());
+                        ce.getConjunto().getDisciplina().getCodigo(), operario, fecha);
             }
             return new Repuesto(r.getId(), r.getNombre(), null, null, null, null, r.getLista().getId(),
-                    r.getLista().getNombre(), r.getLista().getDisciplina().getCodigo());
+                    r.getLista().getNombre(), r.getLista().getDisciplina().getCodigo(), operario, fecha);
         }
     }
 

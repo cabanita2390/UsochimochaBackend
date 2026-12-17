@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepuestoEntity, Long> {
 
@@ -30,6 +31,9 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
     /** Las visitas que usaron ese repuesto del catálogo. */
     @Query("SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e WHERE r.repuesto.id = :repuesto")
     List<EjecucionRepuestoEntity> deRepuesto(@Param("repuesto") Long repuestoId);
+
+    /** La primera visita que usó ese repuesto: quién lo escribió y cuándo, en «Por revisar». */
+    Optional<EjecucionRepuestoEntity> findFirstByRepuesto_IdOrderByIdAsc(Long repuestoId);
 
     /** «Cambio total» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
     @Query("""

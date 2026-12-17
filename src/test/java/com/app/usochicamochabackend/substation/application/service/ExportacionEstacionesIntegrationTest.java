@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -187,6 +188,17 @@ class ExportacionEstacionesIntegrationTest {
         assertEquals(List.of("Estación", "Ejecutado total", "Criticidad"), filas.get(0));
         // Cada estación tiene la mitad de las intervenciones: ≥ 12 % es Alto.
         assertTrue(filas.contains(List.of("Ayalas", "1", "Alto")), filas.toString());
+    }
+
+    /** QA 2026-12-17: el % del Excel es el mismo avance del año de la web (cumplidas / programadas). */
+    @Test
+    void elPorcentajeEsElAvanceDelAnioComoEnLaWeb() throws Exception {
+        assertEquals(37.5, ExportacionEstacionesService.avanceDelAnio(3, 8));
+        assertEquals(0.0, ExportacionEstacionesService.avanceDelAnio(0, 8), "sin nada hecho es 0 %, no vacío");
+        assertNull(ExportacionEstacionesService.avanceDelAnio(0, 0), "sin citas no hay porcentaje");
+        assertNull(ExportacionEstacionesService.avanceDelAnio(null, null));
+        var archivo = exportar("AVANCE", null, 2026, null, null, List.of("estacion", "porcentaje"), "exporta");
+        assertEquals(List.of("Estación", "% avance del año"), tabla(archivo.contenido(), 1).get(0));
     }
 
     @Test

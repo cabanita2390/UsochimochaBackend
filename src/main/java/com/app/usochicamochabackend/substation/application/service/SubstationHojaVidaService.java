@@ -216,7 +216,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
                         rep.getRepuesto() != null && Boolean.TRUE.equals(rep.getRepuesto().getProvisional())))
                 .toList();
 
-        return new HojaVidaEquipoResponse(ficha, r.estado(), atencion, r.ultimaVisita(), r.visitasAnio().size(),
+        // QA 2026-12-17: la ficha dice el conjunto de esta disciplina, no el de origen (en Electromecánico el
+        // Motor 1 compartido salía en «Motores», su conjunto de Eléctrico).
+        EquipoResponse fichaDeLaDisciplina = disciplina != null ? ficha.enConjunto(equipo.conjuntoDe(disciplina)) : ficha;
+        return new HojaVidaEquipoResponse(fichaDeLaDisciplina, r.estado(), atencion, r.ultimaVisita(), r.visitasAnio().size(),
                 r.hallazgosAbiertos().size(), r.proximo(), elementos, listaRepuestos);
     }
 

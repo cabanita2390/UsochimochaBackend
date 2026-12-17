@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,11 +30,24 @@ class CatalogoMedidasTest {
     }
 
     @Test
-    void unNumeroFueraDeRangoConDecimalesDondeVaEnteroOConTextoNoSeAcepta() {
-        IllegalArgumentException rango = assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "600"));
-        assertTrue(rango.getMessage().contains("va de 0 a 500 cm"), rango.getMessage());
+    void unNumeroConDecimalesDondeVaEnteroOConTextoNoSeAcepta() {
         assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(ANILLOS, "2.5"));
         assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "28 cm"));
+    }
+
+    @Test
+    void unNumeroFueraDeRangoSeGuardaYSoloAvisa() {
+        assertEquals("600", CatalogoMedidas.normalizar(LONGITUD, "600"), "el rango avisa, no bloquea");
+        assertTrue(CatalogoMedidas.fueraDeRango(LONGITUD, "600"));
+        assertTrue(CatalogoMedidas.fueraDeRango(LONGITUD, "-1"));
+        assertFalse(CatalogoMedidas.fueraDeRango(LONGITUD, "500"));
+        assertFalse(CatalogoMedidas.fueraDeRango(PATA_COJA, "SI"), "solo los números tienen rango");
+        assertEquals("0 a 500 cm", CatalogoMedidas.rango(LONGITUD));
+        assertEquals("1 a 20", CatalogoMedidas.rango(ANILLOS));
+        assertNull(CatalogoMedidas.rango(PATA_COJA));
+        assertEquals("Longitud instalada 600 cm (fuera de rango: 0 a 500 cm)",
+                FormatoMedidas.texto(java.util.List.of(new FormatoMedidas.Valor(null, "Longitud instalada", "cm", "600",
+                        FormatoMedidas.avisoRango(LONGITUD, "600")))));
     }
 
     @Test

@@ -169,7 +169,9 @@ public class CatalogoMedidas {
      * El valor de una visita, normalizado para guardarlo: número con punto y sin ceros de más, {@link #SI} /
      * {@link #NO}, o el texto exacto de la opción. null si viene vacío (no se midió).
      *
-     * @throws IllegalArgumentException con el motivo, si no cuadra con el tipo o el rango
+     * Un número fuera del rango se guarda igual (QA 2026-12-17: el rango avisa, no bloquea; ver {@link #fueraDeRango}).
+     *
+     * @throws IllegalArgumentException con el motivo, si no cuadra con el tipo
      */
     public static String normalizar(MedidaEntity m, String valor) {
         if (valor == null || valor.isBlank()) {
@@ -187,11 +189,6 @@ public class CatalogoMedidas {
                 }
                 if (Boolean.TRUE.equals(m.getEntero()) && n.stripTrailingZeros().scale() > 0) {
                     throw new IllegalArgumentException("«" + m.getNombre() + "» debe ser un número entero: «" + v + "»");
-                }
-                if ((m.getMinimo() != null && n.compareTo(m.getMinimo()) < 0)
-                        || (m.getMaximo() != null && n.compareTo(m.getMaximo()) > 0)) {
-                    throw new IllegalArgumentException("«" + m.getNombre() + "» va de " + texto(m.getMinimo()) + " a "
-                            + texto(m.getMaximo()) + (m.getUnidad() != null ? " " + m.getUnidad() : "") + ": «" + v + "»");
                 }
                 return texto(n);
             }
@@ -214,6 +211,33 @@ public class CatalogoMedidas {
             }
             default -> throw new IllegalArgumentException("«" + m.getNombre() + "» tiene un tipo desconocido");
         }
+    }
+
+    /** El valor guardado de una medida numérica se sale del rango que tiene hoy en Configuración. */
+    public static boolean fueraDeRango(MedidaEntity m, String valor) {
+        if (m == null || !MedidaEntity.NUMERO.equals(m.getTipo()) || valor == null) {
+            return false;
+        }
+        BigDecimal n;
+        try {
+            n = new BigDecimal(valor.replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        return (m.getMinimo() != null && n.compareTo(m.getMinimo()) < 0)
+                || (m.getMaximo() != null && n.compareTo(m.getMaximo()) > 0);
+    }
+
+    /** «-0.05 a 0.05 mm», «hasta 500 cm», «desde 1»; null sin rango. */
+    public static String rango(MedidaEntity m) {
+        if (m == null || (m.getMinimo() == null && m.getMaximo() == null)) {
+            return null;
+        }
+        String u = m.getUnidad() != null ? " " + m.getUnidad() : "";
+        if (m.getMinimo() != null && m.getMaximo() != null) {
+            return texto(m.getMinimo()) + " a " + texto(m.getMaximo()) + u;
+        }
+        return m.getMaximo() != null ? "hasta " + texto(m.getMaximo()) + u : "desde " + texto(m.getMinimo()) + u;
     }
 
     /** «12.5», «-0.12», «3»: sin ceros de más ni notación científica; «sin tope» si es null. */

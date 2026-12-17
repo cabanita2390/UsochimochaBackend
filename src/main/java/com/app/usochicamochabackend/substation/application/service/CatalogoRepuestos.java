@@ -151,6 +151,15 @@ public class CatalogoRepuestos {
      * quita sin borrarlo (las visitas lo siguen mostrando). Elegidos por el administrador: quedan revisados.
      */
     public void guardarRepuestos(ConjuntoElementoEntity ce, List<ConjuntoElementosRequest.RepuestoItem> items) {
+        // Al dejar de usar la lista, la web reenvía las piezas de la lista que veía: pasan a ser propias, por nombre.
+        Set<Long> deListas = repuestoRepository.findAllById(items.stream().filter(java.util.Objects::nonNull)
+                        .map(ConjuntoElementosRequest.RepuestoItem::id).filter(java.util.Objects::nonNull).toList()).stream()
+                .filter(r -> r.getLista() != null).map(RepuestoEntity::getId).collect(Collectors.toSet());
+        if (!deListas.isEmpty()) {
+            items = items.stream().map(i -> i != null && deListas.contains(i.id())
+                    ? new ConjuntoElementosRequest.RepuestoItem(null, i.nombre(), i.unidad(), i.vidaUtilMeses(), i.vidaUtilHoras())
+                    : i).toList();
+        }
         guardar(repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(ce.getId()), items,
                 () -> RepuestoEntity.builder().conjuntoElemento(ce).build(), "«" + ce.getElemento().getNombre() + "»");
     }
@@ -220,8 +229,11 @@ public class CatalogoRepuestos {
             r.setProvisional(false);
             r.setStatus(true);
             RepuestoEntity guardado = repuestoRepository.save(r);
-            if (cambiaVida && guardado.getLista() != null) {
-                recalcularProximos(guardado); // la periodicidad de una lista la comparten todos sus elementos
+            if (cambiaVida) {
+                // Las visitas que ya lo usaron toman la vida útil nueva (QA 2026-12-17: un «Por revisar» aceptado
+                // con su periodicidad, o una pieza propia a la que se le cambió, dejaba las visitas sin fecha o con
+                // la vieja). En una lista la comparten todos sus elementos.
+                recalcularProximos(guardado);
             }
             quedan.add(guardado.getId());
         }

@@ -19,7 +19,7 @@ public record ElementoMarcadoRequest(
         @Schema(description = "Pregunta 21: es un componente crítico (V59). Solo cuenta en disciplinas con usaCriticos; null = no")
         Boolean critico,
         @Schema(description = "Lo medido en el elemento (D13); null o vacío = nada. Una medida que no es del elemento o no cuadra "
-                + "con su tipo y rango se descarta desde el móvil y es un 400 al editar")
+                + "con su tipo se descarta desde el móvil y es un 400 al editar; fuera de rango se guarda y solo avisa")
         List<MedidaValorRequest> medidas,
         @Schema(description = "Cómo quedó el elemento: BUENO, REGULAR o MALO (V61). Solo en disciplinas con usaEstado; "
                 + "si un elemento de la visita lo trae, todos deben traerlo (400). null en móviles anteriores y con «No reportar»",

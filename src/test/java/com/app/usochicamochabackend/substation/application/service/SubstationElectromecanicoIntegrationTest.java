@@ -206,6 +206,10 @@ class SubstationElectromecanicoIntegrationTest {
         assertFalse(elementosMecanicos.contains("Borneras de potencia"), "Las borneras son del electricista");
         HojaVidaEquipoResponse hvElectrica = hojaVidaUseCase.hojaVidaEquipo(m1.id(), "ELECTRICO", 2026);
         assertEquals(List.of("Borneras de potencia"), hvElectrica.elementos().stream().map(HojaVidaEquipoResponse.Elemento::nombre).toList());
+        // QA 2026-12-17: la ficha (y su hoja del Excel) dice el conjunto de cada disciplina, no el de origen.
+        assertEquals("Motor", hvMecanica.equipo().conjuntoNombre());
+        assertEquals(motor.getId(), hvMecanica.equipo().conjuntoId());
+        assertEquals("Motores", hvElectrica.equipo().conjuntoNombre());
     }
 
     @Test
@@ -300,12 +304,20 @@ class SubstationElectromecanicoIntegrationTest {
                 .filter(e -> e.nombre().equals("Alineación láser")).findFirst().orElseThrow();
         assertTrue(enHoja.historia().get(0).nota().contains("Pata coja Sí"), enHoja.historia().get(0).nota());
 
-        // Fuera de rango desde el móvil: se descarta esa medida y la visita se guarda igual.
+        // Fuera de rango: se guarda igual y queda marcada para avisar (el rango avisa, no bloquea).
         EjecucionResponse fuera = ejecucionUseCase.registrarEjecucion(visitaMecanica("CONFORME", List.of(motor.getId()), List.of(
                 new ElementoMarcadoRequest(motor.getId(), alineacion.getId(), null, m1.id(), null, null, null, List.of(
                         new MedidaValorRequest(medidas.get(0).id(), "25"),
                         new MedidaValorRequest(medidas.get(2).id(), "Fuera de tolerancia"))))), usuario);
-        assertEquals(List.of("Resultado"), marca(fuera, alineacion).medidas().stream().map(MedidaValorResponse::nombre).toList());
+        List<MedidaValorResponse> medidasFuera = marca(fuera, alineacion).medidas();
+        assertEquals(List.of("25", "Fuera de tolerancia"), medidasFuera.stream().map(MedidaValorResponse::valor).toList());
+        assertTrue(medidasFuera.get(0).fueraDeRango());
+        assertFalse(medidasFuera.get(1).fueraDeRango());
+        assertFalse(marca(v, alineacion).medidas().get(0).fueraDeRango());
+        String notaFuera = hojaVidaUseCase.visitasDeEquipo(m1.id(), "ELECTROMECANICO", 2026, false, false,
+                org.springframework.data.domain.PageRequest.of(0, 10)).getContent().stream()
+                .map(x -> x.elementos()).filter(e -> e.contains("25 mm")).findFirst().orElseThrow();
+        assertTrue(notaFuera.contains("Desalineación horizontal inicial 25 mm (fuera de rango: " + medidasFuera.get(0).rango() + ")"), notaFuera);
     }
 
     @Test
@@ -319,7 +331,7 @@ class SubstationElectromecanicoIntegrationTest {
 
         assertThrows(BadRequestException.class, () -> ejecucionUseCase.editarEjecucion(v.id(), edicion(v, List.of(
                 new ElementoMarcadoRequest(motor.getId(), alineacion.getId(), null, m1.id(), null, null, null, List.of(
-                        new MedidaValorRequest(medidas.get(0).id(), "-11"))))), usuario));
+                        new MedidaValorRequest(medidas.get(0).id(), "once"))))), usuario));
 
         EjecucionResponse corregida = ejecucionUseCase.editarEjecucion(v.id(), edicion(v, List.of(
                 new ElementoMarcadoRequest(motor.getId(), alineacion.getId(), null, m1.id(), null, null, null, List.of(

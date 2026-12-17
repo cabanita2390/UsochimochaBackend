@@ -287,7 +287,7 @@ class MarcasDeVisita {
     /**
      * Lo medido en un elemento marcado (D13), normalizado. Solo valen las medidas de ese elemento en ese conjunto
      * (también una quitada después: se midió cuando valía). Desde el móvil una que no es del elemento o no cuadra
-     * con su tipo o rango se descarta con un aviso en el log; al editar es un 400. Vacío = no se midió.
+     * con su tipo se descarta con un aviso en el log; al editar es un 400. Fuera de rango se guarda (solo avisa). Vacío = no se midió.
      */
     private List<Medido> medidasDeLaMarca(List<MedidaValorRequest> pedidas, ConjuntoEntity conjunto,
             ElementoEntity elemento, boolean estricto) {
