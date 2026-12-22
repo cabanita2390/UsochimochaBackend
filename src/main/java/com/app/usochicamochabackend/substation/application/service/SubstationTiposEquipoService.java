@@ -4,6 +4,8 @@ import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase;
@@ -11,6 +13,8 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEnt
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoComponenteEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoPreventivoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository;
@@ -43,6 +47,8 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
     private final RepuestoRepository repuestoRepository;
     private final EquipoRepository equipoRepository;
     private final SaveActionUseCase saveActionUseCase;
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final CatalogoRepuestos catalogoRepuestos;
 
     @Override
     @Transactional(readOnly = true)
@@ -237,6 +243,26 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
 
     private static ResponseStatusException error(String mensaje) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, mensaje);
+    }
+
+    @Override
+    @Transactional
+    public RepuestoResponse crearRepuesto(Long tipoId, RepuestoDesdeTipoRequest request, UserPrincipal usuario) {
+        TipoEquipoEntity tipo = buscar(tipoId);
+        ConjuntoElementoEntity ce = conjuntoElementoRepository
+                .findByConjunto_IdAndElemento_Id(request.conjuntoId(), request.elementoId())
+                .filter(x -> x.getStatus() && x.getConjunto().getStatus())
+                .orElseThrow(() -> new ResourceNotFoundException("Ese elemento no está en el conjunto " + request.conjuntoId()));
+        if (!Boolean.TRUE.equals(ce.getConjunto().getDisciplina().getUsaRepuestos())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La disciplina de «" + ce.getConjunto().getNombre()
+                    + "» no registra repuestos");
+        }
+        var r = catalogoRepuestos.agregarUno(ce, request.nombre(), request.unidad(), request.vidaUtilMeses(),
+                request.vidaUtilHoras());
+        saveActionUseCase.save("El usuario " + usuario.username() + " agregó el repuesto «" + r.getNombre() + "» a «"
+                + ce.getElemento().getNombre() + "» (" + ce.getConjunto().getNombre() + ") desde el tipo de equipo «"
+                + tipo.getNombre() + "»");
+        return RepuestoResponse.fromEntity(r);
     }
 
     private TipoEquipoEntity buscar(Long id) {

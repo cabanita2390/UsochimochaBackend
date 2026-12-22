@@ -402,11 +402,17 @@ public class ExportacionEstacionesService {
     /** "Transformador › Estado físico (con óxido), Subestación › Fusibles". */
     private static String elementos(EjecucionResponse e) {
         List<String> nombres = new ArrayList<>(e.elementos() == null ? List.of() : e.elementos().stream()
+                .filter(ExportacionEstacionesService::intervenido)
                 .map(ExportacionEstacionesService::elemento).toList());
         if (e.elementoOtro() != null) {
             nombres.add("Otro: " + e.elementoOtro());
         }
         return String.join(", ", nombres);
+    }
+
+    /** Se trabajó en él (uno que solo se calificó sale en la columna del estado, V68). */
+    private static boolean intervenido(ElementoMarcadoResponse m) {
+        return !Boolean.FALSE.equals(m.intervenido());
     }
 
     private static String elemento(ElementoMarcadoResponse m) {
@@ -422,6 +428,7 @@ public class ExportacionEstacionesService {
     /** Los equipos donde se trabajó, sin repetir: «Motor 1, Transformador». */
     private static String equipos(EjecucionResponse e) {
         return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> intervenido(m) || Boolean.TRUE.equals(m.conHallazgo()))
                 .map(ElementoMarcadoResponse::equipoNombre).filter(java.util.Objects::nonNull).distinct()
                 .collect(java.util.stream.Collectors.joining(", "));
     }

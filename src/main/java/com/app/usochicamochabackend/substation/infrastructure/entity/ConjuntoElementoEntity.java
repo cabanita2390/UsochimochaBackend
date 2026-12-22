@@ -69,6 +69,14 @@ public class ConjuntoElementoEntity {
     @Column(name = "paso_propio", nullable = false)
     private Boolean pasoPropio = false;
 
+    /**
+     * Solo en un conjunto de par con destino AMBOS (V73): es una sola pieza del par (el acoplamiento), así que el
+     * celular no pregunta «¿En cuál?» para sus repuestos.
+     */
+    @Builder.Default
+    @Column(name = "pieza_unica", nullable = false)
+    private Boolean piezaUnica = false;
+
     /** Sus repuestos salen de esta lista compartida (V61, D19); null = los suyos propios. */
     @ManyToOne
     @JoinColumn(name = "lista_repuestos_id")

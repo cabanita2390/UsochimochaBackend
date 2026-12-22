@@ -42,7 +42,13 @@ public class EquipoEntity {
     /** Papel en el par motor-bomba de su línea (V61). */
     public static final String ROL_MOTOR = "MOTOR";
     public static final String ROL_BOMBA = "BOMBA";
-    public static final java.util.List<String> ROLES_PAR = java.util.List.of(ROL_MOTOR, ROL_BOMBA);
+    public static final String ROL_VALVULA = "VALVULA";
+    public static final java.util.List<String> ROLES_PAR = java.util.List.of(ROL_MOTOR, ROL_BOMBA, ROL_VALVULA);
+
+    /** Motor o bomba: uno de cada uno por línea. Las válvulas de la línea no son del par (V68). */
+    public boolean esDelPar() {
+        return ROL_MOTOR.equals(rolPar) || ROL_BOMBA.equals(rolPar);
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

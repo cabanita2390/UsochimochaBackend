@@ -40,6 +40,7 @@ public class CatalogoRepuestos {
     private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoEquipos catalogoEquipos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository conjuntoRepository;
 
     /** Cada cuánto se cambia: en meses o en horas (nunca las dos); las dos null = sin fecha. */
     public record Vida(Integer meses, Integer horas) {
@@ -164,6 +165,55 @@ public class CatalogoRepuestos {
                 () -> RepuestoEntity.builder().conjuntoElemento(ce).build(), "«" + ce.getElemento().getNombre() + "»");
     }
 
+    /**
+     * Agrega UN repuesto al elemento (o a su lista compartida, si usa una) sin tocar los demás: desde un componente
+     * del tipo de equipo. Por referencia ({@link ClaveNombre#sinSeparadores}): si ya hay uno activo y revisado, 409;
+     * uno quitado o «Por revisar» con esa referencia se reutiliza y queda revisado, con la vida útil nueva (las visitas
+     * que ya lo usaron la toman, como al guardarlo en Configuración).
+     */
+    public RepuestoEntity agregarUno(ConjuntoElementoEntity ce, String nombreRepuesto, String unidadRepuesto,
+            Integer vidaUtilMeses, Integer vidaUtilHoras) {
+        if (nombreRepuesto == null || nombreRepuesto.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El repuesto necesita un nombre");
+        }
+        validarVida(vidaUtilMeses, vidaUtilHoras);
+        String limpio = nombre(nombreRepuesto);
+        String clave = ClaveNombre.sinSeparadores(limpio);
+        List<RepuestoEntity> actuales = todosDe(ce);
+        String dondeEsta = ce.getListaRepuestos() != null ? "la lista «" + ce.getListaRepuestos().getNombre() + "»"
+                : "«" + ce.getElemento().getNombre() + "»";
+        RepuestoEntity r = actuales.stream()
+                .filter(x -> ClaveNombre.sinSeparadores(x.getNombre()).equals(clave))
+                .findFirst()
+                .orElse(null);
+        if (r != null && r.getStatus() && !Boolean.TRUE.equals(r.getProvisional())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + r.getNombre() + "» ya es repuesto de " + dondeEsta);
+        }
+        int orden = actuales.stream().filter(RepuestoEntity::getStatus).mapToInt(x -> x.getOrden() == null ? 0 : x.getOrden())
+                .max().orElse(0) + 1;
+        boolean existia = r != null;
+        if (r == null) {
+            r = RepuestoEntity.builder()
+                    .conjuntoElemento(ce.getListaRepuestos() == null ? ce : null)
+                    .lista(ce.getListaRepuestos())
+                    .build();
+        }
+        if (!existia || !r.getStatus()) {
+            r.setOrden(orden);
+        }
+        r.setNombre(limpio);
+        r.setUnidad(unidad(unidadRepuesto));
+        r.setVidaUtilMeses(vidaUtilMeses);
+        r.setVidaUtilHoras(vidaUtilHoras);
+        r.setProvisional(false);
+        r.setStatus(true);
+        RepuestoEntity guardado = repuestoRepository.save(r);
+        if (existia) {
+            recalcularProximos(guardado);
+        }
+        return guardado;
+    }
+
     /** Igual que {@link #guardarRepuestos}, para una lista compartida (V61). */
     public void guardarRepuestos(ListaRepuestosEntity lista, List<ConjuntoElementosRequest.RepuestoItem> items) {
         guardar(repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(lista.getId()), items,
@@ -226,7 +276,11 @@ public class CatalogoRepuestos {
             r.setVidaUtilMeses(item.vidaUtilMeses());
             r.setVidaUtilHoras(item.vidaUtilHoras());
             r.setOrden(++orden);
-            r.setProvisional(false);
+            // Guardar no confirma (revisión 2026-12-22): un «Por revisar» que vuelve en la lista sigue por revisar
+            // hasta que el administrador lo confirme (PATCH /repuestos/{id}/confirmar). Uno nuevo de la web no lo es.
+            if (r.getId() == null || !r.getStatus()) {
+                r.setProvisional(false);
+            }
             r.setStatus(true);
             RepuestoEntity guardado = repuestoRepository.save(r);
             if (cambiaVida) {
@@ -262,17 +316,44 @@ public class CatalogoRepuestos {
                     if (!x.getStatus()) {
                         x.setStatus(true);
                         x.setProvisional(true);
+                        cambioDeOperario(ce);
                         return repuestoRepository.save(x);
                     }
                     return x;
                 })
-                .orElseGet(() -> repuestoRepository.save(RepuestoEntity.builder()
-                        .conjuntoElemento(ce.getListaRepuestos() == null ? ce : null)
-                        .lista(ce.getListaRepuestos())
-                        .nombre(limpio)
-                        .provisional(true)
-                        .orden(actuales.stream().mapToInt(RepuestoEntity::getOrden).max().orElse(0) + 1)
-                        .build()));
+                .orElseGet(() -> {
+                    cambioDeOperario(ce);
+                    return repuestoRepository.save(RepuestoEntity.builder()
+                            .conjuntoElemento(ce.getListaRepuestos() == null ? ce : null)
+                            .lista(ce.getListaRepuestos())
+                            .nombre(limpio)
+                            .provisional(true)
+                            .orden(actuales.stream().mapToInt(RepuestoEntity::getOrden).max().orElse(0) + 1)
+                            .build());
+                });
+    }
+
+    /**
+     * Un operario dejó algo nuevo «Por revisar» en este conjunto (o en la lista que comparte con otros): su versión
+     * sube, así una página de Configuración abierta desde antes recibe 409 al guardar en vez de borrar lo que llegó
+     * (revisión 2026-12-22).
+     */
+    void cambioDeOperario(ConjuntoElementoEntity ce) {
+        java.util.Set<com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity> conjuntos = new java.util.LinkedHashSet<>();
+        conjuntos.add(ce.getConjunto());
+        if (ce.getListaRepuestos() != null) {
+            conjuntoElementoRepository.findByListaRepuestos_IdAndStatusTrue(ce.getListaRepuestos().getId())
+                    .forEach(x -> conjuntos.add(x.getConjunto()));
+        }
+        subirVersion(conjuntos);
+    }
+
+    void subirVersion(java.util.Collection<com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity> conjuntos) {
+        // En la base, no en la entidad: ver ConjuntoRepository.subirVersion.
+        List<Long> ids = conjuntos.stream().map(c -> c.getId()).filter(Objects::nonNull).distinct().toList();
+        if (!ids.isEmpty()) {
+            conjuntoRepository.subirVersion(ids);
+        }
     }
 
     /**
@@ -305,6 +386,54 @@ public class CatalogoRepuestos {
             repuestoRepository.save(destino);
         }
         return destino;
+    }
+
+    /**
+     * Deja revisado un repuesto escrito con «Otro», con el nombre corregido si viene. 409 si otro del mismo dueño ya
+     * se llama así: son el mismo y hay que unirlos.
+     */
+    public RepuestoEntity confirmar(Long id, String nombreCorregido) {
+        return confirmar(id, nombreCorregido, null);
+    }
+
+    /**
+     * Confirma un «Por revisar»; con {@code vida} (QA 2026-12-21) le pone esa vida útil (NINGUNA = no avisa cambios) y
+     * recalcula el próximo cambio de las visitas que lo usaron. Null = la vida útil queda como estaba.
+     */
+    public RepuestoEntity confirmar(Long id, String nombreCorregido, Vida vida) {
+        if (vida != null && vida.meses() != null && vida.horas() != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La vida útil va en meses o en horas, no en los dos");
+        }
+        RepuestoEntity r = repuestoRepository.findById(id).filter(RepuestoEntity::getStatus)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Repuesto no encontrado: " + id));
+        if (nombreCorregido != null && !nombreCorregido.isBlank()) {
+            String limpio = nombre(nombreCorregido);
+            String clave = ClaveNombre.sinSeparadores(limpio);
+            delMismoDueno(r).stream()
+                    .filter(x -> !x.getId().equals(id) && ClaveNombre.sinSeparadores(x.getNombre()).equals(clave))
+                    .findFirst()
+                    .ifPresent(x -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay un repuesto «" + x.getNombre()
+                                + "». Si son el mismo, únelos.");
+                    });
+            r.setNombre(limpio);
+        }
+        r.setProvisional(false);
+        if (vida != null) {
+            r.setVidaUtilMeses(vida.meses());
+            r.setVidaUtilHoras(vida.horas());
+        }
+        RepuestoEntity guardado = repuestoRepository.save(r);
+        if (vida != null) {
+            recalcularProximos(guardado);
+        }
+        return guardado;
+    }
+
+    /** Los del mismo elemento o de la misma lista (él incluido; también los quitados). */
+    List<RepuestoEntity> delMismoDueno(RepuestoEntity r) {
+        return r.getLista() != null ? repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(r.getLista().getId())
+                : repuestoRepository.findByConjuntoElemento_IdOrderByOrdenAscIdAsc(r.getConjuntoElemento().getId());
     }
 
     private static boolean mismoDueno(RepuestoEntity a, RepuestoEntity b) {

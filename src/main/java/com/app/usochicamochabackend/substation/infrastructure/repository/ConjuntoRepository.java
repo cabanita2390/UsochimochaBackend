@@ -19,4 +19,13 @@ public interface ConjuntoRepository extends JpaRepository<ConjuntoEntity, Long> 
     /** Lo marcó alguna visita: el nombre se puede corregir, pero no cambia de disciplina. */
     @Query("SELECT COUNT(e) > 0 FROM EjecucionEntity e JOIN e.conjuntos x WHERE x.id = :id")
     boolean enUso(@Param("id") Long id);
+
+    /**
+     * Sube la versión en la base sin tocar la entidad en memoria (revisión 2026-12-22): ConjuntoEntity es @Data, así que
+     * cambiarle la versión mientras está en el Set de conjuntos de una visita le cambia el hashCode y Hibernate vuelve
+     * a insertar la fila de mant_ejecucion_conjunto.
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE ConjuntoEntity c SET c.version = COALESCE(c.version, 0) + 1 WHERE c.id IN :ids")
+    int subirVersion(@Param("ids") java.util.Collection<Long> ids);
 }

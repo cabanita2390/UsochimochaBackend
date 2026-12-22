@@ -1,6 +1,8 @@
 package com.app.usochicamochabackend.substation.application.port;
 
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 
@@ -21,4 +23,10 @@ public interface SubstationTiposEquipoUseCase {
     TipoEquipoResponse actualizar(Long id, TipoEquipoRequest request, UserPrincipal usuario);
 
     TipoEquipoResponse cambiarEstado(Long id, boolean activo, UserPrincipal usuario);
+
+    /**
+     * Un componente del tipo pasa a ser repuesto de un elemento del conjunto (o de su lista compartida), para que
+     * salga en el paso «Repuestos» del móvil. 409 si ya es repuesto de ese elemento.
+     */
+    RepuestoResponse crearRepuesto(Long tipoId, RepuestoDesdeTipoRequest request, UserPrincipal usuario);
 }

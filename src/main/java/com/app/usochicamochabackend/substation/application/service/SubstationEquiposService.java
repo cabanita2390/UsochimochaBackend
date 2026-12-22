@@ -93,7 +93,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
             for (ConjuntoEntity c : equipo.conjuntosVigentes()) {
                 validarUnoPorEstacion(equipo.getEstacion(), c, equipo.getId());
             }
-            if (equipo.getRolPar() != null && equipo.getSubsistema() != null) {
+            if (equipo.esDelPar() && equipo.getSubsistema() != null) {
                 equipoRepository.conRolEnLinea(equipo.getEstacion().getId(), equipo.getSubsistema().getId(), equipo.getRolPar())
                         .stream().filter(otro -> !otro.getId().equals(equipo.getId())).findFirst()
                         .ifPresent(otro -> {
@@ -248,10 +248,12 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         String rolPar = request.rolPar() == null ? equipo.getRolPar() : rolPedido(request.rolPar());
         if (rolPar != null) {
             if (subsistema == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Para ser " + rolPar.toLowerCase()
-                        + " de un par, «" + nombre + "» necesita su línea (subsistema)");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, EquipoEntity.ROL_VALVULA.equals(rolPar)
+                        ? "Para ser válvula de una línea, «" + nombre + "» necesita su línea (subsistema)"
+                        : "Para ser " + rolPar.toLowerCase() + " de un par, «" + nombre + "» necesita su línea (subsistema)");
             }
-            if (equipo.getStatus() == null || equipo.getStatus()) {
+            // Un motor y una bomba por línea; válvulas, las que haya (V68).
+            if (!EquipoEntity.ROL_VALVULA.equals(rolPar) && (equipo.getStatus() == null || equipo.getStatus())) {
                 SubsistemaEntity linea = subsistema;
                 equipoRepository.conRolEnLinea(estacion.getId(), linea.getId(), rolPar).stream()
                         .filter(otro -> !otro.getId().equals(equipo.getId()))
@@ -313,7 +315,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         }
         String r = rol.trim().toUpperCase(java.util.Locale.ROOT);
         if (!EquipoEntity.ROLES_PAR.contains(r)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El papel en el par debe ser MOTOR o BOMBA");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El lugar en la línea debe ser MOTOR, BOMBA o VALVULA");
         }
         return r;
     }

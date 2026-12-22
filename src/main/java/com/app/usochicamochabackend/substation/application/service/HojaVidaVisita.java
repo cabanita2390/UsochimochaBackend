@@ -45,6 +45,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class HojaVidaVisita {
 
+    /** Largo máximo del nombre de un elemento (mant_elemento.nombre). */
+    private static final int LARGO_ELEMENTO = 200;
+    private static final BigDecimal CANTIDAD_MAXIMA = new BigDecimal("99999999.99");
+
     private final ElementoRepository elementoRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
@@ -64,19 +68,23 @@ public class HojaVidaVisita {
         Map<Long, Integer> deseadas = new LinkedHashMap<>();
         Map<Long, EquipoEntity> equipos = new LinkedHashMap<>();
         for (LecturaHorasRequest r : lecturas == null ? List.<LecturaHorasRequest>of() : lecturas) {
-            if (r == null || r.equipoId() == null || r.horas() == null) {
+            if (r == null || r.horas() == null || (r.equipoId() == null && r.conjuntoId() == null)) {
                 continue;
             }
             if (r.horas() < 0) {
                 rechazar(estricto, "Las horas no pueden ser negativas");
                 continue;
             }
-            EquipoEntity equipo = equipoRepository.findById(r.equipoId())
+            EquipoEntity equipo = (r.equipoId() != null
+                    ? equipoRepository.findById(r.equipoId())
+                    : delParMarcadoEn(visita, r.conjuntoId()))
                     .filter(e -> e.getEstacion().getId().equals(visita.getEstacion().getId()))
                     .map(catalogoEquipos::equipoDeHoras) // la bomba de un par lleva las horas de su motor (D25)
                     .orElse(null);
             if (equipo == null) {
-                rechazar(estricto, "El equipo " + r.equipoId() + " no es de " + visita.getEstacion().getNombre());
+                rechazar(estricto, r.equipoId() != null
+                        ? "El equipo " + r.equipoId() + " no es de " + visita.getEstacion().getNombre()
+                        : "Horas sin equipo: la visita no marcó ninguna línea del conjunto " + r.conjuntoId());
                 continue;
             }
             // El horómetro es del equipo: lo lleva si alguno de sus conjuntos lo pide (D10, un motor compartido).
@@ -145,19 +153,65 @@ public class HojaVidaVisita {
         visita.getRepuestos().addAll(nuevos);
     }
 
+    /**
+     * Un equipo del par que esta visita marcó en ese conjunto (las horas de la visita que crea la línea: el celular no
+     * conoce todavía el motor). El motor si está; si no, el que haya ({@code equipoDeHoras} lo lleva al motor).
+     */
+    private static java.util.Optional<EquipoEntity> delParMarcadoEn(EjecucionEntity visita, Long conjuntoId) {
+        List<EquipoEntity> delPar = visita.getElementos().stream()
+                .filter(m -> m.getEquipo() != null && m.getEquipo().esDelPar()
+                        && m.getConjunto() != null && m.getConjunto().getId().equals(conjuntoId))
+                .map(m -> m.getEquipo()).distinct().toList();
+        return delPar.stream().filter(e -> EquipoEntity.ROL_MOTOR.equals(e.getRolPar())).findFirst()
+                .or(() -> delPar.stream().findFirst());
+    }
+
+    /**
+     * El equipo del par donde esta visita trabajó ese elemento, si fue uno solo (QA 2026-12-21: en la visita que crea
+     * la línea el celular no conoce los equipos y no manda equipoId; con «Bomba» el repuesto iba al motor). Null si
+     * no se trabajó en ninguno o en los dos: decide el destino del elemento, como antes.
+     */
+    private static Long dondeSeTrabajo(EjecucionEntity visita, ConjuntoEntity conjunto, ElementoEntity elemento) {
+        List<Long> equipos = visita.getElementos().stream()
+                .filter(m -> Boolean.TRUE.equals(m.getIntervenido()) && m.getEquipo() != null
+                        && m.getConjunto() != null && m.getConjunto().getId().equals(conjunto.getId())
+                        && m.getElemento().getId().equals(elemento.getId()))
+                .map(m -> m.getEquipo().getId()).distinct().toList();
+        return equipos.size() == 1 ? equipos.get(0) : null;
+    }
+
     private EjecucionRepuestoEntity filaDe(EjecucionEntity visita, DisciplinaEntity disciplina, RepuestoVisitaRequest r,
             boolean estricto) {
-        ElementoEntity elemento = r.elementoId() == null ? null : elementoRepository.findById(r.elementoId())
-                .filter(e -> e.getDisciplina().getId().equals(disciplina.getId()))
-                .orElse(null);
         ConjuntoEntity conjunto = r.conjuntoId() == null ? null : conjuntoRepository.findById(r.conjuntoId())
                 .filter(c -> c.getDisciplina().getId().equals(disciplina.getId()))
                 .orElse(null);
+        ElementoEntity delCatalogo = r.elementoId() == null ? null : elementoRepository.findById(r.elementoId())
+                .filter(e -> e.getDisciplina().getId().equals(disciplina.getId()))
+                .orElse(null);
+        // Un elemento escrito a mano con «Otro»: es el mismo que dejó en el conjunto la marca de elementosOtros
+        // (por revisar); si no vino como marca, se agrega igual.
+        String elementoOtro = SubstationService.textoCorto(r.elementoOtro(), LARGO_ELEMENTO);
+        if (delCatalogo == null && r.elementoId() == null && elementoOtro != null && conjunto != null) {
+            delCatalogo = catalogoElementos.elementoPorNombre(disciplina, elementoOtro, true);
+            conjuntoElemento(conjunto, delCatalogo);
+        }
+        ElementoEntity elemento = delCatalogo;
         if (elemento == null || conjunto == null) {
             rechazar(estricto, "Repuesto con un elemento o conjunto que no es de " + disciplina.getCodigo());
             return null;
         }
         BigDecimal cantidad = r.cantidad();
+        // La columna es NUMERIC(10,2) (revisión 2026-12-22): fuera de eso el INSERT fallaba y la visita del móvil no
+        // entraba nunca. Al editar es un 400; desde el móvil se redondea a 2 decimales y una enorme queda en 1.
+        if (cantidad != null && (cantidad.compareTo(CANTIDAD_MAXIMA) > 0 || !CatalogoMedidas.cabe(cantidad, 8, 2))) {
+            if (estricto) {
+                throw new BadRequestException("La cantidad de «" + elemento.getNombre()
+                        + "» va con hasta 8 cifras y 2 decimales");
+            }
+            log.warn("Cantidad de «{}» fuera de tamaño: se ajusta", elemento.getNombre());
+            cantidad = cantidad.compareTo(CANTIDAD_MAXIMA) > 0 ? BigDecimal.ONE
+                    : cantidad.setScale(2, java.math.RoundingMode.HALF_UP);
+        }
         if (cantidad == null || cantidad.signum() <= 0) {
             if (estricto) {
                 throw new BadRequestException("La cantidad de «" + elemento.getNombre() + "» debe ser mayor que cero");
@@ -166,7 +220,8 @@ public class HojaVidaVisita {
         }
         EquipoEntity equipo = Boolean.TRUE.equals(conjunto.getEsPar())
                 // En un par el repuesto va al motor o a la bomba según el destino del elemento (D24).
-                ? catalogoEquipos.paraRepuestoEnPar(visita.getEstacion(), conjunto, r.equipoId(), r.subsistemaId(),
+                ? catalogoEquipos.paraRepuestoEnPar(visita.getEstacion(), conjunto,
+                        r.equipoId() != null ? r.equipoId() : dondeSeTrabajo(visita, conjunto, elemento), r.subsistemaId(),
                         conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
                                 .map(ConjuntoElementoEntity::getDestino).orElse(null),
                         disciplina, estricto)

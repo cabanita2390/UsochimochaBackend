@@ -688,7 +688,8 @@ class SubstationHojaVidaIntegrationTest {
         var despues = ejecucionUseCase.obtenerEjecucion(v.id()).repuestos();
         assertEquals(LocalDate.of(2026, 6, 22), despues.get(0).proximoCambioFecha(), "la pieza propia pasa a 3 meses");
         assertEquals(LocalDate.of(2027, 3, 22), despues.get(1).proximoCambioFecha(), "el aceptado toma sus 12 meses");
-        assertFalse(despues.get(1).porRevisar());
+        // Revisión 2026-12-22: guardar no lo confirma; sigue «Por revisar» hasta que el administrador lo confirme.
+        assertTrue(despues.get(1).porRevisar());
     }
 
     // ---------------------------------------------------------------------

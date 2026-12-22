@@ -471,16 +471,20 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             if (!quedan.add(elemento.getId())) {
                 continue; // repetido en la lista: cuenta una vez
             }
-            // Elegido por el administrador: el nombre y su lugar en el conjunto quedan revisados.
-            if (!elemento.getStatus() || elemento.getProvisional()) {
-                elemento.setStatus(true);
-                elemento.setProvisional(false);
-                elementoRepository.save(elemento);
-            }
             ConjuntoElementoEntity ce = actuales.stream()
                     .filter(x -> x.getElemento().getId().equals(elemento.getId()))
                     .findFirst()
                     .orElseGet(() -> ConjuntoElementoEntity.builder().conjunto(conjunto).elemento(elemento).build());
+            // Guardar no confirma (revisión 2026-12-22): un «Por revisar» que vuelve en la lista sigue por revisar
+            // hasta que el administrador lo confirme (PATCH /conjunto-elementos/{id}/confirmar).
+            boolean siguePorRevisar = ce.getId() != null && Boolean.TRUE.equals(ce.getStatus())
+                    && Boolean.TRUE.equals(ce.getProvisional());
+            // Elegido por el administrador: el nombre y su lugar en el conjunto quedan revisados.
+            if (!siguePorRevisar && (!elemento.getStatus() || elemento.getProvisional())) {
+                elemento.setStatus(true);
+                elemento.setProvisional(false);
+                elementoRepository.save(elemento);
+            }
             ce.setOrden(++orden);
             ce.setPideDetalle(Boolean.TRUE.equals(item.pideDetalle()));
             // null = el cliente no los envía (web anterior a V61): se dejan como estaban.
@@ -495,13 +499,21 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             if (item.pasoPropio() != null) {
                 ce.setPasoPropio(item.pasoPropio());
             }
+            if (item.piezaUnica() != null) {
+                ce.setPiezaUnica(item.piezaUnica());
+            }
+            // Una sola pieza del par solo tiene sentido en lo compartido de un conjunto por par.
+            if (!Boolean.TRUE.equals(conjunto.getEsPar())
+                    || (ce.getDestino() != null && !ConjuntoElementoEntity.DESTINO_AMBOS.equals(ce.getDestino()))) {
+                ce.setPiezaUnica(false);
+            }
             if (item.listaRepuestosId() != null) {
                 ce.setListaRepuestos(item.listaRepuestosId() == 0 ? null : listaRepuestosRepository.findById(item.listaRepuestosId())
                         .filter(l -> l.getDisciplina().getId().equals(disciplina.getId()))
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + elemento.getNombre()
                                 + "»: la lista de repuestos " + item.listaRepuestosId() + " no es de " + disciplina.getCodigo())));
             }
-            ce.setProvisional(false);
+            ce.setProvisional(siguePorRevisar);
             ce.setStatus(true);
             ConjuntoElementoEntity guardadoCe = conjuntoElementoRepository.save(ce);
             // null = el cliente no los envía (web anterior a la hoja de vida): los repuestos no se tocan.

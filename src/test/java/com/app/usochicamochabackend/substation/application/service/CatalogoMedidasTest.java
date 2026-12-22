@@ -64,4 +64,18 @@ class CatalogoMedidasTest {
         assertNull(CatalogoMedidas.normalizar(LONGITUD, "  "));
         assertNull(CatalogoMedidas.normalizar(RESULTADO, null));
     }
+
+    @Test
+    void unNumeroGiganteODiminutoNoSeAceptaYNoTumbaElServidor() {
+        // Revisión 2026-12-22: «1E+999999999» escrito sin notación científica son mil millones de caracteres.
+        assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "1E+999999999"));
+        assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "1E-999999999"));
+        assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "1234567890123"));
+        assertThrows(IllegalArgumentException.class, () -> CatalogoMedidas.normalizar(LONGITUD, "0.1234567"));
+        assertEquals("123456789012", CatalogoMedidas.normalizar(LONGITUD, "123456789012"));
+        assertEquals("100000", CatalogoMedidas.normalizar(LONGITUD, "1E+5"));
+        assertEquals("0.000001", CatalogoMedidas.normalizar(LONGITUD, "0,000001"));
+        assertEquals("0", CatalogoMedidas.normalizar(LONGITUD, "0E+999999999"));
+        assertTrue(CatalogoMedidas.texto(new BigDecimal("1E+999999999")).length() <= 120, "se escribe corto");
+    }
 }

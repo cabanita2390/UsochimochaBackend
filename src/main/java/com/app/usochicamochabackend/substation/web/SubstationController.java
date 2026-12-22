@@ -84,6 +84,9 @@ public class SubstationController {
             @RequestBody EjecucionEditRequest request,
             Authentication authentication) {
         UserPrincipal usuario = (UserPrincipal) authentication.getPrincipal();
+        if (esSoloOperario(authentication)) {
+            ejecucionUseCase.exigirQueSeaSuya(id, usuario);
+        }
         return ResponseEntity.ok(ejecucionUseCase.editarEjecucion(id, request, usuario));
     }
 
@@ -92,7 +95,11 @@ public class SubstationController {
             description = "Idempotente por (ejecucionId, hash del archivo): reenviar la misma foto tras un reintento de red no duplica el registro.")
     public ResponseEntity<EvidenciaResponse> agregarEvidencia(
             @PathVariable Long id,
-            @RequestPart("file") MultipartFile file) throws IOException {
+            @RequestPart("file") MultipartFile file,
+            Authentication authentication) throws IOException {
+        if (esSoloOperario(authentication)) {
+            ejecucionUseCase.exigirQueSeaSuya(id, (UserPrincipal) authentication.getPrincipal());
+        }
         try {
             return ResponseEntity.ok(ejecucionUseCase.agregarEvidencia(id, file));
         } catch (DataIntegrityViolationException e) {
@@ -229,5 +236,17 @@ public class SubstationController {
             @RequestParam(required = false) Long estacionId) {
         return ResponseEntity.ok(indicadoresUseCase.elementosIntervenidos(
                 anio != null ? anio : calendario.anioActual(), disciplina, estacionId));
+    }
+
+    /**
+     * Un operario (sin rol de supervisor ni de administrador): la regla por URL de SecurityConfig lo deja editar y
+     * subir fotos, pero solo a sus propias visitas, cosa que la URL no sabe (revisión 2026-12-22).
+     */
+    static boolean esSoloOperario(Authentication authentication) {
+        if (authentication == null) {
+            return true;
+        }
+        var roles = authentication.getAuthorities().stream().map(a -> a.getAuthority()).toList();
+        return !roles.contains("ROLE_ADMIN") && !roles.contains("ROLE_SUPERVISOR_OPERATIVO");
     }
 }

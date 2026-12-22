@@ -32,6 +32,13 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
     @Query("SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e WHERE r.repuesto.id = :repuesto")
     List<EjecucionRepuestoEntity> deRepuesto(@Param("repuesto") Long repuestoId);
 
+    /** Cuántas visitas usaron cada repuesto: [repuestoId, visitas]. Los que ninguna usó no vienen. */
+    @Query("""
+        SELECT r.repuesto.id, COUNT(DISTINCT r.ejecucion.id) FROM EjecucionRepuestoEntity r
+        WHERE r.repuesto.id IN :repuestos GROUP BY r.repuesto.id
+        """)
+    List<Object[]> visitasPorRepuesto(@Param("repuestos") Collection<Long> repuestoIds);
+
     /** La primera visita que usó ese repuesto: quién lo escribió y cuándo, en «Por revisar». */
     Optional<EjecucionRepuestoEntity> findFirstByRepuesto_IdOrderByIdAsc(Long repuestoId);
 

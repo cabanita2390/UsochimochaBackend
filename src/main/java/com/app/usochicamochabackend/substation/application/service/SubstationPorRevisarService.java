@@ -4,14 +4,19 @@ import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.PorRevisarResponse;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationPorRevisarUseCase;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,6 +38,8 @@ public class SubstationPorRevisarService implements SubstationPorRevisarUseCase 
     private final EjecucionRepository ejecucionRepository;
     private final EjecucionElementoRepository ejecucionElementoRepository;
     private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
+    private final CatalogoRepuestos catalogoRepuestos;
+    private final ElementoRepository elementoRepository;
     private final SaveActionUseCase saveActionUseCase;
 
     @Override
@@ -48,7 +55,10 @@ public class SubstationPorRevisarService implements SubstationPorRevisarUseCase 
                         .toList(),
                 repuestoRepository.provisionales(codigo).stream()
                         .map(r -> PorRevisarResponse.Repuesto.de(r, ejecucionRepuestoRepository.findFirstByRepuesto_IdOrderByIdAsc(r.getId())
-                                .map(EjecucionRepuestoEntity::getEjecucion).orElse(null)))
+                                .map(EjecucionRepuestoEntity::getEjecucion).orElse(null),
+                                catalogoRepuestos.delMismoDueno(r).stream()
+                                        .filter(x -> x.getStatus() && !x.getProvisional())
+                                        .map(x -> new PorRevisarResponse.Opcion(x.getId(), x.getNombre())).toList()))
                         .toList(),
                 ejecucionRepository.criticosOtroSinVer(codigo).stream().map(PorRevisarResponse.Critico::de).toList());
     }
@@ -68,5 +78,33 @@ public class SubstationPorRevisarService implements SubstationPorRevisarUseCase 
         ejecucionRepository.save(ejecucion);
         saveActionUseCase.save("El usuario " + usuario.username() + " revisó el crítico escrito «"
                 + ejecucion.getCriticoOtro() + "» de la visita " + ejecucionId);
+    }
+
+    @Override
+    @Transactional
+    public RepuestoResponse confirmarRepuesto(Long repuestoId,
+            com.app.usochicamochabackend.substation.application.dto.ConfirmarRepuestoRequest request, UserPrincipal usuario) {
+        RepuestoEntity confirmado = catalogoRepuestos.confirmar(repuestoId, request.nombre(),
+                Boolean.TRUE.equals(request.cambiarVidaUtil())
+                        ? new CatalogoRepuestos.Vida(request.vidaUtilMeses(), request.vidaUtilHoras()) : null);
+        saveActionUseCase.save("El usuario " + usuario.username() + " confirmó el repuesto «" + confirmado.getNombre() + "»");
+        return RepuestoResponse.fromEntity(confirmado);
+    }
+
+    @Override
+    @Transactional
+    public void confirmarElemento(Long conjuntoElementoId, UserPrincipal usuario) {
+        ConjuntoElementoEntity ce = conjuntoElementoRepository.findById(conjuntoElementoId)
+                .filter(ConjuntoElementoEntity::getStatus)
+                .orElseThrow(() -> new ResourceNotFoundException("Elemento no encontrado en el conjunto: " + conjuntoElementoId));
+        ElementoEntity elemento = ce.getElemento();
+        if (elemento.getProvisional()) {
+            elemento.setProvisional(false);
+            elementoRepository.save(elemento);
+        }
+        ce.setProvisional(false);
+        conjuntoElementoRepository.save(ce);
+        saveActionUseCase.save("El usuario " + usuario.username() + " confirmó el elemento «" + elemento.getNombre()
+                + "» en «" + ce.getConjunto().getNombre() + "»");
     }
 }

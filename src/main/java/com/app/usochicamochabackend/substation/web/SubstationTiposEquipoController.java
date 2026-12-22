@@ -2,6 +2,8 @@ package com.app.usochicamochabackend.substation.web;
 
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.CambioEstadoRequest;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
+import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase;
@@ -58,6 +60,16 @@ public class SubstationTiposEquipoController {
     public ResponseEntity<TipoEquipoResponse> cambiarEstado(@PathVariable Long id,
             @RequestBody @Valid CambioEstadoRequest request, Authentication authentication) {
         return ResponseEntity.ok(tiposUseCase.cambiarEstado(id, request.activa(), usuario(authentication)));
+    }
+
+    @PostMapping("/{id}/repuestos")
+    @Operation(summary = "Crear un repuesto desde un componente del tipo",
+            description = "Lo agrega al elemento del conjunto (o a su lista compartida) sin tocar los demás, y sale en el "
+                    + "paso «Repuestos» del móvil cuando baje el catálogo. Uno quitado o «Por revisar» con la misma "
+                    + "referencia se reutiliza. 409 si ya es repuesto de ese elemento; 400 si la disciplina no usa repuestos.")
+    public ResponseEntity<RepuestoResponse> crearRepuesto(@PathVariable Long id,
+            @RequestBody @Valid RepuestoDesdeTipoRequest request, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(tiposUseCase.crearRepuesto(id, request, usuario(authentication)));
     }
 
     private UserPrincipal usuario(Authentication authentication) {

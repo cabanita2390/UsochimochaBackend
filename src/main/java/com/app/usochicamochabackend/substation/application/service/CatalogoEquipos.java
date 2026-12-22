@@ -10,6 +10,8 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEnt
 import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository;
+import com.app.usochicamochabackend.substation.infrastructure.entity.SubsistemaEntity;
 import com.app.usochicamochabackend.exception.BadRequestException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +44,7 @@ public class CatalogoEquipos {
 
     private final EquipoRepository equipoRepository;
     private final LecturaHorasRepository lecturaHorasRepository;
+    private final SubsistemaRepository subsistemaRepository;
 
     /**
      * El equipo de una marca de la visita, o null si el conjunto no tiene equipos que asignar.
@@ -62,6 +65,10 @@ public class CatalogoEquipos {
                     .orElse(null);
             if (elegido != null) {
                 return elegido;
+            }
+            EquipoEntity deOtraEspecialidad = vincularDeOtraEspecialidad(estacion, conjunto, equipoId);
+            if (deOtraEspecialidad != null) {
+                return deOtraEspecialidad;
             }
             if (estricto) {
                 throw new BadRequestException("El equipo " + equipoId + " no es de «" + conjunto.getNombre()
@@ -116,12 +123,18 @@ public class CatalogoEquipos {
             }
         }
         if (linea == null) {
-            List<Long> lineas = activos.stream().filter(e -> e.getRolPar() != null && e.getSubsistema() != null)
+            List<Long> lineas = activos.stream().filter(e -> e.esDelPar() && e.getSubsistema() != null)
                     .map(e -> e.getSubsistema().getId()).distinct().toList();
-            if (lineas.size() != 1) {
+            if (lineas.isEmpty() && activos.stream().noneMatch(EquipoEntity::esDelPar) && equipoId == null) {
+                // Estación sin motor ni bomba en este par (QA 2026-12-21): la primera visita los crea, como un
+                // conjunto de uno por estación, para que lo marcado entre en una hoja de vida.
+                linea = crearParPorPrimeraVisita(estacion, conjunto).getId();
+                activos = equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId());
+            } else if (lineas.size() != 1) {
                 return Collections.singletonList(paraMarca(estacion, conjunto, equipoId, disciplina, estricto));
+            } else {
+                linea = lineas.get(0);
             }
-            linea = lineas.get(0);
         }
         Long lineaId = linea;
         List<EquipoEntity> enLinea = activos.stream()
@@ -179,6 +192,93 @@ public class CatalogoEquipos {
         return destinos.get(0);
     }
 
+    /**
+     * El celular ofrece, en un conjunto que todavía no tiene ese equipo, los equipos de la estación que son de otra
+     * especialidad (el Motor A1 de Electromecánico al marcar «Motores» de Eléctrico, D10): así no se crea un segundo
+     * equipo para la misma máquina. Vale si el equipo es de la estación, está activo y no aparece en ningún conjunto
+     * de esta disciplina (una especialidad lo ve por un solo conjunto); en un conjunto de uno por estación, solo si
+     * este todavía no tiene el suyo. Queda vinculado al conjunto, como si el administrador lo hubiera compartido.
+     * Null si no cuadra (y se resuelve como si no hubiera venido). Los conjuntos por par no entran: sus equipos van
+     * por línea y papel.
+     */
+    private EquipoEntity vincularDeOtraEspecialidad(EstacionEntity estacion, ConjuntoEntity conjunto, Long equipoId) {
+        if (Boolean.TRUE.equals(conjunto.getEsPar())) {
+            return null;
+        }
+        Long disciplinaId = conjunto.getDisciplina().getId();
+        EquipoEntity equipo = equipoRepository.findById(equipoId)
+                .filter(e -> Boolean.TRUE.equals(e.getStatus()))
+                .filter(e -> e.getEstacion().getId().equals(estacion.getId()))
+                .filter(e -> e.conjuntosVigentes().stream().noneMatch(c -> c.getDisciplina().getId().equals(disciplinaId)))
+                .orElse(null);
+        if (equipo == null) {
+            return null;
+        }
+        if (!Boolean.TRUE.equals(conjunto.getVariosEquipos())
+                && !equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId()).isEmpty()) {
+            return null;
+        }
+        if (equipo.getConjuntos() == null) {
+            equipo.setConjuntos(new HashSet<>());
+        }
+        equipo.getConjuntos().addAll(equipo.conjuntosVigentes());
+        equipo.getConjuntos().add(conjunto);
+        if (equipo.getDisciplinas() == null) {
+            equipo.setDisciplinas(new HashSet<>());
+        }
+        equipo.getDisciplinas().add(conjunto.getDisciplina());
+        equipo.setActualizadoEn(java.time.LocalDateTime.now());
+        log.info("Equipo «{}» de {} vinculado a «{}» por una visita", equipo.getNombre(), estacion.getNombre(),
+                conjunto.getNombre());
+        return equipoRepository.save(equipo);
+    }
+
+    /**
+     * La línea con su motor y su bomba, creados por la primera visita que marca un conjunto por par en una estación que
+     * no los tiene. La línea es la primera de la estación que todavía no tiene par; si no hay, una nueva «Línea N».
+     * Los nombres («Motor · Línea 1») el administrador los cambia en Configuración.
+     */
+    private SubsistemaEntity crearParPorPrimeraVisita(EstacionEntity estacion, ConjuntoEntity conjunto) {
+        List<SubsistemaEntity> lineas = subsistemaRepository.findByEstacion_IdOrderByOrdenAscNombreAsc(estacion.getId())
+                .stream().filter(l -> Boolean.TRUE.equals(l.getStatus())).toList();
+        Set<Long> conPar = new HashSet<>();
+        equipoRepository.paraConfiguracion(estacion.getId()).stream()
+                .filter(e -> Boolean.TRUE.equals(e.getStatus()) && e.esDelPar() && e.getSubsistema() != null)
+                .forEach(e -> conPar.add(e.getSubsistema().getId()));
+        SubsistemaEntity linea = lineas.stream().filter(l -> !conPar.contains(l.getId())).findFirst().orElse(null);
+        if (linea == null) {
+            int n = lineas.size() + 1;
+            Set<String> usados = new HashSet<>();
+            lineas.forEach(l -> usados.add(l.getNombre().toLowerCase()));
+            while (usados.contains(("Línea " + n).toLowerCase())) {
+                n++;
+            }
+            linea = subsistemaRepository.save(SubsistemaEntity.builder().estacion(estacion).nombre("Línea " + n)
+                    .orden(n).build());
+        }
+        for (String rol : List.of(EquipoEntity.ROL_MOTOR, EquipoEntity.ROL_BOMBA)) {
+            String base = (EquipoEntity.ROL_MOTOR.equals(rol) ? "Motor" : "Bomba") + " · " + linea.getNombre();
+            String nombre = base;
+            for (int i = 2; equipoRepository.activoPorNombre(estacion.getId(), nombre).isPresent(); i++) {
+                nombre = base + " (" + i + ")";
+            }
+            Set<DisciplinaEntity> disciplinas = new HashSet<>();
+            disciplinas.add(conjunto.getDisciplina());
+            equipoRepository.save(EquipoEntity.builder()
+                    .estacion(estacion)
+                    .conjunto(conjunto)
+                    .nombre(nombre)
+                    .subsistema(linea)
+                    .rolPar(rol)
+                    .origen(EquipoEntity.ORIGEN_PRIMERA_VISITA)
+                    .disciplinas(disciplinas)
+                    .build());
+        }
+        log.info("Motor y bomba de «{}» creados en {} ({}) con la primera visita", conjunto.getNombre(),
+                estacion.getNombre(), linea.getNombre());
+        return linea;
+    }
+
     private EquipoEntity crearPorPrimeraVisita(EstacionEntity estacion, ConjuntoEntity conjunto) {
         // Otro equipo activo con ese nombre (de otro conjunto) en la estación: se distingue.
         String nombre = conjunto.getNombre();
@@ -234,6 +334,16 @@ public class CatalogoEquipos {
         }
         return equipoRepository.conRolEnLinea(equipo.getEstacion().getId(), equipo.getSubsistema().getId(),
                 EquipoEntity.ROL_MOTOR).stream().findFirst().orElse(equipo);
+    }
+
+    /** El otro equipo del par en su línea: la bomba de un motor o el motor de una bomba. */
+    public java.util.Optional<EquipoEntity> parejaDe(EquipoEntity equipo) {
+        if (!equipo.esDelPar() || equipo.getSubsistema() == null) {
+            return java.util.Optional.empty();
+        }
+        return equipoRepository.conRolEnLinea(equipo.getEstacion().getId(), equipo.getSubsistema().getId(),
+                EquipoEntity.ROL_MOTOR.equals(equipo.getRolPar()) ? EquipoEntity.ROL_BOMBA : EquipoEntity.ROL_MOTOR)
+                .stream().findFirst();
     }
 
     /**

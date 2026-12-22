@@ -227,7 +227,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
                 .esProgramada(programacion != null)
                 .motivoNoCatalogado(actividad == null ? motivoNoCatalogado : null)
                 .resultado(request.resultado())
-                .observaciones(request.observaciones())
+                .observaciones(Objects.requireNonNullElse(request.observaciones(), "").trim())
                 .descripcionLibre(actividad == null ? descripcionLibre : null)
                 .uuidCliente(request.uuidCliente())
                 .orden(orden)
@@ -609,8 +609,9 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             throw new BadRequestException(
                     "tipoActividad inválido para disciplina " + disciplina + ": " + tipoActividad);
         }
-        if (observaciones == null || observaciones.isBlank()) {
-            throw new BadRequestException("observaciones es obligatorio.");
+        // Con «Conforme» no hay nada que explicar (QA 2026-12-21): pueden ir vacías y se guardan como "".
+        if ((observaciones == null || observaciones.isBlank()) && !"CONFORME".equals(resultado)) {
+            throw new BadRequestException("observaciones es obligatorio cuando el resultado no es Conforme.");
         }
         validarLargo(observaciones, "observaciones");
         validarLargo(descripcionLibre, "descripcionLibre");
@@ -629,6 +630,16 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
             }
         } else if (motivoNoCatalogado != null) {
             throw new BadRequestException("motivoNoCatalogado debe ser null cuando actividadId no es null.");
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public void exigirQueSeaSuya(Long ejecucionId, UserPrincipal usuario) {
+        EjecucionEntity visita = ejecucionRepository.findById(ejecucionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ejecución no encontrada: id=" + ejecucionId));
+        if (visita.getUsuario() == null || usuario == null || !visita.getUsuario().getId().equals(usuario.id())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo puedes cambiar las visitas que registraste tú");
         }
     }
 
@@ -741,7 +752,7 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         entity.setActividad(actividad);
         entity.setMotivoNoCatalogado(actividad == null ? request.motivoNoCatalogado() : null);
         entity.setResultado(request.resultado());
-        entity.setObservaciones(request.observaciones());
+        entity.setObservaciones(Objects.requireNonNullElse(request.observaciones(), "").trim());
         entity.setDescripcionLibre(actividad == null ? request.descripcionLibre() : null);
         entity.setConjuntos(new HashSet<>(conjuntos));
         MarcasDeVisita.aplicar(entity, marcas);

@@ -198,8 +198,10 @@ public class ExportacionHojaVidaService {
     /**
      * Dónde va cada ficha (plan 5.5). Por líneas solo si la disciplina tiene un conjunto por par (Electromecánico): una
      * columna por subsistema, en su orden, y al final «OTROS EQUIPOS» con lo que no es de una línea. Sin pares (Eléctrico),
-     * una sola columna sin título. Franjas: la bomba del par, el motor y después cada conjunto (en el orden en que se
-     * crearon: válvula de control, mariposas, lo de Holanda). Devuelve el título de cada columna.
+     * una sola columna sin título. Franjas: la bomba del par, el motor, una por cada tipo de válvula de línea (V68:
+     * válvula de control, mariposas…, cada tipo a la misma altura en todas las líneas, como el Excel de referencia) y
+     * después cada conjunto en el orden en que se crearon (lo que no es de una línea, como lo de Holanda). Devuelve el
+     * título de cada columna.
      */
     private List<String> ubicarF18(List<HojaVidaEquipoFila> filas, Map<Long, SubstationHojaVidaService.FichaEquipo> fichas,
                                    Map<Long, TipoEquipoResponse> tipos, List<FormatoF18.Ubicada> ubicadas) {
@@ -219,6 +221,16 @@ public class ExportacionHojaVidaService {
         }
         List<Long> franjas = filas.stream().map(HojaVidaEquipoFila::conjuntoId).filter(java.util.Objects::nonNull)
                 .distinct().sorted().toList();
+        // Válvulas de línea: una franja por tipo, ordenados por el «orden» del equipo y luego por nombre (control antes
+        // que mariposas). Sin esto, la de control y la mariposa de una línea se apilan en la misma franja y la mariposa
+        // queda más abajo en la línea cuya válvula de control tiene más historial.
+        List<String> tiposValvula = !porLineas ? List.of() : filas.stream()
+                .map(f -> fichas.get(f.equipoId()).hoja().equipo())
+                .filter(eq -> EquipoEntity.ROL_VALVULA.equals(eq.rolPar()))
+                .sorted(Comparator.comparing((EquipoResponse eq) -> eq.orden() == null ? 0 : eq.orden())
+                        .thenComparing(eq -> eq.tipoEquipoNombre() != null ? eq.tipoEquipoNombre() : eq.nombre(),
+                                Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(ExportacionHojaVidaService::tipoDeValvula).distinct().toList();
         filas.stream()
                 .sorted(Comparator.comparing(HojaVidaEquipoFila::conjuntoNombre, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
                         .thenComparing(HojaVidaEquipoFila::nombre, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
@@ -229,11 +241,24 @@ public class ExportacionHojaVidaService {
                             : f.subsistemaId() != null && lineas.contains(f.subsistemaId()) ? lineas.indexOf(f.subsistemaId()) : lineas.size();
                     String rol = e.equipo().rolPar();
                     int franja = EquipoEntity.ROL_BOMBA.equals(rol) ? 0 : EquipoEntity.ROL_MOTOR.equals(rol) ? 1
-                            : 2 + (f.conjuntoId() == null ? franjas.size() : franjas.indexOf(f.conjuntoId()));
+                            : porLineas && EquipoEntity.ROL_VALVULA.equals(rol) ? 2 + tiposValvula.indexOf(tipoDeValvula(e.equipo()))
+                            : 2 + tiposValvula.size() + (f.conjuntoId() == null ? franjas.size() : franjas.indexOf(f.conjuntoId()));
                     ubicadas.add(new FormatoF18.Ubicada(columna, franja, fichaF18(e, ficha.f18(),
                             e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId()))));
                 });
         return titulos;
+    }
+
+    /**
+     * El tipo de una válvula de línea para su franja en el F18: su tipo de equipo si lo tiene; si no, el nombre sin el
+     * número del final («Válvula control de bomba 3» → «válvula control de bomba»; «Mariposa 8"» queda igual).
+     */
+    static String tipoDeValvula(EquipoResponse eq) {
+        if (eq.tipoEquipoId() != null) {
+            return "#" + eq.tipoEquipoId();
+        }
+        String n = eq.nombre() == null ? "" : eq.nombre().trim().replaceAll("\\s+\\d+$", "");
+        return n.replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
     }
 
     /**
@@ -323,6 +348,7 @@ public class ExportacionHojaVidaService {
         return switch (estado) {
             case HojaVidaEquipoFila.HALLAZGO_ABIERTO -> "Hallazgo abierto";
             case HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR -> "Repuesto por cambiar";
+            case HojaVidaEquipoFila.ALINEACION_FUERA -> "Alineación fuera de tolerancia";
             case HojaVidaEquipoFila.SIN_VISITAS -> "Sin visitas";
             default -> "Sin novedad";
         };
@@ -331,7 +357,7 @@ public class ExportacionHojaVidaService {
     private static ColumnaExcel.Estado estadoColor(String estado) {
         return switch (estado) {
             case HojaVidaEquipoFila.HALLAZGO_ABIERTO -> ColumnaExcel.Estado.MAL;
-            case HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR -> ColumnaExcel.Estado.ALERTA;
+            case HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR, HojaVidaEquipoFila.ALINEACION_FUERA -> ColumnaExcel.Estado.ALERTA;
             case HojaVidaEquipoFila.SIN_NOVEDAD -> ColumnaExcel.Estado.OK;
             default -> null;
         };

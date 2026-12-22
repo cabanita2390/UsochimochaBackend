@@ -144,6 +144,7 @@ public interface EjecucionRepository extends JpaRepository<EjecucionEntity, Long
         WHERE (:disciplina IS NULL OR e.disciplina.codigo = :disciplina)
           AND (:estacionId IS NULL OR e.estacion.id = :estacionId)
           AND e.fecha BETWEEN :desde AND :hasta
+          AND marcado.intervenido = TRUE
         GROUP BY el.id, el.nombre, d.codigo
         ORDER BY COUNT(DISTINCT e.id) DESC, el.nombre
         """)

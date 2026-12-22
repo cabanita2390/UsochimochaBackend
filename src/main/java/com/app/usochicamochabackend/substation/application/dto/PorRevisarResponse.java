@@ -40,19 +40,24 @@ public record PorRevisarResponse(
                            @Schema(description = "Lista dueña; null si es de un elemento") Long listaId, String lista,
                            String disciplina,
                            @Schema(description = "Quién lo escribió: el operario de la primera visita que lo usó") String operario,
-                           @Schema(description = "Fecha de esa visita") LocalDate fecha) {
-        public static Repuesto de(RepuestoEntity r, EjecucionEntity primera) {
+                           @Schema(description = "Fecha de esa visita") LocalDate fecha,
+                           @Schema(description = "Los ya confirmados del mismo elemento o lista, para «Es …»") List<Opcion> opciones) {
+        public static Repuesto de(RepuestoEntity r, EjecucionEntity primera, List<Opcion> opciones) {
             String operario = primera != null ? Nombres.de(primera.getUsuario()) : null;
             LocalDate fecha = primera != null ? primera.getFecha() : null;
             ConjuntoElementoEntity ce = r.getConjuntoElemento();
             if (ce != null) {
                 return new Repuesto(r.getId(), r.getNombre(), ce.getId(), ce.getConjunto().getId(),
                         ce.getConjunto().getNombre(), ce.getElemento().getNombre(), null, null,
-                        ce.getConjunto().getDisciplina().getCodigo(), operario, fecha);
+                        ce.getConjunto().getDisciplina().getCodigo(), operario, fecha, opciones);
             }
             return new Repuesto(r.getId(), r.getNombre(), null, null, null, null, r.getLista().getId(),
-                    r.getLista().getNombre(), r.getLista().getDisciplina().getCodigo(), operario, fecha);
+                    r.getLista().getNombre(), r.getLista().getDisciplina().getCodigo(), operario, fecha, opciones);
         }
+    }
+
+    /** Un repuesto ya confirmado con el que se puede unir. */
+    public record Opcion(Long id, String nombre) {
     }
 
     public record Critico(Long ejecucionId, LocalDate fecha, Long estacionId, String estacion, String operario,

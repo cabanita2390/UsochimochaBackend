@@ -84,9 +84,16 @@ public class CatalogoElementos {
             if (!ce.getStatus()) {
                 ce.setStatus(true);
                 ce.setProvisional(provisional);
+                if (provisional) {
+                    catalogoRepuestos.subirVersion(java.util.List.of(conjunto));
+                }
                 return conjuntoElementoRepository.save(ce);
             }
             return ce;
+        }
+        if (provisional) {
+            // Lo trajo un operario: una página de Configuración abierta desde antes ya no lo borra al guardar.
+            catalogoRepuestos.subirVersion(java.util.List.of(conjunto));
         }
         int siguiente = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(conjunto.getId()).stream()
                 .mapToInt(ConjuntoElementoEntity::getOrden).max().orElse(0) + 1;

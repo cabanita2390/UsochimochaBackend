@@ -27,8 +27,28 @@ public record ElementoMarcadoRequest(
         String estado,
         @Schema(description = "Conjunto por par (V61): la línea marcada; el servidor reparte la marca al motor, la bomba o "
                 + "los dos según el destino del elemento. null fuera de un par", example = "3")
-        Long subsistemaId
+        Long subsistemaId,
+        @Schema(description = "false = solo se calificó (su estado), no se trabajó en él (V68). null = el cliente no lo dice: "
+                + "se toma como intervenido y al editar conserva lo guardado")
+        Boolean intervenido,
+        @Schema(description = "Conjunto por par: en qué se trabajó de esa línea, MOTOR o BOMBA. Un elemento de los dos va solo a ese equipo; uno propio del motor o de la bomba, siempre al suyo. "
+                + "null o AMBOS = los dos (cada elemento según su destino), como en los móviles anteriores", example = "BOMBA")
+        String parte
 ) {
+    /** Sin decir en qué parte del par se trabajó (móviles anteriores). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
+            String hallazgoDetalle, Boolean critico, List<MedidaValorRequest> medidas, String estado, Long subsistemaId,
+            Boolean intervenido) {
+        this(conjuntoId, elementoId, detalle, equipoId, conHallazgo, hallazgoDetalle, critico, medidas, estado, subsistemaId,
+                intervenido, null);
+    }
+
+    /** Sin decir si se intervino (clientes anteriores a V68). */
+    public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
+            String hallazgoDetalle, Boolean critico, List<MedidaValorRequest> medidas, String estado, Long subsistemaId) {
+        this(conjuntoId, elementoId, detalle, equipoId, conHallazgo, hallazgoDetalle, critico, medidas, estado, subsistemaId, null);
+    }
+
     /** Sin línea (fuera de un conjunto por par). */
     public ElementoMarcadoRequest(Long conjuntoId, Long elementoId, String detalle, Long equipoId, Boolean conHallazgo,
             String hallazgoDetalle, Boolean critico, List<MedidaValorRequest> medidas, String estado) {

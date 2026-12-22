@@ -82,6 +82,14 @@ public class EjecucionElementoEntity {
     @Column(length = 10)
     private String estado;
 
+    /**
+     * true = se trabajó en él; false = solo se calificó cómo está (V68: el estado se pide para todos los elementos
+     * del conjunto). Uno sin intervenir no cuenta como trabajo hecho, pero su estado sí se muestra.
+     */
+    @Builder.Default
+    @Column(nullable = false)
+    private Boolean intervenido = true;
+
     /** Lo medido en este elemento (V59, D13). Se cambia la lista, no se reemplaza (como los elementos de la visita). */
     @OneToMany(mappedBy = "ejecucionElemento", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id")

@@ -25,6 +25,12 @@ public interface SubstationEjecucionUseCase {
     /** Corrige una ejecución ya registrada; exige motivo y deja rastro en el historial. */
     EjecucionResponse editarEjecucion(Long id, EjecucionEditRequest request, UserPrincipal usuario);
 
+    /**
+     * Un operario solo corrige o completa (fotos) sus propias visitas (revisión 2026-12-22): 403 si la visita es de
+     * otro. 404 si no existe. El supervisor y el administrador no pasan por aquí.
+     */
+    void exigirQueSeaSuya(Long ejecucionId, UserPrincipal usuario);
+
     EvidenciaResponse agregarEvidencia(Long ejecucionId, MultipartFile file) throws IOException;
 
     /** La evidencia ya guardada con este mismo archivo (mismo hash) para la ejecución, si existe. */

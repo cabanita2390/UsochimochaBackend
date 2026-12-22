@@ -79,14 +79,22 @@ class MarcasDeVisita {
      * (null = sin equipo: visita vieja o conjunto sin equipos cargados).
      */
     record Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo,
-            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas, String estado) {
+            boolean conHallazgo, String hallazgoDetalle, boolean critico, List<Medido> medidas, String estado, boolean intervenido) {
         Marca(ConjuntoEntity conjunto, ElementoEntity elemento, String detalle, EquipoEntity equipo) {
-            this(conjunto, elemento, detalle, equipo, false, null, false, List.of(), null);
+            this(conjunto, elemento, detalle, equipo, false, null, false, List.of(), null, true);
         }
 
         /** En una visita Conforme no hay problema que señalar (lo crítico, lo medido y el estado se quedan). */
         Marca sinHallazgo() {
-            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas, estado);
+            return new Marca(conjunto, elemento, detalle, equipo, false, null, critico, medidas, estado, intervenido);
+        }
+
+        /**
+         * Solo se calificó cómo está, no se trabajó en él (V68): guarda el estado y, si ahí está el problema, lo que
+         * se le encontró; lo demás es de un elemento intervenido.
+         */
+        Marca soloCalificada() {
+            return new Marca(conjunto, elemento, null, equipo, conHallazgo, hallazgoDetalle, false, List.of(), estado, false);
         }
 
         String clave() {
@@ -99,7 +107,7 @@ class MarcasDeVisita {
                     Boolean.TRUE.equals(fila.getConHallazgo()), fila.getHallazgoDetalle(), Boolean.TRUE.equals(fila.getCritico()),
                     fila.getMedidas() == null ? List.of()
                             : fila.getMedidas().stream().map(x -> new Medido(x.getMedida(), x.getValor())).toList(),
-                    fila.getEstado());
+                    fila.getEstado(), !Boolean.FALSE.equals(fila.getIntervenido()));
         }
     }
 
@@ -180,12 +188,25 @@ class MarcasDeVisita {
             List<Medido> medidas = medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto);
             // En un par la misma marca va al motor, a la bomba o a los dos, con todo lo suyo.
             for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
-                    disciplina, estricto)) {
+                    r.parte(), disciplina, estricto)) {
                 Marca m = new Marca(conjunto, elemento, SubstationService.textoCorto(r.detalle(), LARGO_DETALLE), equipo,
                         conHallazgo, conHallazgo ? SubstationService.textoCorto(r.hallazgoDetalle(), LARGO_DETALLE) : null,
-                        critico, medidas, estado(r.estado(), disciplina));
+                        critico, medidas, estado(r.estado(), disciplina), true);
                 if (m.estado() == null && r.estado() == null) {
                     m = conEstadoAnterior(m, anteriores); // un cliente que no conoce el estado no lo borra al editar
+                }
+                boolean intervenido = r.intervenido() != null ? r.intervenido() : intervenidoAntes(m, anteriores);
+                if (!intervenido) {
+                    if (m.estado() == null) {
+                        log.warn("{} › {} sin intervenir y sin estado: no hay nada que guardar",
+                                conjunto != null ? conjunto.getNombre() : "Sin conjunto", elemento.getNombre());
+                        continue;
+                    }
+                    m = m.soloCalificada();
+                    Marca otra = marcas.get(m.clave());
+                    if (otra != null && otra.intervenido()) {
+                        continue; // repetida: vale la que dice que se trabajó
+                    }
                 }
                 marcas.put(m.clave(), m);
             }
@@ -208,27 +229,112 @@ class MarcasDeVisita {
                 }
             }
             for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
-                    disciplina, estricto)) {
+                    r.parte(), disciplina, estricto)) {
                 Marca m = new Marca(conjunto, elemento, null, equipo, false, null, false, List.of(),
-                        estado(r.estado(), disciplina));
-                marcas.putIfAbsent(m.clave(), m);
+                        estado(r.estado(), disciplina), true);
+                // Lo escribió en «Otro»: se trabajó, aunque el mismo elemento venga también solo calificado.
+                marcas.merge(m.clave(), m, (antes, ahora) -> antes.intervenido() ? antes : ahora);
             }
         }
         List<Marca> resultado = new ArrayList<>(marcas.values());
         exigirEstadoEnTodas(resultado, disciplina);
+        // Solo con un cliente que conoce la regla (V68): los anteriores mandan únicamente lo marcado.
+        if (marcados != null && marcados.stream().anyMatch(r -> r != null && r.intervenido() != null)) {
+            revisarQueEstenTodos(resultado, disciplina, anteriores, estricto);
+        }
         return resultado;
+    }
+
+    /**
+     * El estado va en todos los elementos vigentes del conjunto, se hayan intervenido o no (V68). Se revisa por grupo:
+     * un conjunto en un equipo, o en una línea si es por par (aunque solo se haya trabajado en la bomba). Desde el móvil solo se avisa en el log: el catálogo del
+     * teléfono puede ser más viejo que el del servidor. Al editar es un 400, salvo en un grupo que la visita ya tenía:
+     * ahí solo se exige lo que ya estaba calificado (las visitas viejas no calificaban lo demás).
+     */
+    private void revisarQueEstenTodos(List<Marca> marcas, DisciplinaEntity disciplina,
+            List<EjecucionElementoEntity> anteriores, boolean estricto) {
+        if (!Boolean.TRUE.equals(disciplina.getUsaEstado()) || marcas.stream().noneMatch(m -> m.estado() != null)) {
+            return;
+        }
+        Map<String, List<Marca>> grupos = marcas.stream().filter(m -> m.conjunto() != null)
+                .collect(Collectors.groupingBy(MarcasDeVisita::grupo, LinkedHashMap::new, Collectors.toList()));
+        List<String> faltan = new ArrayList<>();
+        grupos.forEach((clave, suyas) -> {
+            Set<Long> estan = suyas.stream().map(m -> m.elemento().getId()).collect(Collectors.toSet());
+            List<Marca> antes = anteriores.stream().map(Marca::de)
+                    .filter(a -> a.conjunto() != null && grupo(a).equals(clave)).toList();
+            Set<Long> calificadosAntes = antes.stream().filter(a -> a.estado() != null).map(a -> a.elemento().getId())
+                    .collect(Collectors.toSet());
+            ConjuntoEntity conjunto = suyas.get(0).conjunto();
+            String noSePide = destinoQueNoSePide(conjunto, suyas);
+            catalogoElementos.elementosDe(conjunto.getId()).stream()
+                    .filter(e -> noSePide == null || !noSePide.equals(e.destino()))
+                    // Lo que tiene su propio paso (la alineación láser) se registra con sus medidas, no con un estado.
+                    .filter(e -> !Boolean.TRUE.equals(e.pasoPropio()))
+                    .filter(e -> !estan.contains(e.id()) && (antes.isEmpty() || calificadosAntes.contains(e.id())))
+                    .forEach(e -> faltan.add(conjunto.getNombre() + " › " + e.nombre()));
+        });
+        if (faltan.isEmpty()) {
+            return;
+        }
+        String texto = faltan.stream().distinct().sorted().collect(Collectors.joining(", "));
+        if (estricto) {
+            throw new BadRequestException("Falta el estado (Bueno, Regular o Malo) de: " + texto);
+        }
+        log.warn("Visita de {} sin el estado de todos los elementos: {}", disciplina.getCodigo(), texto);
+    }
+
+    /**
+     * En un par donde solo se trabajó en una parte («solo la bomba»), lo propio de la otra no se pide (QA 2026-12-21:
+     * no obligar a calificar el devanado del motor si no se tocó). Devuelve el destino que no se exige (MOTOR o BOMBA),
+     * o null si se trabajó en los dos o no es un par.
+     */
+    private static String destinoQueNoSePide(ConjuntoEntity conjunto, List<Marca> suyas) {
+        if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
+            return null;
+        }
+        Set<String> roles = suyas.stream().filter(m -> m.intervenido() && m.equipo() != null && m.equipo().esDelPar())
+                .map(m -> m.equipo().getRolPar()).collect(Collectors.toSet());
+        if (roles.equals(Set.of(EquipoEntity.ROL_BOMBA))) {
+            return ConjuntoElementoEntity.DESTINO_MOTOR;
+        }
+        if (roles.equals(Set.of(EquipoEntity.ROL_MOTOR))) {
+            return ConjuntoElementoEntity.DESTINO_BOMBA;
+        }
+        return null;
+    }
+
+    /** El conjunto en un equipo; en un par, en su línea (el motor y la bomba son un solo grupo). */
+    private static String grupo(Marca m) {
+        EquipoEntity e = m.equipo();
+        boolean porLinea = Boolean.TRUE.equals(m.conjunto().getEsPar()) && e != null && e.getSubsistema() != null;
+        return m.conjunto().getId() + ":" + (porLinea ? "L" + e.getSubsistema().getId() : "E" + (e != null ? e.getId() : 0));
+    }
+
+    private static boolean esDeLosDos(String destino) {
+        return destino == null || ConjuntoElementoEntity.DESTINO_AMBOS.equals(destino);
+    }
+
+    /** Cliente que no dice si se intervino: lo guardado para ese elemento; si es nuevo, se intervino. */
+    private static boolean intervenidoAntes(Marca m, List<EjecucionElementoEntity> anteriores) {
+        return anteriores.stream().map(Marca::de).filter(a -> a.clave().equals(m.clave())).findFirst()
+                .map(Marca::intervenido).orElse(true);
     }
 
     /**
      * A qué equipos va una marca. En un conjunto por par la reparte {@link CatalogoEquipos#paraPar} según el destino
      * del elemento: desde el móvil siempre, y al editar cuando el cliente manda la línea (la web corrige fila por
-     * fila, con el equipo de cada una, y no se vuelve a repartir). Fuera de un par, un solo equipo (o ninguno).
+     * fila, con el equipo de cada una, y no se vuelve a repartir). Si el operario dijo en qué parte trabajó (MOTOR o
+     * BOMBA), lo que es de los dos va solo a ese; lo propio del otro equipo, que solo se califica, va al suyo. Fuera de un par, un solo equipo (o ninguno).
      */
     private List<EquipoEntity> equiposDeLaMarca(EstacionEntity estacion, ConjuntoEntity conjunto, ElementoEntity elemento,
-            Long equipoId, Long subsistemaId, DisciplinaEntity disciplina, boolean estricto) {
+            Long equipoId, Long subsistemaId, String parte, DisciplinaEntity disciplina, boolean estricto) {
         if (conjunto != null && Boolean.TRUE.equals(conjunto.getEsPar()) && (subsistemaId != null || !estricto)) {
             String destino = conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
                     .map(ConjuntoElementoEntity::getDestino).orElse(null);
+            if (esDeLosDos(destino)) {
+                destino = destinoPedido(parte);
+            }
             return catalogoEquipos.paraPar(estacion, conjunto, equipoId, subsistemaId, destino, disciplina, estricto);
         }
         return java.util.Collections.singletonList(
@@ -247,7 +353,7 @@ class MarcasDeVisita {
                 .filter(a -> a.getEstado() != null && Marca.de(a).clave().equals(m.clave()))
                 .findFirst()
                 .map(a -> new Marca(m.conjunto(), m.elemento(), m.detalle(), m.equipo(), m.conHallazgo(),
-                        m.hallazgoDetalle(), m.critico(), m.medidas(), a.getEstado()))
+                        m.hallazgoDetalle(), m.critico(), m.medidas(), a.getEstado(), m.intervenido()))
                 .orElse(m);
     }
 
@@ -266,13 +372,15 @@ class MarcasDeVisita {
     /**
      * Todo o nada: si un elemento de la visita dice cómo quedó, todos deben decirlo. Ninguno es válido (móviles
      * anteriores a V61, «No reportar»). Los elementos «sin conjunto» de visitas viejas no cuentan. Es un 400 también
-     * desde el móvil: un registro a medias no lo produce ninguna versión.
+     * desde el móvil: un registro a medias no lo produce ninguna versión. Lo que tiene su propio paso (la alineación
+     * láser) no cuenta: se registra con sus medidas y el móvil no le pide estado (revisión 2026-12-22: con estado
+     * exigido, toda visita con «Sí» en la alineación quedaba rechazada para siempre).
      */
-    static void exigirEstadoEnTodas(List<Marca> marcas, DisciplinaEntity disciplina) {
+    void exigirEstadoEnTodas(List<Marca> marcas, DisciplinaEntity disciplina) {
         if (!Boolean.TRUE.equals(disciplina.getUsaEstado())) {
             return;
         }
-        List<Marca> conConjunto = marcas.stream().filter(m -> m.conjunto() != null).toList();
+        List<Marca> conConjunto = marcas.stream().filter(m -> m.conjunto() != null && !tienePasoPropio(m)).toList();
         if (conConjunto.stream().noneMatch(m -> m.estado() != null)) {
             return;
         }
@@ -282,6 +390,11 @@ class MarcasDeVisita {
         if (!faltan.isEmpty()) {
             throw new BadRequestException("Falta el estado (Bueno, Regular o Malo) de: " + String.join(", ", faltan));
         }
+    }
+
+    private boolean tienePasoPropio(Marca m) {
+        return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(m.conjunto().getId(), m.elemento().getId())
+                .map(ce -> Boolean.TRUE.equals(ce.getPasoPropio())).orElse(false);
     }
 
     /**
@@ -381,6 +494,7 @@ class MarcasDeVisita {
             f.setHallazgoDetalle(m.hallazgoDetalle());
             f.setCritico(m.critico());
             f.setEstado(m.estado());
+            f.setIntervenido(m.intervenido());
             aplicarMedidas(f, m.medidas());
         }
         deseadas.values().forEach(m -> {
@@ -394,6 +508,7 @@ class MarcasDeVisita {
                     .hallazgoDetalle(m.hallazgoDetalle())
                     .critico(m.critico())
                     .estado(m.estado())
+                    .intervenido(m.intervenido())
                     .build();
             aplicarMedidas(nueva, m.medidas());
             filas.add(nueva);
@@ -436,6 +551,7 @@ class MarcasDeVisita {
                         + (m.conHallazgo() ? " (hallazgo" + (m.hallazgoDetalle() != null ? ": " + m.hallazgoDetalle() : "") + ")" : "")
                         + (m.critico() ? " (crítico)" : "")
                         + (m.estado() != null ? " (" + estadoLegible(m.estado()) + ")" : "")
+                        + (m.intervenido() ? "" : " (solo revisado)")
                         + (m.medidas().isEmpty() ? "" : " [" + FormatoMedidas.deCatalogo(m.medidas().stream()
                                 .map(x -> Map.entry(x.medida(), x.valor())).toList()) + "]"))
                 .sorted()

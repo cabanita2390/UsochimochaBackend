@@ -16,8 +16,18 @@ public record HojaVidaEquipoResponse(
         Integer hallazgosAbiertos,
         HojaVidaProximoCambio proximoCambio,
         @Schema(description = "Elementos del conjunto con su historia en este equipo") List<Elemento> elementos,
-        @Schema(description = "Repuestos cambiados, del más reciente al más viejo") List<Repuesto> repuestos
+        @Schema(description = "Repuestos cambiados, del más reciente al más viejo") List<Repuesto> repuestos,
+        @Schema(description = "Equipo compartido: hallazgos abiertos en otras disciplinas, por nombre de disciplina (vacío si no hay)")
+        java.util.Map<String, Integer> hallazgosEnOtras
 ) {
+    /** Sin los hallazgos de otras disciplinas. */
+    public HojaVidaEquipoResponse(EquipoResponse equipo, String estado, List<String> atencion, LocalDate ultimaVisita,
+            Integer visitasAnio, Integer hallazgosAbiertos, HojaVidaProximoCambio proximoCambio, List<Elemento> elementos,
+            List<Repuesto> repuestos) {
+        this(equipo, estado, atencion, ultimaVisita, visitasAnio, hallazgosAbiertos, proximoCambio, elementos, repuestos,
+                java.util.Map.of());
+    }
+
     public record Elemento(
             Long elementoId,
             @Schema(example = "Borneras de potencia") String nombre,
@@ -40,7 +50,9 @@ public record HojaVidaEquipoResponse(
             String repuesto,
             String responsable,
             @Schema(description = "En esta visita aquí se encontró el problema (V57)") Boolean conHallazgo,
-            @Schema(description = "Lo que se le encontró; null si no escribió") String hallazgoDetalle
+            @Schema(description = "Lo que se le encontró; null si no escribió") String hallazgoDetalle,
+            @Schema(description = "Cómo quedó en esta visita: BUENO, REGULAR o MALO; null si no se reportó", example = "BUENO") String estado,
+            @Schema(description = "false = en esta visita solo se calificó o no se marcó, no se trabajó en él (V68)") Boolean intervenido
     ) {
     }
 

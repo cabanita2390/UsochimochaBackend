@@ -9,10 +9,12 @@ import com.app.usochicamochabackend.substation.application.dto.ListaRepuestosRes
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationListasRepuestosUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionRepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ListaRepuestosEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.EjecucionRepuestoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ListaRepuestosRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Listas de repuestos compartidas (V61, D19): las referencias que se repiten en muchos elementos (rodamientos,
@@ -39,6 +43,7 @@ public class SubstationListasRepuestosService implements SubstationListasRepuest
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final DisciplinaRepository disciplinaRepository;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final EjecucionRepuestoRepository ejecucionRepuestoRepository;
     private final SaveActionUseCase saveActionUseCase;
 
     @Override
@@ -106,9 +111,25 @@ public class SubstationListasRepuestosService implements SubstationListasRepuest
 
     private ListaRepuestosResponse respuesta(ListaRepuestosEntity l) {
         return new ListaRepuestosResponse(l.getId(), l.getNombre(), l.getDisciplina().getCodigo(), l.getStatus(),
-                repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(l.getId()).stream()
-                        .filter(RepuestoEntity::getStatus).map(RepuestoResponse::fromEntity).toList(),
+                conUso(repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(l.getId()).stream()
+                        .filter(RepuestoEntity::getStatus).toList()),
                 usadaEn(l.getId()));
+    }
+
+    private List<RepuestoResponse> conUso(List<RepuestoEntity> repuestos) {
+        if (repuestos.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Long> visitas = ejecucionRepuestoRepository.visitasPorRepuesto(
+                        repuestos.stream().map(RepuestoEntity::getId).toList()).stream()
+                .collect(Collectors.toMap(f -> (Long) f[0], f -> (Long) f[1]));
+        return repuestos.stream()
+                .map(r -> RepuestoResponse.conUso(r, visitas.getOrDefault(r.getId(), 0L),
+                        Boolean.TRUE.equals(r.getProvisional())
+                                ? ejecucionRepuestoRepository.findFirstByRepuesto_IdOrderByIdAsc(r.getId())
+                                        .map(EjecucionRepuestoEntity::getEjecucion).orElse(null)
+                                : null))
+                .toList();
     }
 
     private List<String> usadaEn(Long listaId) {

@@ -42,24 +42,33 @@ public record ConjuntoElementosRequest(
             Boolean pasoPropio,
             @Schema(description = "Lista de repuestos compartida que usa (V61): el paso «Repuestos» ofrece los de la lista en "
                     + "vez de los suyos. null = no se cambia; 0 = deja de usar lista", example = "4")
-            Long listaRepuestosId
+            Long listaRepuestosId,
+            @Schema(description = "Conjunto por par, destino AMBOS (V73): una sola pieza para el motor y la bomba. "
+                    + "null = no se cambia") Boolean piezaUnica
     ) {
+        /** Sin pieza única (clientes anteriores a V73): no se cambia. */
+        public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
+                Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaItem> medidas, String destino, Boolean pasoPropio,
+                Long listaRepuestosId) {
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio,
+                    listaRepuestosId, null);
+        }
         /** Sin lista de repuestos (clientes anteriores a las listas): no se cambia. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
                 Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaItem> medidas, String destino, Boolean pasoPropio) {
-            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio, null);
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio, null, null);
         }
 
         /** Sin destino ni paso propio (clientes anteriores a V61): no se cambian. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
                 Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaItem> medidas) {
-            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, null, null, null);
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, null, null, null, null);
         }
 
         /** Sin medidas (clientes anteriores a V59): las medidas no se tocan. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos,
                 Integer vidaUtilMeses, Integer vidaUtilHoras) {
-            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, null, null, null, null);
+            this(elementoId, nombre, pideDetalle, repuestos, vidaUtilMeses, vidaUtilHoras, null, null, null, null, null);
         }
 
         /** Sin repuestos (clientes anteriores a la hoja de vida): los repuestos no se tocan. */
@@ -69,7 +78,7 @@ public record ConjuntoElementosRequest(
 
         /** Sin vida útil del elemento (clientes anteriores a V58): queda sin fecha. */
         public Item(Long elementoId, String nombre, Boolean pideDetalle, List<RepuestoItem> repuestos) {
-            this(elementoId, nombre, pideDetalle, repuestos, null, null, null, null, null, null);
+            this(elementoId, nombre, pideDetalle, repuestos, null, null, null, null, null, null, null);
         }
     }
 

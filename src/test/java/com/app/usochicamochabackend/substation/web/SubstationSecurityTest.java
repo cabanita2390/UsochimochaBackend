@@ -194,10 +194,18 @@ class SubstationSecurityTest {
             "POST,   /api/v1/substation/tipos-equipo,               SUPERVISOR_OPERATIVO, false",
             "PUT,    /api/v1/substation/tipos-equipo/1,             SUPERVISOR_OPERATIVO, false",
             "PATCH,  /api/v1/substation/tipos-equipo/1/estado,      ADMIN,                true",
+            "POST,   /api/v1/substation/tipos-equipo/1/repuestos,   ADMIN,                true",
+            "POST,   /api/v1/substation/tipos-equipo/1/repuestos,   SUPERVISOR_OPERATIVO, false",
             // Por revisar (V61): la web lo lee; marcar visto el crítico escrito, solo ADMIN
             "GET,    /api/v1/substation/por-revisar,                SUPERVISOR_OPERATIVO, true",
             "GET,    /api/v1/substation/por-revisar,                OPERARIO,             false",
             "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, ADMIN,          true",
+            "PATCH,  /api/v1/substation/repuestos/1/confirmar, ADMIN, true",
+            "PATCH,  /api/v1/substation/repuestos/1/confirmar, SUPERVISOR_OPERATIVO, false",
+            "PATCH,  /api/v1/substation/repuestos/1/confirmar, OPERARIO, false",
+            "PATCH,  /api/v1/substation/conjunto-elementos/1/confirmar, ADMIN, true",
+            "PATCH,  /api/v1/substation/conjunto-elementos/1/confirmar, SUPERVISOR_OPERATIVO, false",
+            "PATCH,  /api/v1/substation/conjunto-elementos/1/confirmar, OPERARIO, false",
             "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, SUPERVISOR_OPERATIVO, false",
             "PATCH,  /api/v1/substation/ejecuciones/1/critico-otro/visto, OPERARIO,       false",
     })

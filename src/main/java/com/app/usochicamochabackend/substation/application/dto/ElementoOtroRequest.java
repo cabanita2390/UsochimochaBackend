@@ -16,8 +16,15 @@ public record ElementoOtroRequest(
         @Schema(description = "Conjunto por par (V61): a qué va el elemento nuevo, MOTOR, BOMBA o AMBOS; null = AMBOS",
                 example = "BOMBA")
         String destino,
-        @Schema(description = "Conjunto por par (V61): la línea marcada", example = "3") Long subsistemaId
+        @Schema(description = "Conjunto por par (V61): la línea marcada", example = "3") Long subsistemaId,
+        @Schema(description = "Conjunto por par: en qué se trabajó de esa línea, MOTOR o BOMBA; null o AMBOS = los dos "
+                + "(según destino). Ver ElementoMarcadoRequest.parte", example = "BOMBA") String parte
 ) {
+    /** Sin decir en qué parte del par se trabajó (móviles anteriores). */
+    public ElementoOtroRequest(Long conjuntoId, String texto, Long equipoId, String estado, String destino, Long subsistemaId) {
+        this(conjuntoId, texto, equipoId, estado, destino, subsistemaId, null);
+    }
+
     /** Fuera de un conjunto por par. */
     public ElementoOtroRequest(Long conjuntoId, String texto, Long equipoId, String estado) {
         this(conjuntoId, texto, equipoId, estado, null, null);

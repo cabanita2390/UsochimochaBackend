@@ -113,6 +113,10 @@ public class CatalogoMedidas {
             m.setEntero(false);
             m.setOpciones(null);
             if (MedidaEntity.NUMERO.equals(tipo)) {
+                // La columna es NUMERIC(12,3): 9 cifras enteras y 3 decimales.
+                if (!cabe(item.minimo(), 9, 3) || !cabe(item.maximo(), 9, 3)) {
+                    throw error("«" + nombreFinal + "»: el mínimo y el máximo van con hasta 9 cifras y 3 decimales");
+                }
                 if (item.minimo() != null && item.maximo() != null && item.minimo().compareTo(item.maximo()) > 0) {
                     throw error("«" + nombreFinal + "»: el mínimo es mayor que el máximo");
                 }
@@ -183,9 +187,10 @@ public class CatalogoMedidas {
                 BigDecimal n;
                 try {
                     // «0,12» del teclado en español vale igual que «0.12».
-                    n = new BigDecimal(v.replace(',', '.'));
+                    n = numeroRazonable(v);
                 } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("«" + m.getNombre() + "» debe ser un número: «" + v + "»");
+                    throw new IllegalArgumentException("«" + m.getNombre() + "» debe ser un número de hasta "
+                            + MAX_ENTEROS + " cifras y " + MAX_DECIMALES + " decimales: «" + recortado(v) + "»");
                 }
                 if (Boolean.TRUE.equals(m.getEntero()) && n.stripTrailingZeros().scale() > 0) {
                     throw new IllegalArgumentException("«" + m.getNombre() + "» debe ser un número entero: «" + v + "»");
@@ -211,6 +216,45 @@ public class CatalogoMedidas {
             }
             default -> throw new IllegalArgumentException("«" + m.getNombre() + "» tiene un tipo desconocido");
         }
+    }
+
+    /** Lo más largo que se acepta como medida numérica: más que eso no es una lectura de un instrumento. */
+    static final int MAX_ENTEROS = 12;
+    static final int MAX_DECIMALES = 6;
+
+    /**
+     * Un número de una medida, con tope de tamaño (revisión 2026-12-22): «1E+999999999» es un BigDecimal válido, pero
+     * escribirlo sin notación científica ocupa mil millones de caracteres y tumba el servidor. Con más de
+     * {@link #MAX_ENTEROS} cifras enteras o {@link #MAX_DECIMALES} decimales (ya sin ceros de más) es NumberFormatException.
+     */
+    static BigDecimal numeroRazonable(String valor) {
+        String v = valor.trim().replace(',', '.');
+        if (v.length() > 40) {
+            throw new NumberFormatException("demasiado largo");
+        }
+        BigDecimal n = new BigDecimal(v);
+        if (!razonable(n)) {
+            throw new NumberFormatException("fuera de tamaño");
+        }
+        return n.signum() == 0 ? BigDecimal.ZERO : n.stripTrailingZeros();
+    }
+
+    /** Null o de un tamaño que se puede guardar y escribir ({@link #numeroRazonable}). */
+    static boolean razonable(BigDecimal n) {
+        return cabe(n, MAX_ENTEROS, MAX_DECIMALES);
+    }
+
+    /** Null o con a lo sumo tantas cifras enteras y tantos decimales (sin contar ceros de más). */
+    public static boolean cabe(BigDecimal n, int enteros, int decimales) {
+        if (n == null || n.signum() == 0) {
+            return true;
+        }
+        BigDecimal limpio = n.stripTrailingZeros();
+        return (long) limpio.precision() - limpio.scale() <= enteros && limpio.scale() <= decimales;
+    }
+
+    private static String recortado(String v) {
+        return v.length() > 40 ? v.substring(0, 40) + "…" : v;
     }
 
     /** El valor guardado de una medida numérica se sale del rango que tiene hoy en Configuración. */
@@ -245,7 +289,13 @@ public class CatalogoMedidas {
         if (n == null) {
             return "sin tope";
         }
-        String s = n.stripTrailingZeros().toPlainString();
+        BigDecimal limpio = n.stripTrailingZeros();
+        // Un número gigante (o diminuto) no se escribe entero: ocuparía millones de caracteres.
+        if (Math.abs((long) limpio.precision() - limpio.scale()) > LARGO_VALOR || limpio.scale() > LARGO_VALOR) {
+            String c = limpio.toString();
+            return c.length() > LARGO_VALOR ? c.substring(0, LARGO_VALOR) : c;
+        }
+        String s = limpio.toPlainString();
         return s.length() > LARGO_VALOR ? s.substring(0, LARGO_VALOR) : s;
     }
 

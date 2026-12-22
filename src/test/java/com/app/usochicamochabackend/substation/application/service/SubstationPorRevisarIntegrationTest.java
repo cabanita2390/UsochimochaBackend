@@ -3,6 +3,7 @@ package com.app.usochicamochabackend.substation.application.service;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.entity.UserEntity;
 import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
+import com.app.usochicamochabackend.substation.application.dto.ConfirmarRepuestoRequest;
 import com.app.usochicamochabackend.substation.application.dto.EjecucionRequest;
 import com.app.usochicamochabackend.substation.application.dto.EjecucionResponse;
 import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoRequest;
@@ -64,6 +65,8 @@ class SubstationPorRevisarIntegrationTest {
     @Autowired private ConjuntoElementoRepository conjuntoElementoRepository;
     @Autowired private ListaRepuestosRepository listaRepuestosRepository;
     @Autowired private RepuestoRepository repuestoRepository;
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationCatalogAdminUseCase catalogAdminUseCase;
+    @Autowired private jakarta.persistence.EntityManager entityManager;
 
     private UserPrincipal operario;
     private UserPrincipal admin;
@@ -89,7 +92,7 @@ class SubstationPorRevisarIntegrationTest {
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OPCIONAL).usaElementos(true).build());
         electromecanico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTROMECANICO")
                 .nombre("Electromecánico").conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true)
-                .usaCriticos(true).usaEstado(true).build());
+                .usaCriticos(true).usaEstado(true).usaRepuestos(true).build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
         inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección equipos electromecánicos")
@@ -158,5 +161,99 @@ class SubstationPorRevisarIntegrationTest {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> porRevisarUseCase.marcarCriticoVisto(v.id(), admin));
         assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+    }
+
+    @Test
+    void confirmarDejaLaListaSinAbrirLaConfiguracion() {
+        visita(null, List.of(new ElementoOtroRequest(valvulas.getId(), "Válvula de pie")));
+        RepuestoEntity bueno = repuestoRepository.save(RepuestoEntity.builder().conjuntoElemento(mariposa).nombre("6311 ZZ")
+                .clave("6311zz").build());
+        RepuestoEntity escrito = repuestoRepository.save(RepuestoEntity.builder().conjuntoElemento(mariposa).nombre("SKF 6311 ZZ")
+                .clave("skf6311zz").provisional(true).build());
+
+        PorRevisarResponse r = porRevisarUseCase.listar("ELECTROMECANICO");
+        assertEquals(List.of(new PorRevisarResponse.Opcion(bueno.getId(), "6311 ZZ")), r.repuestos().get(0).opciones());
+
+        ResponseStatusException repetido = assertThrows(ResponseStatusException.class,
+                () -> porRevisarUseCase.confirmarRepuesto(escrito.getId(), new ConfirmarRepuestoRequest("6311-zz"), admin));
+        assertEquals(HttpStatus.CONFLICT, repetido.getStatusCode());
+        assertEquals("6311 ZZ SKF", porRevisarUseCase.confirmarRepuesto(escrito.getId(), new ConfirmarRepuestoRequest("6311 ZZ SKF"), admin).nombre());
+        porRevisarUseCase.confirmarElemento(r.elementos().get(0).conjuntoElementoId(), admin);
+        assertEquals(0, porRevisarUseCase.listar("ELECTROMECANICO").total());
+    }
+
+    @Test
+    void alConfirmarSeLePoneLaVidaUtilYLasVisitasQueLoUsaronSeRecalculan() {
+        EjecucionResponse v = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(LocalDate.of(2026, 3, 22), 3, 4,
+                ayalas.getId(), "ELECTROMECANICO", "PREVENTIVO", "INSPECCION", inspeccion.getId(), null, null, "CONFORME",
+                "Se cambia la cruceta", null, UUID.randomUUID(), null, List.of(valvulas.getId()), null, null, null,
+                List.of(new ElementoMarcadoRequest(valvulas.getId(), mariposa.getElemento().getId(), null, null, null,
+                        null, null, null, null)), null,
+                List.of(new com.app.usochicamochabackend.substation.application.dto.RepuestoVisitaRequest(null,
+                        valvulas.getId(), mariposa.getElemento().getId(), null, null, "Cruceta acople", java.math.BigDecimal.ONE)),
+                null, null, null, null), operario);
+        assertEquals(1, v.repuestos().size());
+        assertNull(v.repuestos().get(0).proximoCambioFecha(), "Escrito a mano: sin vida útil");
+        Long id = v.repuestos().get(0).repuestoId();
+
+        // Sin cambiarVidaUtil (web anterior) la deja como estaba.
+        porRevisarUseCase.confirmarRepuesto(id, new ConfirmarRepuestoRequest(null), admin);
+        assertNull(repuestoRepository.findById(id).orElseThrow().getVidaUtilMeses());
+
+        porRevisarUseCase.confirmarRepuesto(id, new ConfirmarRepuestoRequest(null, 6, null, true), admin);
+        assertEquals(6, repuestoRepository.findById(id).orElseThrow().getVidaUtilMeses());
+        assertEquals(LocalDate.of(2026, 9, 22), ejecucionUseCase.obtenerEjecucion(v.id()).repuestos().get(0).proximoCambioFecha());
+
+        // «Sin vida útil»: los dos null con cambiarVidaUtil.
+        porRevisarUseCase.confirmarRepuesto(id, new ConfirmarRepuestoRequest(null, null, null, true), admin);
+        assertNull(ejecucionUseCase.obtenerEjecucion(v.id()).repuestos().get(0).proximoCambioFecha());
+    }
+
+    // ---------------------------------------------------------------------
+    // Revisión 2026-12-22: guardar en Configuración no decide por el administrador
+    // ---------------------------------------------------------------------
+
+    @Test
+    void loQueLlegaDelCelularHaceQueUnaPaginaAbiertaDesdeAntesNoLoBorreAlGuardar() {
+        int vista = conjuntoRepository.findById(valvulas.getId()).orElseThrow().getVersion();
+        visita(null, List.of(new ElementoOtroRequest(valvulas.getId(), "Válvula de pie")));
+        entityManager.flush();
+        entityManager.clear(); // cada pedido es su propia transacción: el guardado lee la versión de la base
+
+        // La página se abrió antes de la visita: manda solo la mariposa con la versión que vio.
+        var soloMariposa = new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest(List.of(
+                new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest.Item(
+                        mariposa.getElemento().getId(), null, false)), vista);
+        ResponseStatusException viejo = assertThrows(ResponseStatusException.class,
+                () -> catalogAdminUseCase.guardarElementosConjunto(valvulas.getId(), soloMariposa, admin));
+        assertEquals(HttpStatus.CONFLICT, viejo.getStatusCode());
+        assertEquals(List.of("Válvula de pie"), porRevisarUseCase.listar("ELECTROMECANICO").elementos().stream()
+                .map(PorRevisarResponse.Elemento::elemento).toList(), "sigue ahí, por revisar");
+    }
+
+    @Test
+    void guardarElConjuntoConUnPorRevisarNoLoConfirma() {
+        visita(null, List.of(new ElementoOtroRequest(valvulas.getId(), "Válvula de pie")));
+        RepuestoEntity escrito = repuestoRepository.save(RepuestoEntity.builder().conjuntoElemento(mariposa).nombre("Empaque 8\"")
+                .clave("empaque8").provisional(true).build());
+        entityManager.flush();
+        entityManager.clear();
+        Long dePie = conjuntoElementoRepository.findById(porRevisarUseCase.listar("ELECTROMECANICO").elementos().get(0)
+                .conjuntoElementoId()).orElseThrow().getElemento().getId();
+        int version = conjuntoRepository.findById(valvulas.getId()).orElseThrow().getVersion();
+
+        // La web manda de vuelta todo lo que muestra, también lo «Por revisar».
+        catalogAdminUseCase.guardarElementosConjunto(valvulas.getId(),
+                new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest(List.of(
+                        new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest.Item(
+                                mariposa.getElemento().getId(), null, false, List.of(
+                                        new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest.RepuestoItem(
+                                                escrito.getId(), "Empaque 8\"", null, null, null))),
+                        new com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest.Item(dePie, null, false)),
+                        version), admin);
+
+        PorRevisarResponse r = porRevisarUseCase.listar("ELECTROMECANICO");
+        assertEquals(List.of("Válvula de pie"), r.elementos().stream().map(PorRevisarResponse.Elemento::elemento).toList());
+        assertEquals(List.of("Empaque 8\""), r.repuestos().stream().map(PorRevisarResponse.Repuesto::nombre).toList());
     }
 }
