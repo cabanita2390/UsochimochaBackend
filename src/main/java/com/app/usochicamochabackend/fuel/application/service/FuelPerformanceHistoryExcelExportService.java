@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -60,7 +61,7 @@ public class FuelPerformanceHistoryExcelExportService implements ReporteExcel {
     // si las fechas vienen vacías, así que acá se fuerza un rango amplio explícito.
     private static final LocalDate FECHA_INICIO_HISTORICO = LocalDate.of(2000, 1, 1);
 
-    private static final DateTimeFormatter MES_TITULO = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("es-CO"));
+    private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
     // Nombre de hoja: yyyy-MM (sin caracteres inválidos para Excel, ordena
     // cronológicamente solo con orden alfabético de las pestañas).
     private static final DateTimeFormatter MES_SHEET_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
@@ -82,6 +83,7 @@ public class FuelPerformanceHistoryExcelExportService implements ReporteExcel {
     @Override public String modulo() { return ReporteExcel.COMBUSTIBLE; }
     @Override public boolean usaPeriodo() { return true; }
     @Override public String periodoInicial() { return "todo"; }
+    @Override public boolean clasico() { return true; }
 
     @Override
     public List<FiltroReporte> filtros() {
@@ -89,7 +91,7 @@ public class FuelPerformanceHistoryExcelExportService implements ReporteExcel {
                 FiltroReporte.contexto("activoId", "Activo", true));
     }
 
-    /** "rendimiento_historial_vehiculo_12" (el motor le agrega el periodo). */
+    /** Si el activo no tiene nombre; con nombre es "rendimiento_ABC_123" (ver llenar). */
     @Override
     public String nombreArchivo(PeticionReporte p) {
         return "rendimiento_historial_" + p.filtroObligatorio("tipo").toLowerCase(Locale.ROOT) + "_" + p.filtroObligatorio("activoId");
@@ -138,43 +140,38 @@ public class FuelPerformanceHistoryExcelExportService implements ReporteExcel {
         Map<YearMonth, List<FuelPerformanceResponse>> porMes = filas.stream()
                 .collect(Collectors.groupingBy(f -> YearMonth.from(f.fechaRegistro()), TreeMap::new, Collectors.toList()));
 
-        String activo = filas.get(0).identificacionActivo();
         String medicion = esMaquina ? "Horómetro" : "Kilometraje";
         String ejec = esMaquina ? "Horas" : "Km";
-        String unidadFisicaLabel = "M3".equals(unidadFisica) ? "m³" : "gal";
+        String sufijo = esMaquina ? " h" : " km";
+        String unidadFisicaLabel = "M3".equals(unidadFisica) ? " m³" : " gal";
         List<ColumnaExcel<FuelPerformanceResponse>> cols = List.of(
-                ColumnaExcel.fechaHora("Fecha", FuelPerformanceResponse::fechaRegistro),
-                ColumnaExcel.texto("Producto", f -> nombreFuelTypeById.get(f.fuelTypeId())),
-                ColumnaExcel.decimal("Consumo estándar (A) " + unidadConsumoLabel(unidadConsumo), FuelPerformanceResponse::consumoEstandar),
-                ColumnaExcel.decimal("Tamaño del tanque (gal)", f -> tanqueCapacidadGal),
-                ColumnaExcel.decimal("Total tanqueado (F, " + unidadFisicaLabel + ")", FuelPerformanceResponse::galonesReal).conTotal(),
-                ColumnaExcel.decimal(medicion + " anterior (B)", FuelPerformanceResponse::horometroAnterior),
-                ColumnaExcel.decimal(medicion + " actual (C)", FuelPerformanceResponse::horometroActual),
-                ColumnaExcel.decimal(ejec + " esperadas (H = F×A)", (FuelPerformanceResponse f) -> esperado(f)).conTotal(),
-                ColumnaExcel.decimal(ejec + " ejecutadas (D = C−B)", (FuelPerformanceResponse f) -> nullToZero(f.ejecutado())).conTotal(),
-                ColumnaExcel.decimal("Diferencia (D − H)", (FuelPerformanceResponse f) -> nullToZero(f.ejecutado()).subtract(esperado(f)))
-                        .conEstado(f -> nullToZero(f.ejecutado()).subtract(esperado(f)).signum() < 0 ? Estado.ALERTA : null),
-                ColumnaExcel.porcentaje("% eficiencia (D ÷ H)", this::eficiencia),
+                ColumnaExcel.texto("Activo", f -> vacio(f.identificacionActivo())),
+                ColumnaExcel.texto("Producto", f -> vacio(nombreFuelTypeById.get(f.fuelTypeId()))),
+                ColumnaExcel.texto("Fecha", f -> f.fechaRegistro().format(FECHA)),
+                ColumnaExcel.general("Consumo estándar (A)", f -> fmt2(f.consumoEstandar()) + " " + unidadConsumoLabel(unidadConsumo)),
+                ColumnaExcel.general("Tamaño tanque (gal)", f -> tanqueCapacidadGal != null ? fmt2(tanqueCapacidadGal) + " gal" : "—"),
+                ColumnaExcel.general("Total tanqueado, último registro (F)", f -> fmt2(f.galonesReal()) + unidadFisicaLabel),
+                ColumnaExcel.general(medicion + " anterior (B)", f -> fmt2(f.horometroAnterior()) + sufijo),
+                ColumnaExcel.general(medicion + " actual (C)", f -> fmt2(f.horometroActual()) + sufijo),
+                ColumnaExcel.general(ejec + " esperadas por el combustible (H = F×A)", f -> fmt2(esperado(f)) + sufijo),
+                ColumnaExcel.general(ejec + " ejecutadas (D = C−B)", f -> fmt2(f.ejecutado()) + sufijo),
+                ColumnaExcel.general("Diferencia ejecutado / esperado (D − H)", (FuelPerformanceResponse f) ->
+                                (diferencia(f).signum() >= 0 ? "+" : "−") + fmt2(diferencia(f).abs()) + sufijo)
+                        .conEstado(f -> diferencia(f).signum() < 0 ? Estado.ALERTA : null),
+                ColumnaExcel.general("% Eficiencia (D ÷ H)", f -> eficiencia(f) != null ? fmt2(eficiencia(f)) + "%" : "—"),
                 ColumnaExcel.texto("¿Tanque lleno?", f -> siNo(f.esFull())),
                 ColumnaExcel.texto("Alerta", (FuelPerformanceResponse f) -> siNo(f.alerta())
                         + (Boolean.FALSE.equals(f.usaRangoAprendido()) ? " *" : ""))
                         .conEstado(f -> Boolean.TRUE.equals(f.alerta()) ? Estado.MAL : null));
 
-        {
-            libro.titulo("Historial de rendimiento · " + activo).filtro("Activo", activo).filtro("Tipo", tipo)
-                    .cifra("Tanqueos", filas.size())
-                    .cifra("Meses", porMes.size())
-                    .cifra("Combustible (" + unidadFisicaLabel + ")", filas.stream().map(FuelPerformanceResponse::galonesReal)
-                            .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add).doubleValue())
-                    .cifra("Tanqueos con alerta", filas.stream().filter(f -> Boolean.TRUE.equals(f.alerta())).count())
-                    .nota("* La alerta usa el rango por defecto: el activo todavía no tiene un rango aprendido.");
-            for (Map.Entry<YearMonth, List<FuelPerformanceResponse>> entry : porMes.entrySet()) {
-                String mes = entry.getKey().format(MES_SHEET_FORMATTER);
-                libro.tabla(mes, activo + " · " + capitalizar(entry.getKey().format(MES_TITULO)), cols, entry.getValue());
-            }
-            log.info("Excel de historial de rendimiento generado: activo {} ({}), {} meses, {} filas",
-                    activoId, tipo, porMes.size(), filas.size());
+        porMes.forEach((mes, delMes) -> libro.tablaClasica(mes.format(MES_SHEET_FORMATTER), cols, delMes));
+        // "rendimiento_ABC_123": el nombre del activo, como siempre salió el archivo.
+        String activo = vacio(filas.get(0).identificacionActivo());
+        if (!activo.isBlank()) {
+            libro.nombreArchivo("rendimiento_" + activo.replaceAll("[^A-Za-z0-9]+", "_"));
         }
+        log.info("Excel de historial de rendimiento generado: activo {} ({}), {} meses, {} filas",
+                activoId, tipo, porMes.size(), filas.size());
     }
 
     private BigDecimal esperado(FuelPerformanceResponse f) {
@@ -187,8 +184,20 @@ public class FuelPerformanceHistoryExcelExportService implements ReporteExcel {
                 : nullToZero(f.ejecutado()).divide(esp, 6, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
     }
 
-    private static String capitalizar(String s) {
-        return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.forLanguageTag("es-CO")) + s.substring(1);
+    private BigDecimal diferencia(FuelPerformanceResponse f) {
+        return nullToZero(f.ejecutado()).subtract(esperado(f));
+    }
+
+    /** Formato es-CO (punto de miles, coma decimal), como se lee en pantalla. */
+    private String fmt2(BigDecimal value) {
+        NumberFormat nf = NumberFormat.getNumberInstance(Locale.forLanguageTag("es-CO"));
+        nf.setMinimumFractionDigits(2);
+        nf.setMaximumFractionDigits(2);
+        return nf.format(nullToZero(value));
+    }
+
+    private static String vacio(String s) {
+        return s == null ? "" : s;
     }
 
     private int safeInt(Integer value) {

@@ -1,6 +1,7 @@
 package com.app.usochicamochabackend.common.excel;
 
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
+import com.app.usochicamochabackend.common.excel.reporte.MotorReportes;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +22,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,9 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Todas las descargas a Excel salen del motor único (/api/v1/reportes) con el estilo común: un .xlsx
- * que abre, con la portada "Resumen" de primera hoja y el nombre del archivo con el periodo cuando se
- * pide.
+ * Todas las descargas a Excel salen del motor único (/api/v1/reportes): un .xlsx que abre. Los reportes
+ * nuevos con la portada "Resumen" y el periodo en el nombre; los clásicos con su estructura y su nombre de siempre.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -67,7 +68,7 @@ class DescargasExcelHttpTest {
             "/api/v1/reportes/estaciones-ejecuciones?anio=2026&mes=9",
             "/api/v1/reportes/estaciones-avance?anio=2026&columnas=estacion,criticidad",
     })
-    void cadaDescargaTraeLaPortadaYSeAbre(String url) throws Exception {
+    void cadaDescargaSeAbreYSoloLasNuevasTraenPortada(String url) throws Exception {
         MvcResult r = mockMvc.perform(get(url).with(authentication(ADMIN)))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -75,12 +76,8 @@ class DescargasExcelHttpTest {
         assertEquals(LibroExcel.TIPO_CONTENIDO, r.getResponse().getContentType());
         String disposicion = r.getResponse().getHeader("Content-Disposition");
         assertTrue(disposicion != null && disposicion.contains(".xlsx"), disposicion);
-        if (url.contains("desde=2026-01-01&hasta=2026-12-31")) {
-            assertTrue(disposicion.contains("2026-01-01_a_2026-12-31"), "El nombre dice el periodo: " + disposicion);
-        }
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(r.getResponse().getContentAsByteArray()))) {
-            assertEquals("Resumen", wb.getSheetName(0));
-            assertTrue(wb.getSheetAt(0).getRow(0).getCell(0).getStringCellValue().startsWith("USOCHICAMOCHA"));
+            assertEquals(url.contains("estaciones-"), "Resumen".equals(wb.getSheetName(0)), wb.getSheetName(0));
         }
     }
 
@@ -91,6 +88,7 @@ class DescargasExcelHttpTest {
     void todoReporteDelCatalogoSeDescargaPorElMotor() throws Exception {
         var reportes = motor.listar(List.of("ROLE_ADMIN"));
         assertTrue(reportes.size() >= 20, "Flota, combustible y estaciones: " + reportes.size());
+        assertEquals(15, reportes.stream().filter(MotorReportes.Info::clasico).count(), "los anteriores al motor");
         for (var info : reportes) {
             if (info.filtros().stream().anyMatch(f -> f.obligatorio() && !f.clave().equals("tipo"))) {
                 continue; // El historial de un activo necesita un activo con tanqueos.
@@ -99,12 +97,12 @@ class DescargasExcelHttpTest {
                     ? "?tipo=VEHICULO" : "");
             MvcResult r = mockMvc.perform(get(url).with(authentication(ADMIN))).andExpect(status().isOk()).andReturn();
             String disposicion = r.getResponse().getHeader("Content-Disposition");
-            if (!info.usaPeriodo() && !info.clave().startsWith("estaciones-")) {
-                // Sin periodo (consolidados, hojas de vida): el nombre lleva la fecha de corte.
-                assertTrue(disposicion.contains(info.clave().replace('-', '_') + "_" + LocalDate.now()), disposicion);
+            if (info.clasico()) {
+                assertFalse(disposicion.contains("2026") || disposicion.contains(String.valueOf(LocalDate.now().getYear())),
+                        "El nombre de siempre, sin fechas: " + disposicion);
             }
             try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(r.getResponse().getContentAsByteArray()))) {
-                assertEquals("Resumen", wb.getSheetName(0), info.clave());
+                assertEquals(!info.clasico(), "Resumen".equals(wb.getSheetName(0)), info.clave());
             }
         }
     }

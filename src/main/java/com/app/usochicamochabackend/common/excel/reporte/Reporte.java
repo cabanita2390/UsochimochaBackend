@@ -29,6 +29,7 @@ public final class Reporte implements ReporteExcel {
     private final boolean usaPeriodo;
     private final Set<String> roles;
     private final Llenado llenado;
+    private final String archivoClasico;
 
     private Reporte(Builder b) {
         this.clave = b.clave;
@@ -37,6 +38,7 @@ public final class Reporte implements ReporteExcel {
         this.usaPeriodo = b.usaPeriodo;
         this.roles = b.roles;
         this.llenado = b.llenado;
+        this.archivoClasico = b.archivoClasico;
     }
 
     public static Builder builder(String clave, String titulo, String modulo) {
@@ -48,6 +50,18 @@ public final class Reporte implements ReporteExcel {
     @Override public String modulo() { return modulo; }
     @Override public boolean usaPeriodo() { return usaPeriodo; }
     @Override public Set<String> roles() { return roles; }
+    @Override public boolean clasico() { return archivoClasico != null; }
+
+    /** Los clásicos siempre trajeron todo: abren en "Todo" y el periodo queda para quien lo quiera. */
+    @Override
+    public String periodoInicial() {
+        return clasico() ? "todo" : ReporteExcel.super.periodoInicial();
+    }
+
+    @Override
+    public String nombreArchivo(PeticionReporte p) {
+        return clasico() ? archivoClasico : ReporteExcel.super.nombreArchivo(p);
+    }
 
     @Override
     public void llenar(LibroExcel libro, PeticionReporte p) throws IOException {
@@ -61,6 +75,7 @@ public final class Reporte implements ReporteExcel {
         private boolean usaPeriodo;
         private Set<String> roles = ReporteExcel.ROLES_WEB;
         private Llenado llenado;
+        private String archivoClasico;
 
         private Builder(String clave, String titulo, String modulo) {
             this.clave = clave;
@@ -76,6 +91,12 @@ public final class Reporte implements ReporteExcel {
 
         public Builder roles(Set<String> r) {
             this.roles = r;
+            return this;
+        }
+
+        /** Reporte anterior al motor, con su estructura y su nombre de archivo de siempre ({@link ReporteExcel#clasico}). */
+        public Builder clasico(String archivo) {
+            this.archivoClasico = archivo;
             return this;
         }
 

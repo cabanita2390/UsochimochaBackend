@@ -77,6 +77,16 @@ public interface ReporteExcel {
         return clave().replace('-', '_');
     }
 
+    /**
+     * Los reportes que ya existían antes del motor: salen con su estructura de siempre (sin portada, mismas
+     * hojas, títulos, orden y nombre de archivo, sin periodo en el nombre) porque hay gráficas hechas por
+     * fuera que los leen. Solo cambian los colores. No agregar, mover ni renombrar sus columnas: lo
+     * nuevo va al final. Los reportes nuevos no lo usan.
+     */
+    default boolean clasico() {
+        return false;
+    }
+
     /** Llena el libro: filtros y cifras de la portada, y sus hojas. */
     void llenar(LibroExcel libro, PeticionReporte p) throws IOException;
 }

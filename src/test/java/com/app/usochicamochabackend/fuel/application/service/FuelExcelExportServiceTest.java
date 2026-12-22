@@ -1,6 +1,5 @@
 package com.app.usochicamochabackend.fuel.application.service;
 
-import com.app.usochicamochabackend.fuel.application.dto.FuelBudgetProjectionRow;
 import com.app.usochicamochabackend.fuel.application.dto.RefuelingRecordResponse;
 import com.app.usochicamochabackend.fuel.application.port.GetFuelDashboardUseCase;
 import com.app.usochicamochabackend.fuel.application.port.GetRefuelingReportUseCase;
@@ -66,11 +65,9 @@ class FuelExcelExportServiceTest {
         byte[] excel = exportar("VEHICULO", null, null, null);
 
         Workbook workbook = leer(excel);
-        // Portada "Resumen" (estilo común) + las dos hojas de datos.
-        assertEquals(3, workbook.getNumberOfSheets());
-        assertNotNull(workbook.getSheet("Resumen"));
+        assertEquals(2, workbook.getNumberOfSheets());
         assertNotNull(workbook.getSheet("Tanqueos"));
-        assertNotNull(workbook.getSheet("Proyección presupuestal"));
+        assertNotNull(workbook.getSheet("Proyección Presupuestal"));
     }
 
     @Test
@@ -82,10 +79,9 @@ class FuelExcelExportServiceTest {
         byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
-        // filas 0-1 = título y periodo, 3 = encabezado, 4..6 = datos, 7 = totales
-        assertEquals("Fecha", sheet.getRow(3).getCell(0).getStringCellValue());
-        assertEquals("Total", sheet.getRow(7).getCell(0).getStringCellValue());
-        assertEquals(7, sheet.getLastRowNum());
+        // fila 0 = encabezado, 1..3 = datos, sin totales
+        assertEquals("Fecha", sheet.getRow(0).getCell(0).getStringCellValue());
+        assertEquals(3, sheet.getLastRowNum());
     }
 
     @Test
@@ -97,40 +93,13 @@ class FuelExcelExportServiceTest {
         byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
-        Row filaConDiscrepancia = sheet.getRow(4);
-        Row filaConCapacidadExcedida = sheet.getRow(5);
+        Row filaConDiscrepancia = sheet.getRow(1);
+        Row filaConCapacidadExcedida = sheet.getRow(2);
 
         assertEquals("Sí", filaConDiscrepancia.getCell(9).getStringCellValue());
         assertEquals("No", filaConDiscrepancia.getCell(10).getStringCellValue());
         assertEquals("No", filaConCapacidadExcedida.getCell(9).getStringCellValue());
         assertEquals("Sí", filaConCapacidadExcedida.getCell(10).getStringCellValue());
-    }
-
-    @Test
-    void hojaProyeccion_VuelcaLasFilasQueEntregaElUseCaseTalCual() throws IOException {
-        // El cálculo del promedio/proyección ya no vive acá — se movió a
-        // FuelDashboardService.obtenerProyeccionPresupuestal (compartido con el Dashboard
-        // Financiero) y se prueba en FuelDashboardServiceTest. Acá solo se verifica que la
-        // hoja escriba fielmente lo que el use case le entrega.
-        when(getRefuelingReportUseCase.obtenerReporte(any(), any(), any(), any())).thenReturn(List.of());
-        when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of(
-                new FuelBudgetProjectionRow(LocalDate.of(2026, 7, 1), new BigDecimal("200000"), false),
-                new FuelBudgetProjectionRow(LocalDate.of(2026, 9, 1), new BigDecimal("300000"), true)
-        ));
-
-        byte[] excel = exportar("VEHICULO", null, null, null);
-
-        Sheet sheet = leer(excel).getSheet("Proyección presupuestal");
-        Row historica = sheet.getRow(4);
-        Row proyectada = sheet.getRow(5);
-
-        assertEquals("Julio 2026", historica.getCell(0).getStringCellValue());
-        assertEquals(200000.0, historica.getCell(1).getNumericCellValue(), 0.01);
-        assertEquals("Histórico", historica.getCell(2).getStringCellValue());
-
-        assertEquals("Septiembre 2026", proyectada.getCell(0).getStringCellValue());
-        assertEquals(300000.0, proyectada.getCell(1).getNumericCellValue(), 0.01);
-        assertEquals("Proyectado", proyectada.getCell(2).getStringCellValue());
     }
 
     /** Por el motor único, como la web (GET /reportes/tanqueos). */

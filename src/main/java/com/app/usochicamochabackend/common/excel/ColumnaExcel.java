@@ -11,7 +11,8 @@ import java.util.function.Function;
 public record ColumnaExcel<T>(String titulo, Tipo tipo, Function<T, Object> valor, Function<T, Estado> estado,
         boolean total) {
 
-    public enum Tipo { TEXTO, NUMERO, DECIMAL, FECHA, FECHA_HORA, PORCENTAJE, MONEDA }
+    /** GENERAL: el dato tal cual, sin formato de Excel (reportes con la estructura clásica). */
+    public enum Tipo { TEXTO, NUMERO, DECIMAL, FECHA, FECHA_HORA, PORCENTAJE, MONEDA, GENERAL }
 
     public enum Estado { OK, ALERTA, MAL }
 
@@ -27,6 +28,11 @@ public record ColumnaExcel<T>(String titulo, Tipo tipo, Function<T, Object> valo
     /** Número con dos decimales (galones, rendimientos). */
     public static <T> ColumnaExcel<T> decimal(String titulo, Function<T, Object> valor) {
         return new ColumnaExcel<>(titulo, Tipo.DECIMAL, valor, null, false);
+    }
+
+    /** Un número (o su texto) tal cual, a la derecha y sin redondear lo que se ve. */
+    public static <T> ColumnaExcel<T> general(String titulo, Function<T, Object> valor) {
+        return new ColumnaExcel<>(titulo, Tipo.GENERAL, valor, null, false);
     }
 
     public static <T> ColumnaExcel<T> moneda(String titulo, Function<T, Object> valor) {

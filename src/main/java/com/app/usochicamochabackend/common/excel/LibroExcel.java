@@ -45,6 +45,10 @@ import java.util.Set;
  * </ul>
  * Escribe por partes ({@link SXSSFWorkbook}) para no llenar la memoria con muchas filas.
  *
+ * <p><b>Estructura clásica</b> ({@link #clasico}): los reportes que ya existían antes de este estilo
+ * alimentan gráficas hechas por fuera, así que conservan su estructura de siempre (sin portada, datos
+ * desde la primera fila, mismas hojas, títulos y orden, sin totales) y solo toman los colores de aquí.
+ *
  * <pre>
  * try (LibroExcel libro = new LibroExcel("Inspecciones de vehículos", usuario, periodo)) {
  *     libro.filtro("Tipo", "Vehículos").cifra("Inspecciones", 120);
@@ -72,7 +76,9 @@ public final class LibroExcel implements AutoCloseable {
     private static final int ANCHO_MINIMO = 9;
     private static final DateTimeFormatter FECHA_HORA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
-    private final SXSSFWorkbook libro = new SXSSFWorkbook(200);
+    private final SXSSFWorkbook libro;
+    private final boolean clasico;
+    private String nombreArchivo;
     private final SXSSFSheet portada;
     private String titulo;
     private final String usuario;
@@ -104,6 +110,18 @@ public final class LibroExcel implements AutoCloseable {
      * @param periodo periodo pedido; {@link Periodo#todo()} si el reporte no filtra por fechas.
      */
     public LibroExcel(String titulo, String usuario, Periodo periodo) {
+        this(titulo, usuario, periodo, false);
+    }
+
+    /** Un libro con la estructura clásica: sin portada, con hojas de {@link #hojaClasica}. */
+    public static LibroExcel clasico(String titulo, String usuario, Periodo periodo) {
+        return new LibroExcel(titulo, usuario, periodo, true);
+    }
+
+    private LibroExcel(String titulo, String usuario, Periodo periodo, boolean clasico) {
+        this.clasico = clasico;
+        // El clásico guarda los textos en la tabla compartida, como antes, por quien lo lee desde otro programa.
+        this.libro = clasico ? new SXSSFWorkbook(null, 200, false, true) : new SXSSFWorkbook(200);
         this.titulo = titulo;
         this.usuario = usuario == null || usuario.isBlank() ? "—" : usuario;
         this.periodo = periodo == null ? Periodo.todo() : periodo;
@@ -135,8 +153,10 @@ public final class LibroExcel implements AutoCloseable {
             COLORES_ESTADO.forEach((estado, c) -> estados.put(estado, celda(tipo, c[0], c[1], false)));
             porEstado.put(tipo, estados);
         }
-        portada = libro.createSheet("Resumen");
-        nombresUsados.add("resumen");
+        portada = clasico ? null : libro.createSheet("Resumen");
+        if (!clasico) {
+            nombresUsados.add("resumen");
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -150,6 +170,17 @@ public final class LibroExcel implements AutoCloseable {
     public LibroExcel titulo(String nuevo) {
         this.titulo = nuevo;
         return this;
+    }
+
+    /** Nombre del archivo, sin extensión, cuando depende de los datos (el del activo). */
+    public LibroExcel nombreArchivo(String nombre) {
+        this.nombreArchivo = nombre;
+        return this;
+    }
+
+    /** El nombre puesto con {@link #nombreArchivo(String)}, o null si lo decide el reporte. */
+    public String nombreArchivo() {
+        return nombreArchivo;
     }
 
     /** Un filtro usado ("Disciplina" → "Eléctrico"). Sale en la portada. */
@@ -387,12 +418,103 @@ public final class LibroExcel implements AutoCloseable {
         }
     }
 
+    /** Una hoja clásica con una sola tabla: los títulos en la primera fila y los datos desde la segunda. */
+    public <T> void tablaClasica(String nombreHoja, List<ColumnaExcel<T>> columnas, Iterable<T> filas) {
+        hojaClasica(nombreHoja).tabla(columnas, filas).terminar();
+    }
+
+    /** Una hoja con la estructura clásica, armada por partes. Llamar {@link HojaClasica#terminar()} al final. */
+    public HojaClasica hojaClasica(String nombreHoja) {
+        return new HojaClasica(libro.createSheet(nombreUnico(nombreHoja)));
+    }
+
+    /**
+     * Una hoja clásica en construcción: escribe solo lo que se le pide y desde la primera fila, sin
+     * título, subtítulo, totales ni avisos. Los valores van tal cual: un número como número, lo demás
+     * como texto ("" es un texto vacío) y null deja la celda en blanco.
+     */
+    public final class HojaClasica {
+        private final SXSSFSheet s;
+        private int fila;
+        private int tablas;
+        private int encabezado;
+        private int[] anchos = new int[0];
+
+        private HojaClasica(SXSSFSheet s) {
+            this.s = s;
+        }
+
+        /** Una fila de título unida a lo ancho de la tabla. */
+        public HojaClasica titulo(String texto, int columnas) {
+            Row r = s.createRow(fila++);
+            r.setHeightInPoints(22);
+            celda(r, 0, texto, sSeccion);
+            s.addMergedRegion(new CellRangeAddress(r.getRowNum(), r.getRowNum(), 0, columnas - 1));
+            return this;
+        }
+
+        /** Deja filas en blanco. */
+        public HojaClasica saltar(int filas) {
+            fila += filas;
+            return this;
+        }
+
+        public <T> HojaClasica tabla(List<ColumnaExcel<T>> columnas, Iterable<T> filas) {
+            tablas++;
+            encabezado = fila++;
+            anchos = java.util.Arrays.copyOf(anchos, Math.max(anchos.length, columnas.size()));
+            Row e = s.createRow(encabezado);
+            e.setHeightInPoints(32);
+            for (int i = 0; i < columnas.size(); i++) {
+                celda(e, i, columnas.get(i).titulo(), sEncabezado);
+                anchos[i] = Math.max(anchos[i], columnas.get(i).titulo().length() + 3);
+            }
+            int n = 0;
+            for (T f : filas) {
+                Row r = s.createRow(fila++);
+                boolean alterna = ++n % 2 == 0;
+                for (int i = 0; i < columnas.size(); i++) {
+                    ColumnaExcel<T> col = columnas.get(i);
+                    Cell c = r.createCell(i);
+                    Object v = col.valor().apply(f);
+                    if (v instanceof Number num) {
+                        c.setCellValue(num.doubleValue());
+                    } else if (v != null) {
+                        c.setCellValue(v.toString());
+                    }
+                    anchos[i] = Math.max(anchos[i], (v == null ? 0 : v.toString().length()) + 2);
+                    ColumnaExcel.Estado est = col.estado() == null ? null : col.estado().apply(f);
+                    c.setCellStyle(est != null ? porEstado.get(col.tipo()).get(est) : porTipo.get(col.tipo())[alterna ? 1 : 0]);
+                }
+            }
+            return this;
+        }
+
+        /** Cierra la hoja: anchos, encabezado congelado (si tiene una sola tabla) e impresión. */
+        public void terminar() {
+            for (int i = 0; i < anchos.length; i++) {
+                s.setColumnWidth(i, Math.max(ANCHO_MINIMO, Math.min(ANCHO_MAXIMO, anchos[i])) * 256);
+            }
+            if (tablas == 1) {
+                s.createFreezePane(0, encabezado + 1);
+                if (fila > encabezado + 1) {
+                    s.setAutoFilter(new CellRangeAddress(encabezado, fila - 1, 0, anchos.length - 1));
+                }
+            }
+            imprimir(s);
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Escritura
     // ---------------------------------------------------------------------
 
     public byte[] bytes() throws IOException {
-        escribirPortada();
+        if (!clasico) {
+            escribirPortada();
+        } else if (libro.getNumberOfSheets() == 0) {
+            libro.createSheet("Sin registros"); // Excel no abre un libro sin hojas.
+        }
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             libro.write(out);
             return out.toByteArray();
@@ -550,7 +672,7 @@ public final class LibroExcel implements AutoCloseable {
                 c.setCellValue(num.doubleValue() / 100.0);
                 return 8;
             }
-            case NUMERO, DECIMAL, MONEDA -> {
+            case NUMERO, DECIMAL, MONEDA, GENERAL -> {
                 if (!(v instanceof Number num)) {
                     c.setCellValue(v.toString());
                     return v.toString().length();
@@ -599,6 +721,7 @@ public final class LibroExcel implements AutoCloseable {
             case DECIMAL -> "#,##0.00";
             case MONEDA -> "\"$\" #,##0";
             case TEXTO -> "@";
+            case GENERAL -> "General";
         }));
         s.setAlignment(tipo == ColumnaExcel.Tipo.TEXTO ? HorizontalAlignment.LEFT
                 : tipo == ColumnaExcel.Tipo.FECHA || tipo == ColumnaExcel.Tipo.FECHA_HORA ? HorizontalAlignment.CENTER

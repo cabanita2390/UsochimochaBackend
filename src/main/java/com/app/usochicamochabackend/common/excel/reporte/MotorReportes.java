@@ -19,7 +19,7 @@ import java.util.Map;
 /**
  * El único motor de descargas a Excel. Junta todos los {@link ReporteExcel} del sistema y los
  * genera siempre igual: mismo libro ({@link LibroExcel}), misma portada, mismo nombre de archivo y
- * mismos permisos. Ningún reporte arma su archivo por su cuenta.
+ * mismos permisos (los {@link ReporteExcel#clasico()} conservan su estructura y su nombre de antes). Ningún reporte arma su archivo por su cuenta.
  */
 @Slf4j
 @Service
@@ -44,7 +44,7 @@ public class MotorReportes {
 
     /** Lo que la web necesita para el botón y el panel de cada reporte. */
     public record Info(String clave, String titulo, String modulo, boolean usaPeriodo, String periodoInicial,
-            List<FiltroReporte> filtros, List<ColumnaReporte> columnas) {
+            List<FiltroReporte> filtros, List<ColumnaReporte> columnas, boolean clasico) {
     }
 
     /** Los reportes que puede descargar quien tenga alguno de esos roles. */
@@ -52,7 +52,7 @@ public class MotorReportes {
         return reportes.values().stream()
                 .filter(r -> puede(r, roles))
                 .map(r -> new Info(r.clave(), r.titulo(), r.modulo(), r.usaPeriodo(), r.periodoInicial(), r.filtros(),
-                        r.columnas()))
+                        r.columnas(), r.clasico()))
                 .toList();
     }
 
@@ -83,14 +83,20 @@ public class MotorReportes {
     public static Archivo generar(ReporteExcel r, PeticionReporte p) throws IOException {
         PeticionReporte efectiva = r.usaPeriodo() ? p : new PeticionReporte(Periodo.todo(), p.filtros(), p.columnas(), p.usuario());
         Periodo periodo = r.periodo(efectiva);
-        try (LibroExcel libro = new LibroExcel(r.tituloLibro(efectiva), efectiva.usuario(), periodo)) {
+        String titulo = r.tituloLibro(efectiva);
+        try (LibroExcel libro = r.clasico() ? LibroExcel.clasico(titulo, efectiva.usuario(), periodo)
+                : new LibroExcel(titulo, efectiva.usuario(), periodo)) {
             r.llenar(libro, efectiva);
-            return new Archivo(nombre(r, efectiva, periodo), libro.bytes());
+            String nombre = libro.nombreArchivo() != null ? libro.nombreArchivo() + ".xlsx" : nombre(r, efectiva, periodo);
+            return new Archivo(nombre, libro.bytes());
         }
     }
 
     private static String nombre(ReporteExcel r, PeticionReporte p, Periodo periodo) {
         String base = r.nombreArchivo(p);
+        if (r.clasico()) {
+            return base + ".xlsx";
+        }
         String sufijo = periodo.esTodo()
                 ? (r.usaPeriodo() ? "" : "_" + LocalDate.now())
                 : periodo.sufijoArchivo();

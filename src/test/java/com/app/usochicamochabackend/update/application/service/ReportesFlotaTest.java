@@ -21,7 +21,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Cada reporte de órdenes trae lo mismo que su pestaña en la web. */
+/** De dónde salen los datos de cada reporte de flota y cómo se llama su archivo. */
 class ReportesFlotaTest {
 
     private final ReportesFlota reportes = new ReportesFlota();
@@ -32,18 +32,18 @@ class ReportesFlotaTest {
     }
 
     @Test
-    void ordenesDeVehiculosSinLasMotos() throws Exception {
+    void ordenesDeVehiculosTraeTambienLasMotosYTodoElHistorial() throws Exception {
         GetAllVehicleOrdersUseCase ordenes = mock(GetAllVehicleOrdersUseCase.class);
-        when(ordenes.getAllVehicleOrders(any(Pageable.class), eq(false))).thenReturn(Page.empty());
+        when(ordenes.getAllVehicleOrders(any(Pageable.class))).thenReturn(Page.empty());
         ReporteExcel r = reportes.reporteOrdenesVehiculos(excel, ordenes);
 
         MotorReportes.Archivo a = MotorReportes.generar(r, peticion());
 
-        verify(ordenes).getAllVehicleOrders(any(Pageable.class), eq(false));
-        verify(ordenes, never()).getAllVehicleOrders(any(Pageable.class));
+        verify(ordenes, never()).getAllVehicleOrders(any(Pageable.class), eq(false));
         assertEquals("Órdenes de trabajo · Vehículos", r.titulo());
         assertEquals("ordenes_vehiculos.xlsx", a.nombre());
         assertTrue(r.usaPeriodo());
+        assertEquals("todo", r.periodoInicial(), "sin elegir nada trae todo, como siempre");
     }
 
     @Test
@@ -59,7 +59,7 @@ class ReportesFlotaTest {
     }
 
     @Test
-    void lasFotosDeHoySinPeriodoLlevanLaFechaDeCorte() throws Exception {
+    void elConsolidadoNoUsaPeriodoNiCambiaDeNombre() throws Exception {
         var monitoreo = mock(com.app.usochicamochabackend.moto.application.port.MotoMonitoringUseCase.class);
         when(monitoreo.getConsolidatedMonitoring()).thenReturn(java.util.List.of());
         ReporteExcel r = reportes.reporteConsolidadoMotos(excel, monitoreo);
@@ -69,6 +69,6 @@ class ReportesFlotaTest {
                 new Periodo(java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 31)), Map.of(), null, "admin"));
 
         assertFalse(r.usaPeriodo());
-        assertEquals("consolidado_motos_" + java.time.LocalDate.now() + ".xlsx", a.nombre());
+        assertEquals("consolidado_motos.xlsx", a.nombre());
     }
 }
