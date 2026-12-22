@@ -17,6 +17,25 @@ public interface InspPreOperativaRepository extends JpaRepository<InspPreOperati
     @Query("SELECT i FROM InspPreOperativaEntity i WHERE i.idVehiculo = :vehicleId ORDER BY i.fechaRegistro DESC LIMIT 1")
     Optional<InspPreOperativaEntity> findLatestByVehicleId(@Param("vehicleId") Integer vehicleId);
 
+    interface UltimaInspeccion {
+        Integer getIdVehiculo();
+        java.time.LocalDateTime getFecha();
+    }
+
+    /** Fecha de la última inspección de cada vehículo, todas en una sola consulta. */
+    @Query("SELECT i.idVehiculo AS idVehiculo, MAX(i.fechaRegistro) AS fecha FROM InspPreOperativaEntity i "
+            + "WHERE i.idVehiculo IN :ids GROUP BY i.idVehiculo")
+    List<UltimaInspeccion> findUltimaFechaPorVehiculo(@Param("ids") java.util.Collection<Integer> ids);
+
+    /**
+     * Última inspección de cada vehículo, todas en una sola consulta.
+     * Si dos tienen la misma fecha vienen ambas, primero la registrada de última.
+     */
+    @Query("SELECT i FROM InspPreOperativaEntity i WHERE i.idVehiculo IN :ids AND i.fechaRegistro = ("
+            + "SELECT MAX(o.fechaRegistro) FROM InspPreOperativaEntity o WHERE o.idVehiculo = i.idVehiculo) "
+            + "ORDER BY i.idInspeccion DESC")
+    List<InspPreOperativaEntity> findUltimasPorVehiculo(@Param("ids") java.util.Collection<Integer> ids);
+
     @Query("SELECT i FROM InspPreOperativaEntity i JOIN i.vehiculo v WHERE v.idTipoVehiculo = :typeId ORDER BY i.fechaRegistro DESC")
     List<InspPreOperativaEntity> findAllByVehicleType(@Param("typeId") Integer typeId);
 

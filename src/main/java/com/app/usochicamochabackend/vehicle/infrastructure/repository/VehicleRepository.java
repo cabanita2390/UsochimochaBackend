@@ -86,17 +86,23 @@ public interface VehicleRepository extends JpaRepository<VehicleEntity, Integer>
     @Query("SELECT v FROM VehicleEntity v WHERE v.placa = :placa")
     java.util.Optional<VehicleEntity> findVehicleDetailByPlaca(@Param("placa") String placa);
 
+    /** Trae también marca y documentos: sin eso Hibernate los pide con una consulta por vehículo. */
     @Query("SELECT DISTINCT v FROM VehicleEntity v " +
            "LEFT JOIN FETCH v.tipoVehiculo " +
+           "LEFT JOIN FETCH v.marca " +
            "LEFT JOIN FETCH v.ubicacionBase " +
+           "LEFT JOIN FETCH v.documentos " +
            "WHERE UPPER(TRIM(v.tipoVehiculo.nombreTipo)) = UPPER(TRIM(:tipoName)) " +
            "AND v.activo = TRUE " +
            "ORDER BY v.placa")
     List<VehicleEntity> findAllByTipoName(@Param("tipoName") String tipoName);
 
+    /** Trae también marca y documentos: sin eso Hibernate los pide con una consulta por vehículo. */
     @Query("SELECT DISTINCT v FROM VehicleEntity v " +
            "LEFT JOIN FETCH v.tipoVehiculo " +
+           "LEFT JOIN FETCH v.marca " +
            "LEFT JOIN FETCH v.ubicacionBase " +
+           "LEFT JOIN FETCH v.documentos " +
            "WHERE UPPER(TRIM(v.tipoVehiculo.nombreTipo)) <> UPPER(TRIM(:tipoName)) " +
            "AND v.activo = TRUE " +
            "ORDER BY v.placa")

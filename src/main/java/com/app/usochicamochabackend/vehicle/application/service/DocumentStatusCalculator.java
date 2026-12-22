@@ -7,6 +7,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.Optional;
 
 /**
@@ -32,8 +34,20 @@ public class DocumentStatusCalculator {
      * @return DocumentStatus con fecha, días restantes y estado (Vigente, Proximo a Vencer, Vencido)
      */
     public DocumentStatus calculate(Integer vehicleId, String type) {
-        Optional<DocumentacionYElementosEntity> doc = documentRepository.findLatestByVehiculoAndTipo(vehicleId, type);
+        return estado(documentRepository.findLatestByVehiculoAndTipo(vehicleId, type));
+    }
 
+    /**
+     * Lo mismo, sobre documentos ya cargados: así un listado no consulta la base por cada vehículo.
+     * El vigente se elige igual que en {@code findLatestByVehiculoAndTipo}.
+     */
+    public DocumentStatus calculate(Collection<DocumentacionYElementosEntity> documentos, String type) {
+        return estado(documentos.stream()
+                .filter(d -> type.equals(d.getTipoDocumento()) && !Boolean.FALSE.equals(d.getActivo()))
+                .max(Comparator.comparing(DocumentacionYElementosEntity::getIdDocumento)));
+    }
+
+    private static DocumentStatus estado(Optional<DocumentacionYElementosEntity> doc) {
         if (doc.isEmpty()) return null;
 
         LocalDate expiry = doc.get().getFechaVencimiento();

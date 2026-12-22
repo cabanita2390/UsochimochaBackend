@@ -17,6 +17,16 @@ public interface VehicleOilChangeRepository extends JpaRepository<VehicleOilChan
     @Query("SELECT v FROM VehicleOilChangeEntity v WHERE v.vehicle.placa = :placa AND v.status = true ORDER BY v.dateStamp DESC")
     List<VehicleOilChangeEntity> findAllByPlacaOrderByDateStampDesc(@Param("placa") String placa);
 
+    /**
+     * Último cambio de aceite vigente de cada vehículo, todos en una sola consulta.
+     * Si dos tienen la misma fecha vienen ambos, primero el registrado de último.
+     */
+    @Query("SELECT c FROM VehicleOilChangeEntity c LEFT JOIN FETCH c.brand "
+            + "WHERE c.vehicle.idVehiculo IN :ids AND c.status = true AND c.dateStamp = ("
+            + "SELECT MAX(o.dateStamp) FROM VehicleOilChangeEntity o "
+            + "WHERE o.vehicle.idVehiculo = c.vehicle.idVehiculo AND o.status = true) ORDER BY c.id DESC")
+    List<VehicleOilChangeEntity> findUltimosPorVehiculo(@Param("ids") java.util.Collection<Integer> ids);
+
     Optional<VehicleOilChangeEntity> findByIdAndStatus(Long id, Boolean status);
 
     Optional<VehicleOilChangeEntity> findByUuidCliente(String uuidCliente);
