@@ -27,7 +27,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -108,7 +107,14 @@ public class ExportacionEstacionesService {
                 col("conjuntos", true, ColumnaExcel.texto("Conjuntos", ExportacionEstacionesService::conjuntos)),
                 col("elementos", true, ColumnaExcel.texto("Elementos", ExportacionEstacionesService::elementos)),
                 col("observaciones", true, ColumnaExcel.texto("Observaciones", EjecucionResponse::observaciones)),
+                col("motivoRetraso", true, ColumnaExcel.texto("Motivo del retraso", ExportacionEstacionesService::motivoRetraso)),
                 col("fotos", true, ColumnaExcel.numero("Fotos", e -> e.evidencias() == null ? 0 : e.evidencias().size())),
+                col("equipos", false, ColumnaExcel.texto("Equipos", ExportacionEstacionesService::equipos)),
+                col("repuestos", false, ColumnaExcel.texto("Repuestos", ExportacionEstacionesService::repuestos)),
+                col("horas", false, ColumnaExcel.texto("Horas", ExportacionEstacionesService::horas)),
+                col("estados", false, ColumnaExcel.texto("Estado de los elementos", ExportacionEstacionesService::estados)),
+                col("criticos", false, ColumnaExcel.texto("Componentes críticos", ExportacionEstacionesService::criticos)),
+                col("medidas", false, ColumnaExcel.texto("Medidas", ExportacionEstacionesService::medidas)),
                 col("mesSemana", false, ColumnaExcel.texto("Mes / semana", e -> e.mesEjecucion() + " / " + e.semanaEjecucion())),
                 col("seguimiento", false, ColumnaExcel.texto("Seguimiento del hallazgo",
                         e -> e.seguimiento() == null ? "" : etiqueta(e.seguimiento().estado())))),
@@ -160,8 +166,9 @@ public class ExportacionEstacionesService {
                 col("estacion", true, ColumnaExcel.texto("Estación", (FilaAvance a) -> a.i().estacionNombre())),
                 col("programado", true, ColumnaExcel.numero("Programadas", (FilaAvance a) -> a.i().programado())),
                 col("cumple", true, ColumnaExcel.numero("Cumplidas", (FilaAvance a) -> a.i().cumple())),
-                col("porcentaje", true, ColumnaExcel.porcentaje("% cumplimiento", (FilaAvance a) -> a.i().porcentajeCumplimiento())
-                        .conEstado(a -> estadoPorcentaje(a.i().porcentajeCumplimiento()))),
+                // QA 2026-12-17: el mismo «avance del año» de la web (cumplidas / programadas); antes salía el % de
+                // las vencidas, 100 % al lado de «3 de 8».
+                col("porcentaje", true, ColumnaExcel.porcentaje("% avance del año", (FilaAvance a) -> avanceDelAnio(a.i().cumple(), a.i().programado()))),
                 col("pendientes", true, ColumnaExcel.numero("Pendientes", (FilaAvance a) -> a.i().noCumple())),
                 col("atrasadas", true, ColumnaExcel.numero("Atrasadas", (FilaAvance a) -> atrasadas(a.i()))),
                 col("mantenimiento", true, ColumnaExcel.numero("Ejecutado mantenimiento", (FilaAvance a) -> a.i().ejecutadoMantenimiento())),
@@ -188,8 +195,7 @@ public class ExportacionEstacionesService {
                 col("mantenimiento", true, ColumnaExcel.numero("Mantenimiento", ResumenActividadResponse::mantenimiento)),
                 col("inspeccion", true, ColumnaExcel.numero("Inspección", ResumenActividadResponse::inspeccion)),
                 col("total", true, ColumnaExcel.numero("Total", ResumenActividadResponse::ejecutadoTotal)),
-                col("porcentaje", true, ColumnaExcel.porcentaje("% cumplimiento", ResumenActividadResponse::porcentajeCumplimiento)
-                        .conEstado(r -> estadoPorcentaje(r.porcentajeCumplimiento()))),
+                col("porcentaje", true, ColumnaExcel.porcentaje("% avance del año", r -> avanceDelAnio(r.cumple(), r.programadoAnual()))),
                 col("estaciones", false, ColumnaExcel.numero("Estaciones", ResumenActividadResponse::estaciones))),
                 f -> indicadoresUseCase.resumenPorActividad(f.disciplina(), f.anio())));
         return m;
@@ -365,6 +371,14 @@ public class ExportacionEstacionesService {
         return codigo == null ? "" : ETIQUETAS.getOrDefault(codigo, codigo);
     }
 
+    /** Por qué no se hizo a tiempo: el motivo de la lista o el texto de «Otro motivo»; vacío si no aplica. */
+    private static String motivoRetraso(EjecucionResponse e) {
+        if (e.motivoRetraso() != null) {
+            return e.motivoRetraso();
+        }
+        return e.motivoRetrasoDetalle() != null ? "Otro: " + e.motivoRetrasoDetalle() : "";
+    }
+
     private static String origen(EjecucionResponse e) {
         if (e.orden() != null) {
             return "Orden " + e.orden().consecutivo();
@@ -388,6 +402,7 @@ public class ExportacionEstacionesService {
     /** "Transformador › Estado físico (con óxido), Subestación › Fusibles". */
     private static String elementos(EjecucionResponse e) {
         List<String> nombres = new ArrayList<>(e.elementos() == null ? List.of() : e.elementos().stream()
+                .filter(ExportacionEstacionesService::intervenido)
                 .map(ExportacionEstacionesService::elemento).toList());
         if (e.elementoOtro() != null) {
             nombres.add("Otro: " + e.elementoOtro());
@@ -395,9 +410,72 @@ public class ExportacionEstacionesService {
         return String.join(", ", nombres);
     }
 
+    /** Se trabajó en él (uno que solo se calificó sale en la columna del estado, V68). */
+    private static boolean intervenido(ElementoMarcadoResponse m) {
+        return !Boolean.FALSE.equals(m.intervenido());
+    }
+
     private static String elemento(ElementoMarcadoResponse m) {
-        return (m.conjuntoNombre() != null ? m.conjuntoNombre() + " › " : "") + m.nombre()
-                + (m.detalle() != null ? " (" + m.detalle() + ")" : "");
+        return dondeEsta(m) + m.nombre() + (m.detalle() != null ? " (" + m.detalle() + ")" : "");
+    }
+
+    /** «Motores › Motor 3 › »: el conjunto y, si es otro nombre, el equipo. */
+    private static String dondeEsta(ElementoMarcadoResponse m) {
+        return (m.conjuntoNombre() != null ? m.conjuntoNombre() + " › " : "")
+                + (m.equipoNombre() != null && !m.equipoNombre().equals(m.conjuntoNombre()) ? m.equipoNombre() + " › " : "");
+    }
+
+    /** Los equipos donde se trabajó, sin repetir: «Motor 1, Transformador». */
+    private static String equipos(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> intervenido(m) || Boolean.TRUE.equals(m.conHallazgo()))
+                .map(ElementoMarcadoResponse::equipoNombre).filter(java.util.Objects::nonNull).distinct()
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** «Motor 1 › Borneras: Cambio total · 1 unidad». «Cambio total» no repite el nombre del elemento. */
+    private static String repuestos(EjecucionResponse e) {
+        return e.repuestos() == null ? "" : e.repuestos().stream()
+                .map(r -> (r.equipoNombre() != null ? r.equipoNombre() + " › " : "") + r.elementoNombre() + ": "
+                        + (Boolean.TRUE.equals(r.elementoCompleto()) ? "Cambio total" : r.repuestoNombre())
+                        + " · " + HojaVidaVisita.cantidadTexto(r.cantidad(), r.unidad()))
+                .collect(java.util.stream.Collectors.joining("; "));
+    }
+
+    /** «Motor 1: 1.240 h». */
+    private static String horas(EjecucionResponse e) {
+        return e.lecturasHoras() == null ? "" : e.lecturasHoras().stream()
+                .map(l -> l.equipoNombre() + ": " + SubstationHojaVidaService.miles(l.horas()) + " h")
+                .collect(java.util.stream.Collectors.joining("; "));
+    }
+
+    /** Elementos marcados como componente crítico (pregunta 21). */
+    /** Los marcados y el que escribió el operario (V61): «Motores › Motor 1 › Rodamientos, Escrito: Sello mecánico». */
+    private static String criticos(EjecucionResponse e) {
+        List<String> criticos = new ArrayList<>(e.elementos() == null ? List.of() : e.elementos().stream()
+                .filter(m -> Boolean.TRUE.equals(m.critico()))
+                .map(m -> dondeEsta(m) + m.nombre())
+                .toList());
+        if (e.criticoOtro() != null) {
+            criticos.add("Escrito: " + e.criticoOtro());
+        }
+        return String.join(", ", criticos);
+    }
+
+    /** Cómo quedó cada elemento (V61): «Válvulas › Válvula mariposa: Malo, Válvulas › Válvula cheque: Bueno». */
+    private static String estados(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> m.estado() != null)
+                .map(m -> dondeEsta(m) + m.nombre() + ": " + MarcasDeVisita.estadoLegible(m.estado()))
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** «Motor 1 › Alineación láser: Pata coja Sí; Resultado Dentro de tolerancia» (D13). */
+    private static String medidas(EjecucionResponse e) {
+        return e.elementos() == null ? "" : e.elementos().stream()
+                .filter(m -> m.medidas() != null && !m.medidas().isEmpty())
+                .map(m -> dondeEsta(m) + m.nombre() + ": " + FormatoMedidas.deRespuesta(m.medidas()))
+                .collect(java.util.stream.Collectors.joining(" | "));
     }
 
     private static Long diasAbierto(EjecucionResponse e) {
@@ -405,8 +483,17 @@ public class ExportacionEstacionesService {
             return null;
         }
         LocalDate fin = e.seguimiento() != null && e.seguimiento().cerradoEn() != null
-                ? e.seguimiento().cerradoEn().toLocalDate() : LocalDate.now();
+                ? e.seguimiento().cerradoEn().toLocalDate() : LocalDate.now(CalendarioMantenimiento.ZONA);
         return Math.max(0, ChronoUnit.DAYS.between(e.fecha(), fin));
+    }
+
+    /** Avance del año como en la web: citas cumplidas / programadas × 100 (0-100); null si no hay citas. */
+    static Double avanceDelAnio(Integer cumple, Integer programado) {
+        int p = valor(programado);
+        if (p <= 0) {
+            return null;
+        }
+        return Math.round(valor(cumple) * 1000.0 / p) / 10.0;
     }
 
     private static int atrasadas(IndicadorEstacionResponse i) {
@@ -440,14 +527,4 @@ public class ExportacionEstacionesService {
             default -> null;
         };
     }
-
-    /** Verde desde 90 %, amarillo desde 70 %, rojo por debajo; sin color si no hay citas vencidas. */
-    static Estado estadoPorcentaje(BigDecimal pct) {
-        if (pct == null) {
-            return null;
-        }
-        double v = pct.doubleValue();
-        return v >= 90 ? Estado.OK : v >= 70 ? Estado.ALERTA : Estado.MAL;
-    }
-
 }

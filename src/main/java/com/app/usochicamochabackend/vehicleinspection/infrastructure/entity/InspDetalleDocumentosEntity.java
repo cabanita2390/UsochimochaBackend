@@ -39,4 +39,8 @@ public class InspDetalleDocumentosEntity {
 
     @Column(name = "check_extintor", length = 20)
     private String checkExtintor;
+
+    /** Licencia del conductor como la vio el inspector (V67; antes se perdía). */
+    @Column(name = "check_licencia", length = 20)
+    private String checkLicencia;
 }

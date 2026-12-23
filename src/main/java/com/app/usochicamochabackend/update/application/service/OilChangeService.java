@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 
 @Service
@@ -291,6 +292,12 @@ public class OilChangeService implements
 
     @Override
     public PerformChangeMotorOilResponse performMotorOilChange(PerformChangeMotorOilRequest request) {
+        // Reintento del móvil (sin señal, respuesta perdida): el cambio ya está, no se crea otro.
+        String uuidCliente = ReintentoMovil.uuidCliente(request.uuidCliente());
+        Optional<PerformChangeMotorOilResponse> yaRegistrado = motorYaRegistrado(uuidCliente);
+        if (yaRegistrado.isPresent()) {
+            return yaRegistrado.get();
+        }
         validarHorometro(request.currentHourMeter());
         oilChangeValidationService.validateServiceDate(request.dateTime());
 
@@ -299,6 +306,8 @@ public class OilChangeService implements
         if (oilChange.getDateStamp() == null) {
             oilChange.setDateStamp(LocalDateTime.now());
         }
+
+        oilChange.setUuidCliente(uuidCliente);
 
         MachineEntity machine = machineRepository.findById(request.machineId()).orElseThrow(() -> new ResourceNotFoundException("Machine not found with id " + request.machineId()));
 
@@ -318,6 +327,11 @@ public class OilChangeService implements
 
     @Override
     public PerformChangeHydraulicOilResponse performChangeHydraulicOil(PerformChangeHydraulicOilRequest request) {
+        String uuidCliente = ReintentoMovil.uuidCliente(request.uuidCliente());
+        Optional<PerformChangeHydraulicOilResponse> yaRegistrado = hidraulicoYaRegistrado(uuidCliente);
+        if (yaRegistrado.isPresent()) {
+            return yaRegistrado.get();
+        }
         validarHorometro(request.currentHourMeter());
         oilChangeValidationService.validateServiceDate(request.dateTime());
 
@@ -326,6 +340,8 @@ public class OilChangeService implements
         if (oilChange.getDateStamp() == null) {
             oilChange.setDateStamp(LocalDateTime.now());
         }
+
+        oilChange.setUuidCliente(uuidCliente);
 
         MachineEntity machine = machineRepository.findById(request.machineId()).orElseThrow(() -> new ResourceNotFoundException("Machine not found with id " + request.machineId()));
 
@@ -341,6 +357,18 @@ public class OilChangeService implements
 
 
         return OilChangeMapper.hydraulicOilEntityToResponse(oilChange);
+    }
+
+    @Override
+    public Optional<PerformChangeMotorOilResponse> motorYaRegistrado(String uuidCliente) {
+        return uuidCliente == null ? Optional.empty()
+                : oilChangeRepository.findByUuidCliente(uuidCliente).map(OilChangeMapper::motorOilEntityToResponse);
+    }
+
+    @Override
+    public Optional<PerformChangeHydraulicOilResponse> hidraulicoYaRegistrado(String uuidCliente) {
+        return uuidCliente == null ? Optional.empty()
+                : oilChangeRepository.findByUuidCliente(uuidCliente).map(OilChangeMapper::hydraulicOilEntityToResponse);
     }
 
     // El horómetro/horas del cambio ya no se compara contra la última inspección

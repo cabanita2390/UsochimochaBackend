@@ -56,7 +56,7 @@ class SubstationConjuntosMovilHttpTest {
 
     @BeforeEach
     void setUp() {
-        disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").conjuntos("OBLIGATORIO").usaElementos(true).build());
+        disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").conjuntos("OBLIGATORIO").usaElementos(true).build());
         UserEntity a = userRepositoryJpa.save(UserEntity.builder().username("admin.http").fullName("Admin")
                 .email("admin.http@example.com").role("ADMIN").password("x").status(true).build());
         UserEntity o = userRepositoryJpa.save(UserEntity.builder().username("operario.http").fullName("Operario")

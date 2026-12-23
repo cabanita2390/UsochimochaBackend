@@ -65,4 +65,14 @@ class CalendarioMantenimientoTest {
         assertFalse(cal.mesCerrado(2026, 12));
         assertFalse(cal.mesCerrado(2027, 1));
     }
+
+    @Test
+    void laCitaSinMesSeCierraConSuAnioYSuPlazoEsEl31DeDiciembre() {
+        CalendarioMantenimiento diciembre = en("2026-12-31T15:00:00Z");
+        assertFalse(diciembre.mesCerrado(2026, null), "hasta el último día del año se puede hacer");
+        assertFalse(diciembre.mesCerrado(2027, null));
+        assertTrue(en("2027-01-01T15:00:00Z").mesCerrado(2026, null));
+        assertEquals(java.time.LocalDate.of(2026, 12, 31), CalendarioMantenimiento.plazo(2026, null));
+        assertEquals(java.time.LocalDate.of(2028, 2, 29), CalendarioMantenimiento.plazo(2028, 2));
+    }
 }

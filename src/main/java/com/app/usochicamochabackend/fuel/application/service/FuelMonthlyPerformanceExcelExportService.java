@@ -56,7 +56,6 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
 
     private static final DateTimeFormatter MES_TITULO_FORMATTER = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("es-CO"));
     private static final DateTimeFormatter MES_SHEET_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
-    private static final int NUM_COLUMNAS = 7;
 
     private static final Map<String, String> UNIDAD_CONSUMO_LABELS = Map.of(
             "KM_POR_GALON", "Km/Gl",
@@ -81,6 +80,8 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
     @Override public String modulo() { return ReporteExcel.COMBUSTIBLE; }
     @Override public boolean usaPeriodo() { return true; }
     @Override public String periodoInicial() { return "mes"; }
+    @Override public boolean clasico() { return true; }
+    @Override public String nombreArchivo(PeticionReporte p) { return "rendimiento_mensual"; }
 
     /** Sin fechas: el año en curso hasta hoy (una hoja por mes, no puede ser "todo"). */
     @Override
@@ -120,31 +121,29 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
                 .collect(Collectors.groupingBy(t -> YearMonth.from(t.getFechaRegistro().toLocalDateTime())));
 
         List<ColumnaExcel<FilaActivoMes>> cols = List.of(
-                ColumnaExcel.texto("Maquinaria / vehículo", FilaActivoMes::nombre),
-                ColumnaExcel.texto("Consumo estándar", FilaActivoMes::consumoEstandarLabel),
-                ColumnaExcel.decimal("Horas / km primer tanqueo del mes", FilaActivoMes::primero),
-                ColumnaExcel.decimal("Horas / km último tanqueo del mes", FilaActivoMes::ultimo),
-                ColumnaExcel.decimal("Consumo de combustible (gal)", FilaActivoMes::consumo).conTotal(),
-                ColumnaExcel.decimal("Recorrido del mes", FilaActivoMes::recorrido).conTotal(),
-                ColumnaExcel.decimal("Rendimiento real (recorrido ÷ galón)", FilaActivoMes::eficiencia));
+                ColumnaExcel.texto("MAQUINARIA//VEHICULO", FilaActivoMes::nombre),
+                ColumnaExcel.texto("CONSUMO ESTANDAR", FilaActivoMes::consumoEstandarLabel),
+                ColumnaExcel.decimal("HORAS/KILOMETRAJE PRIMER TANQUEO MES", f -> oGuion(f.primero())),
+                ColumnaExcel.decimal("HORAS/KILOMETRAJE ULTIMO TANQUEO MES", f -> oGuion(f.ultimo())),
+                ColumnaExcel.decimal("CONSUMO COMBUSTIBLE", FilaActivoMes::consumo),
+                ColumnaExcel.decimal("RECORRIDO MES", f -> oGuion(f.recorrido())),
+                ColumnaExcel.decimal("CONSUMO * HORA/GALON", FilaActivoMes::eficiencia));
         YearMonth mesInicio = YearMonth.from(inicio);
         YearMonth mesFin = YearMonth.from(fin);
-        {
-            libro.cifra("Activos configurados", configsOrdenados.size())
-                    .cifra("Meses", mesInicio.until(mesFin, java.time.temporal.ChronoUnit.MONTHS) + 1)
-                    .cifra("Tanqueos", tanqueos.size())
-                    .cifra("Galones", tanqueos.stream().map(RefuelingRecordsEntity::getCantidadGalones).filter(Objects::nonNull)
-                            .reduce(BigDecimal.ZERO, BigDecimal::add).doubleValue())
-                    .nota("Todos los activos configurados salen en todos los meses; sin tanqueos ese mes, las lecturas quedan vacías.");
-            for (YearMonth mes = mesInicio; !mes.isAfter(mesFin); mes = mes.plusMonths(1)) {
-                List<FilaActivoMes> filas = calcularFilasDelMes(tanqueosPorMes.getOrDefault(mes, List.of()),
-                        configsOrdenados, infoPorClave);
-                String titulo = mes.format(MES_TITULO_FORMATTER);
-                libro.tabla(mes.format(MES_SHEET_FORMATTER), "Rendimiento de " + titulo.substring(0, 1).toUpperCase() + titulo.substring(1),
-                        cols, filas);
-            }
-            log.info("Excel de rendimiento mensual generado: {} a {}, {} activos", mesInicio, mesFin, configsOrdenados.size());
+        for (YearMonth mes = mesInicio; !mes.isAfter(mesFin); mes = mes.plusMonths(1)) {
+            List<FilaActivoMes> filas = calcularFilasDelMes(tanqueosPorMes.getOrDefault(mes, List.of()),
+                    configsOrdenados, infoPorClave);
+            libro.hojaClasica(mes.format(MES_SHEET_FORMATTER))
+                    .titulo(mes.format(MES_TITULO_FORMATTER).toUpperCase(), cols.size())
+                    .tabla(cols, filas)
+                    .terminar();
         }
+        log.info("Excel de rendimiento mensual generado: {} a {}, {} activos", mesInicio, mesFin, configsOrdenados.size());
+    }
+
+    /** Sin lectura ese mes: "-". */
+    private static Object oGuion(BigDecimal v) {
+        return v != null ? v : "-";
     }
 
     private List<FilaActivoMes> calcularFilasDelMes(List<RefuelingRecordsEntity> tanqueosDelMes,

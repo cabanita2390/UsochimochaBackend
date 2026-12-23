@@ -25,5 +25,13 @@ public record VehicleOilChangeRequest(
         @Schema(description = "Intervalo de cambio en km hasta la próxima alerta", example = "10000")
         Integer intervalKm,
         @Schema(description = "Si se reemplazó filtro de aire en el mismo acto", example = "true")
-        Boolean airFilterChanged
-) {}
+        Boolean airFilterChanged,
+        @Schema(description = "UUID del cambio pendiente en el móvil: si llega dos veces, no se registra otro")
+        String uuidCliente
+) {
+    /** Sin uuidCliente: la web (corrección) y clientes anteriores a V64. */
+    public VehicleOilChangeRequest(String placa, LocalDateTime dateStamp, String oilType, Long brandId,
+                                   Double quantity, Integer kmAtChange, Integer intervalKm, Boolean airFilterChanged) {
+        this(placa, dateStamp, oilType, brandId, quantity, kmAtChange, intervalKm, airFilterChanged, null);
+    }
+}

@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 @RestControllerAdvice
+@lombok.extern.slf4j.Slf4j
 public class GlobalExceptionHandler {
 
     /**
@@ -129,6 +130,11 @@ public class GlobalExceptionHandler {
         Throwable cause = ex.getMostSpecificCause();
         String raw = cause != null && cause.getMessage() != null ? cause.getMessage() : ex.getMessage();
         String lower = raw != null ? raw.toLowerCase(Locale.ROOT) : "";
+        // Dos personas creando a la vez la orden del mismo hallazgo: no es un nombre repetido.
+        if (lower.contains("ux_mant_orden_vigente_por_hallazgo")) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body("Ese hallazgo ya tiene una orden de trabajo vigente. Actualice la página.");
+        }
         if (lower.contains("unique")
                 || lower.contains("duplicate")
                 || lower.contains("violates unique constraint")
@@ -216,8 +222,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ex.getMessage());
     }
 
+    /**
+     * Error no previsto: el detalle queda solo en el log, con un código para encontrarlo; al
+     * cliente nunca le llegan mensajes internos (antes "Unexpected error: " + ex.getMessage(), H-16).
+     */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<String> handleGeneralException(Exception ex) {
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Unexpected error: " + ex.getMessage());
+        String codigo = java.util.UUID.randomUUID().toString().substring(0, 8);
+        log.error("Error inesperado [{}]", codigo, ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(MENSAJE_ERROR_INESPERADO + " (código " + codigo + ")");
     }
+
+    static final String MENSAJE_ERROR_INESPERADO = "Ocurrió un error inesperado. Si se repite, avise a soporte";
 }

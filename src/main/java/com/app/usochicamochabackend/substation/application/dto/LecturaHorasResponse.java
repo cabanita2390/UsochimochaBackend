@@ -11,7 +11,7 @@ public record LecturaHorasResponse(
         @Schema(example = "Motor eléctrico 3") String equipoNombre,
         @Schema(example = "1240") Integer horas,
         LocalDate fecha,
-        @Schema(description = "Menor que la lectura anterior: el operario confirmó, pero conviene revisarla") Boolean sospechosa
+        @Schema(description = "No cuadra con la lectura anterior (menor, o más de 24 horas por día): conviene revisarla") Boolean sospechosa
 ) {
     public static LecturaHorasResponse fromEntity(LecturaHorasEntity l) {
         return new LecturaHorasResponse(l.getEquipo().getId(), l.getEquipo().getNombre(), l.getHoras(), l.getFecha(),

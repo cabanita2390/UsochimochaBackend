@@ -60,7 +60,7 @@ class SubstationControllerReintentoTest {
         when(ejecucionUseCase.agregarEvidencia(7L, foto)).thenThrow(new DataIntegrityViolationException("ejecucion_hash"));
         when(ejecucionUseCase.buscarEvidencia(7L, foto)).thenReturn(Optional.of(guardada));
 
-        var r = controller.agregarEvidencia(7L, foto);
+        var r = controller.agregarEvidencia(7L, foto, auth);
 
         assertEquals(200, r.getStatusCode().value());
         assertSame(guardada, r.getBody());
@@ -72,5 +72,36 @@ class SubstationControllerReintentoTest {
         when(ejecucionUseCase.buscarPorUuidCliente(uuid)).thenReturn(Optional.empty());
 
         assertThrows(DataIntegrityViolationException.class, () -> controller.registrarEjecucion(request, auth));
+    }
+
+    // ---------------------------------------------------------------------
+    // Revisión 2026-12-22: un operario solo cambia sus propias visitas
+    // ---------------------------------------------------------------------
+
+    @Test
+    void unOperarioNoEditaNiSubeFotosAVisitasDeOtro() throws Exception {
+        var foto = new org.springframework.mock.web.MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[]{1});
+        var operario = new UsernamePasswordAuthenticationToken(new UserPrincipal(2L, "otro"), null,
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_OPERARIO")));
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.FORBIDDEN)).when(ejecucionUseCase).exigirQueSeaSuya(org.mockito.ArgumentMatchers.eq(7L), any());
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> controller.agregarEvidencia(7L, foto, operario));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> controller.editarEjecucion(7L, mock(com.app.usochicamochabackend.substation.application.dto.EjecucionEditRequest.class), operario));
+        org.mockito.Mockito.verify(ejecucionUseCase, org.mockito.Mockito.never()).agregarEvidencia(any(), any());
+        org.mockito.Mockito.verify(ejecucionUseCase, org.mockito.Mockito.never()).editarEjecucion(any(), any(), any());
+    }
+
+    @Test
+    void elSupervisorYElAdministradorNoPasanPorLaRevisionDeDueno() throws Exception {
+        var foto = new org.springframework.mock.web.MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[]{1});
+        for (String rol : List.of("ROLE_ADMIN", "ROLE_SUPERVISOR_OPERATIVO")) {
+            var quien = new UsernamePasswordAuthenticationToken(new UserPrincipal(3L, "jefe"), null,
+                    List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(rol)));
+            controller.agregarEvidencia(7L, foto, quien);
+        }
+        org.mockito.Mockito.verify(ejecucionUseCase, org.mockito.Mockito.never()).exigirQueSeaSuya(any(), any());
     }
 }

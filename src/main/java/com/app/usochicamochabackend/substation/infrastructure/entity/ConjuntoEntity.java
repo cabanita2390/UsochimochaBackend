@@ -43,6 +43,14 @@ public class ConjuntoEntity {
     @Column(name = "lleva_horas", nullable = false)
     private Boolean llevaHoras = false;
 
+    /**
+     * Par motor-bomba (V61, D24): se marca por línea y cada elemento va al motor, a la bomba o a los dos de esa
+     * línea según su destino ({@link ConjuntoElementoEntity#getDestino()}).
+     */
+    @Builder.Default
+    @Column(name = "es_par", nullable = false)
+    private Boolean esPar = false;
+
     @Builder.Default
     private Boolean status = true;
 

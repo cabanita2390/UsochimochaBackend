@@ -43,7 +43,7 @@ class UsochicamochaBackendApplicationTests {
         CreateUserRequest createRequest = new CreateUserRequest(
                 "integrationuser",
                 "Integration Test User",
-                "MECHANIC",
+                "OPERARIO",
                 "integration@example.com",
                 "password123",
                 "A",

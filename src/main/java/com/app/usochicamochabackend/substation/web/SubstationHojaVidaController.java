@@ -9,6 +9,8 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaEstacionR
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaResumenEstacion;
 import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaRequest;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaResponse;
 import com.app.usochicamochabackend.substation.application.dto.UnirRepuestoRequest;
 import com.app.usochicamochabackend.substation.application.port.SubstationEquiposUseCase;
 import com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase;
@@ -81,6 +83,32 @@ public class SubstationHojaVidaController {
     public ResponseEntity<EquipoResponse> cambiarEstadoEquipo(@PathVariable Long id, @RequestBody @Valid CambioEstadoRequest request,
             Authentication authentication) {
         return ResponseEntity.ok(equiposUseCase.cambiarEstadoEquipo(id, request.activa(), usuario(authentication)));
+    }
+
+    @GetMapping("/subsistemas")
+    @Operation(summary = "Subsistemas de una estación", description = "Líneas de bombeo (D12), también las quitadas, con cuántos equipos tiene cada una.")
+    public ResponseEntity<List<SubsistemaResponse>> subsistemas(@RequestParam Long estacionId) {
+        return ResponseEntity.ok(equiposUseCase.subsistemas(estacionId));
+    }
+
+    @PostMapping("/subsistemas")
+    @Operation(summary = "Crear subsistema", description = "409 si ya hay uno activo con ese nombre en la estación.")
+    public ResponseEntity<SubsistemaResponse> crearSubsistema(@RequestBody @Valid SubsistemaRequest request, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(equiposUseCase.crearSubsistema(request, usuario(authentication)));
+    }
+
+    @PutMapping("/subsistemas/{id}")
+    @Operation(summary = "Editar subsistema", description = "Nombre y orden; no se cambia de estación.")
+    public ResponseEntity<SubsistemaResponse> actualizarSubsistema(@PathVariable Long id, @RequestBody @Valid SubsistemaRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(equiposUseCase.actualizarSubsistema(id, request, usuario(authentication)));
+    }
+
+    @PatchMapping("/subsistemas/{id}/estado")
+    @Operation(summary = "Quitar o reactivar subsistema", description = "409 si tiene equipos activos. Nunca se borra.")
+    public ResponseEntity<SubsistemaResponse> cambiarEstadoSubsistema(@PathVariable Long id, @RequestBody @Valid CambioEstadoRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(equiposUseCase.cambiarEstadoSubsistema(id, request.activa(), usuario(authentication)));
     }
 
     @PutMapping("/repuestos/{id}/unir")

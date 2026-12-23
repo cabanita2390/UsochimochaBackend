@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
@@ -27,8 +28,9 @@ public class CatalogoElementos {
     private final ElementoRepository elementoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final CatalogoMedidas catalogoMedidas;
 
-    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos. */
+    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos y medidas. */
     public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds) {
         if (conjuntoIds.isEmpty()) {
             return Map.of();
@@ -37,13 +39,16 @@ public class CatalogoElementos {
                 .stream()
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
                 .toList();
-        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(
-                vigentes.stream().map(ConjuntoElementoEntity::getId).toList());
+        List<Long> ids = vigentes.stream().map(ConjuntoElementoEntity::getId).toList();
+        Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(vigentes);
+        Map<Long, List<com.app.usochicamochabackend.substation.application.dto.MedidaResponse>> medidas =
+                catalogoMedidas.vigentesPorConjuntoElemento(ids);
         return vigentes.stream()
                 .collect(Collectors.groupingBy(ce -> ce.getConjunto().getId(),
                         java.util.LinkedHashMap::new,
                         Collectors.mapping(ce -> ElementoDeConjuntoResponse.fromEntity(ce,
-                                repuestos.getOrDefault(ce.getId(), List.of())), Collectors.toList())));
+                                repuestos.getOrDefault(ce.getId(), List.of()), medidas.getOrDefault(ce.getId(), List.of())),
+                                Collectors.toList())));
     }
 
     public List<ElementoDeConjuntoResponse> elementosDe(Long conjuntoId) {
@@ -57,9 +62,9 @@ public class CatalogoElementos {
      */
     public ElementoEntity elementoPorNombre(DisciplinaEntity disciplina, String nombre, boolean provisional) {
         String limpio = SubstationCatalogAdminService.normalizarNombre(nombre);
-        String clave = SubstationCatalogAdminService.claveNombre(limpio);
+        String clave = ClaveNombre.de(limpio);
         return elementoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()).stream()
-                .filter(e -> SubstationCatalogAdminService.claveNombre(e.getNombre()).equals(clave))
+                .filter(e -> ClaveNombre.de(e.getNombre()).equals(clave))
                 .findFirst()
                 .orElseGet(() -> elementoRepository.save(ElementoEntity.builder()
                         .nombre(limpio)
@@ -79,9 +84,16 @@ public class CatalogoElementos {
             if (!ce.getStatus()) {
                 ce.setStatus(true);
                 ce.setProvisional(provisional);
+                if (provisional) {
+                    catalogoRepuestos.subirVersion(java.util.List.of(conjunto));
+                }
                 return conjuntoElementoRepository.save(ce);
             }
             return ce;
+        }
+        if (provisional) {
+            // Lo trajo un operario: una página de Configuración abierta desde antes ya no lo borra al guardar.
+            catalogoRepuestos.subirVersion(java.util.List.of(conjunto));
         }
         int siguiente = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(conjunto.getId()).stream()
                 .mapToInt(ConjuntoElementoEntity::getOrden).max().orElse(0) + 1;

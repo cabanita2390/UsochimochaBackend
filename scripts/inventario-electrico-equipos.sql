@@ -21,13 +21,14 @@
 -- nombre, sin importar mayúsculas) no se toca. Estaciones y conjuntos se buscan
 -- sin mayúsculas, tildes ni espacios de más.
 --
--- Requiere V55 y V56. Correr ANTES de publicar el APK (el móvil pregunta «¿Cuál
+-- Requiere V55, V56 y V59 (cada equipo queda en mant_equipo_conjunto,
+-- que es por donde se buscan). Correr ANTES de publicar el APK (el móvil pregunta «¿Cuál
 -- motor?» solo si la estación tiene motores cargados).
 --
 -- Uso (prueba primero con ensayo=1: muestra lo que haría y no guarda nada):
---   docker exec -i usochicacha_DB psql -U postgres -d usochicamocha_local \
+--   docker exec -i usochicamocha-db psql -U postgres -d usochicamocha_local \
 --     -v ensayo=1 < scripts/inventario-electrico-equipos.sql
---   docker exec -i usochicacha_DB psql -U postgres -d usochicamocha_local \
+--   docker exec -i usochicamocha-db psql -U postgres -d usochicamocha_local \
 --     < scripts/inventario-electrico-equipos.sql
 --
 -- Variables opcionales (-v nombre=valor):
@@ -203,6 +204,7 @@ BEGIN
             VALUES (est_id, c_mot.id, nombre_eq, 'SCRIPT', m.marca, m.modelo, m.potencia, m.serie,
                     m.anio, m.tiene_manual, m.cargo, m.observaciones, m.numero)
             RETURNING id INTO eq_id;
+            INSERT INTO mant_equipo_conjunto (equipo_id, conjunto_id) VALUES (eq_id, c_mot.id);
             INSERT INTO mant_equipo_disciplina (equipo_id, disciplina_id) VALUES (eq_id, d_elec);
             IF d_emec IS NOT NULL THEN
                 INSERT INTO mant_equipo_disciplina (equipo_id, disciplina_id) VALUES (eq_id, d_emec);
@@ -223,6 +225,7 @@ BEGIN
             INSERT INTO mant_equipo (estacion_id, conjunto_id, nombre, origen, observaciones, orden)
             VALUES (est_id, c_gab.id, nombre_eq, 'SCRIPT', 'Gabinete del Motor eléctrico ' || m.numero, m.numero)
             RETURNING id INTO eq_id;
+            INSERT INTO mant_equipo_conjunto (equipo_id, conjunto_id) VALUES (eq_id, c_gab.id);
             INSERT INTO mant_equipo_disciplina (equipo_id, disciplina_id) VALUES (eq_id, d_elec);
             n_gab := n_gab + 1;
             INSERT INTO _resultado VALUES (m.estacion, nombre_eq, 'creado');

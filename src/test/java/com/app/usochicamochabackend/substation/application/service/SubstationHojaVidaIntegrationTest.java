@@ -66,6 +66,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -96,6 +97,7 @@ class SubstationHojaVidaIntegrationTest {
     @Autowired private ConjuntoElementoRepository conjuntoElementoRepository;
     @Autowired private EquipoRepository equipoRepository;
     @Autowired private EntityManager entityManager;
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposEquipoUseCase;
 
     private UserPrincipal usuario;
     private DisciplinaEntity electrico;
@@ -116,12 +118,12 @@ class SubstationHojaVidaIntegrationTest {
                 .role("OPERARIO").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").nombre("Eléctrico")
+        electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").nombre("Eléctrico")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).usaEquipos(true).usaRepuestos(true)
                 .build());
         ayalas = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("TRIMESTRAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder()
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Inspección eléctrica").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
 
         motores = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Motores").disciplina(electrico)
@@ -337,7 +339,7 @@ class SubstationHojaVidaIntegrationTest {
                 new EquipoRequest(cerrada.getId(), motores.getId(), "Motor 1", null, null, null, null, null, null, null, null, null, null, null), usuario));
         assertTrue(e.getReason().contains("está inactiva"), e.getReason());
 
-        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").nombre("Civil")
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").nombre("Civil")
                 .conjuntos(DisciplinaEntity.CONJUNTOS_NO).build());
         ResponseStatusException c = assertThrows(ResponseStatusException.class,
                 () -> catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Muros", civil.getCodigo()), usuario));
@@ -404,7 +406,7 @@ class SubstationHojaVidaIntegrationTest {
         assertEquals(LocalDate.of(2026, 9, 22), t.proximoCambioFecha(), "fecha de la visita + 6 meses");
         var completo = v.repuestos().get(1);
         assertTrue(completo.elementoCompleto());
-        assertEquals("Cableado y conexión", completo.repuestoNombre(), "«Se cambió completo» = el elemento mismo");
+        assertEquals("Cableado y conexión", completo.repuestoNombre(), "«Cambio total» = el elemento mismo");
         var otro = v.repuestos().get(2);
         assertEquals("Terminal 4/0 grande", otro.repuestoNombre());
         assertTrue(otro.porRevisar(), "«Otro» queda por revisar en Configuración");
@@ -432,9 +434,62 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void sinLecturaEnLaVisitaElProximoCambioParteDeLaLecturaAnteriorANoDeUnaPosterior() {
+        terminalCadaSeisMeses();
+        Long ventilador = catalogAdminUseCase.listarConjuntos("ELECTRICO", false).stream()
+                .filter(c -> c.id().equals(motores.getId())).findFirst().orElseThrow()
+                .elementos().get(0).repuestos().get(1).id();
+        ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 2, 10), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(), List.of(new LecturaHorasRequest(motor3.getId(), 1000))), usuario);
+        ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 5, 10), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(), List.of(new LecturaHorasRequest(motor3.getId(), 1500))), usuario);
+        entityManager.flush();
+
+        // Una visita de marzo que llega después (sin señal) y no leyó horas: cuenta desde la de febrero.
+        EjecucionResponse marzo = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), ventilador, null, null, BigDecimal.ONE)),
+                List.of()), usuario);
+        assertEquals(3000, marzo.repuestos().get(0).proximoCambioHoras(), "1.000 h de febrero + 2.000, no las 1.500 de mayo");
+    }
+
+    @Test
+    void unCambioTotalReemplazaLasPiezasQueSeLeHabianCambiadoAntes() {
+        // Prueba de punta a punta 15/12/2026: el terminal de Borneras se cambió hace 8 meses (vida de 6:
+        // vencido); hace un mes se cambiaron las Borneras enteras. El terminal viejo ya no está en el equipo.
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        LocalDate hoy = calendario.hoy();
+        ejecucionUseCase.registrarEjecucion(visita(hoy.minusMonths(8), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
+                null), usuario);
+        ejecucionUseCase.registrarEjecucion(visita(hoy.minusMonths(1), "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId()),
+                        new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), null, true, null, BigDecimal.ONE),
+                        new RepuestoVisitaRequest(motor3.getId(), motores.getId(), cableado.getId(), null, true, null, BigDecimal.ONE)),
+                null), usuario);
+        entityManager.flush();
+        entityManager.clear();
+
+        HojaVidaEquipoResponse hv = hojaVidaUseCase.hojaVidaEquipo(motor3.getId(), "ELECTRICO", hoy.getYear());
+        assertNotEquals(HojaVidaEquipoFila.REPUESTO_POR_CAMBIAR, hv.estado(), "el terminal vencido se fue con las borneras viejas");
+        assertTrue(hv.atencion().isEmpty(), String.valueOf(hv.atencion()));
+        var viejo = hv.repuestos().stream()
+                .filter(r -> r.fecha().equals(hoy.minusMonths(8))).findFirst().orElseThrow();
+        assertEquals("REEMPLAZADO", viejo.estado());
+        var deOtroElemento = hv.repuestos().stream()
+                .filter(r -> r.fecha().equals(hoy.minusMonths(1)) && "Cableado y conexión".equals(r.elemento())).findFirst().orElseThrow();
+        assertNotEquals("REEMPLAZADO", deOtroElemento.estado(), "el cambio total de Borneras no toca el Cableado");
+    }
+
+    @Test
     void seCambioCompletoTomaLaVidaUtilDelElementoYAlPonerlaSeRecalculaLoYaRegistrado() {
         terminalCadaSeisMeses();
-        // Visita de marzo con «Se cambió completo» en Cableado, cuando el elemento todavía no tenía vida útil.
+        // Visita de marzo con «Cambio total» en Cableado, cuando el elemento todavía no tenía vida útil.
         EjecucionResponse marzo = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
                 List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), cableado.getId(), null, motor3.getId())),
@@ -505,15 +560,34 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     @Test
+    void unaLecturaQueSubeMasDe24HorasPorDiaQuedaMarcada() {
+        // Prueba de punta a punta 15/12/2026: 1.240 h y el mismo día 1.300 h; el celular pidió «¿Seguro?» y el
+        // operario confirmó. Se guarda, pero la hoja de vida y el F18 avisan que no cuadra.
+        LocalDate hoy = LocalDate.of(2026, 12, 15);
+        ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1240))), usuario);
+        EjecucionResponse salto = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1300))), usuario);
+        assertTrue(salto.lecturasHoras().get(0).sospechosa(), "60 h en el mismo día");
+        EjecucionResponse normal = ejecucionUseCase.registrarEjecucion(visita(hoy.plusDays(10), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
+                List.of(new LecturaHorasRequest(motor3.getId(), 1540))), usuario);
+        assertFalse(normal.lecturasHoras().get(0).sospechosa(), "240 h en 10 días sí caben");
+    }
+
+    @Test
     void editarUnaVisitaViejaNoVuelveSospechosaSuLecturaPorUnaPosteriorDelMismoDia() {
-        // Prueba de punta a punta 01/12/2026: visita 1 con 1.200 h y, el mismo día, visita 2 con 1.300 h.
+        // Prueba de punta a punta 01/12/2026: visita 1 con 1.200 h y, el mismo día, visita 2 con 1.220 h.
         LocalDate hoy = LocalDate.of(2026, 12, 1);
         EjecucionResponse v1 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
                 List.of(new LecturaHorasRequest(motor3.getId(), 1200))), usuario);
         EjecucionResponse v2 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
-                List.of(new LecturaHorasRequest(motor3.getId(), 1300))), usuario);
+                List.of(new LecturaHorasRequest(motor3.getId(), 1220))), usuario);
         assertFalse(v2.lecturasHoras().get(0).sospechosa());
 
         // Se edita la visita 1 (otra observación, las mismas horas): sus 1.200 h siguen bien.
@@ -526,7 +600,7 @@ class SubstationHojaVidaIntegrationTest {
         // Una tercera visita ese día con menos horas que la 2 sí queda marcada.
         EjecucionResponse v3 = ejecucionUseCase.registrarEjecucion(visita(hoy, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())), null,
-                List.of(new LecturaHorasRequest(motor3.getId(), 1250))), usuario);
+                List.of(new LecturaHorasRequest(motor3.getId(), 1210))), usuario);
         assertTrue(v3.lecturasHoras().get(0).sospechosa());
     }
 
@@ -584,6 +658,38 @@ class SubstationHojaVidaIntegrationTest {
         assertEquals("Terminal de ojo 4/0", despues.repuestoNombre(), "la hoja de vida no muestra dos nombres para lo mismo");
         assertEquals(LocalDate.of(2026, 9, 22), despues.proximoCambioFecha(),
                 "toma la vida útil del que queda (6 meses): ya no queda «Sin fecha»");
+    }
+
+    /**
+     * QA 2026-12-17: aceptar en Configuración un repuesto «Por revisar» poniéndole cada cuánto se cambia, o cambiar
+     * la vida útil de una pieza propia del elemento, recalcula el próximo cambio de las visitas que ya lo usaron.
+     */
+    @Test
+    void aceptarUnPorRevisarOCambiarLaVidaDeUnaPiezaPropiaRecalculaLasVisitasQueYaLaUsaron() {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(LocalDate.of(2026, 3, 22), "CONFORME",
+                List.of(motores.getId()),
+                List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
+                List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE),
+                        new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), null, null, "terminal grande", BigDecimal.ONE)),
+                null), usuario);
+        Long porRevisar = v.repuestos().get(1).repuestoId();
+        assertNull(v.repuestos().get(1).proximoCambioFecha(), "«Otro» todavía no tiene vida útil");
+
+        // Configuración acepta «Terminal grande» con 12 meses y le cambia el terminal de ojo de 6 a 3 meses.
+        catalogAdminUseCase.guardarElementosConjunto(motores.getId(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(borneras.getId(), null, false, List.of(
+                        new ConjuntoElementosRequest.RepuestoItem(terminal.id(), null, null, 3, null),
+                        new ConjuntoElementosRequest.RepuestoItem(porRevisar, null, null, 12, null))),
+                new ConjuntoElementosRequest.Item(cableado.getId(), null, false))), usuario);
+        entityManager.flush();
+        entityManager.clear();
+
+        var despues = ejecucionUseCase.obtenerEjecucion(v.id()).repuestos();
+        assertEquals(LocalDate.of(2026, 6, 22), despues.get(0).proximoCambioFecha(), "la pieza propia pasa a 3 meses");
+        assertEquals(LocalDate.of(2027, 3, 22), despues.get(1).proximoCambioFecha(), "el aceptado toma sus 12 meses");
+        // Revisión 2026-12-22: guardar no lo confirma; sigue «Por revisar» hasta que el administrador lo confirme.
+        assertTrue(despues.get(1).porRevisar());
     }
 
     // ---------------------------------------------------------------------
@@ -736,6 +842,15 @@ class SubstationHojaVidaIntegrationTest {
     @Test
     void losDosExcelSalenConLaMismaInformacion() throws Exception {
         RepuestoResponse terminal = terminalCadaSeisMeses();
+        // Componentes y preventivo del F18 salen del tipo del equipo (V61); la fila enlazada al terminal lleva su vida útil.
+        var tipo = tiposEquipoUseCase.crear(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest(
+                "Motor eléctrico", List.of(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest.Componente(
+                        null, "M-01", "Bornera de potencia", "1")),
+                List.of(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest.Preventivo(
+                        null, "Cambio de terminales de la bornera", null, "Terminal de ojo 4/0", terminal.id()))), usuario);
+        motor3.setTipoEquipo(entityManager.find(com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity.class, tipo.id()));
+        motor3.setUbicacionManual("Copia magnética (Mantenimiento)");
+        equipoRepository.saveAndFlush(motor3);
         LocalDate fecha = LocalDate.of(calendario.anioActual(), 1, 15);
         ejecucionUseCase.registrarEjecucion(visita(fecha, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
@@ -769,10 +884,23 @@ class SubstationHojaVidaIntegrationTest {
             String t = texto(hoja);
             assertTrue(t.contains("HOJA DE VIDA - MAQUINARIA"));
             assertTrue(t.contains("Nombre Máquina:  MOTOR ELÉCTRICO 3"));
-            assertTrue(t.contains("Cambio de Terminal de ojo 4/0 · Borneras de potencia"));
-            assertTrue(t.contains("Código: "), "código del formato en blanco");
-            assertFalse(t.contains("F18-P01-M"), "el código del formato no se inventa");
+            assertTrue(t.contains("Cambio de terminales de la bornera"), "preventivo del tipo");
+            assertTrue(t.contains("Cada 6 meses"), "periodicidad: la vida útil del terminal");
+            assertTrue(t.contains("Bornera de potencia"), "componentes del tipo");
+            assertTrue(t.contains("Ubicación del manual: Copia magnética (Mantenimiento)"));
+            assertTrue(t.contains("Código: F18-P01-M"), "código del formato como el original (decisión F1)");
+            assertTrue(t.contains("Fecha:18-02-2015"));
             assertFalse(hoja.getMergedRegions().isEmpty());
+            // Historial (plan 5.5): lo marcado con cualquier resultado (fue Conforme), las observaciones y el repuesto sin «próximo».
+            assertTrue(t.contains("Borneras de potencia"), "elementos de la visita en la descripción, aunque fue Conforme");
+            assertTrue(t.contains("Se cambia terminal y se reaprietan conexiones"));
+            assertTrue(t.contains("Terminal de ojo 4/0 · 1 unidad"));
+            assertFalse(t.contains("próximo"), "el próximo cambio va en el preventivo, no en el historial");
+            // Observaciones sobre el estado: las horas leídas.
+            assertTrue(t.contains("Horas: 1.240"));
+            assertFalse(t.contains("OBSERVACIONES SOBRE EL ESTADO"), "la tabla de observaciones va sin título, como el original");
+            // Eléctrico no tiene conjuntos por par: una sola columna, sin «SUBSISTEMA».
+            assertFalse(t.contains("SUBSISTEMA"));
         }
         assertEquals("hoja_vida_ayalas_electrico_f18", exportacion.nombreArchivo(p, true));
         // Desde la ventana de un equipo: el archivo dice de cuál.
@@ -794,6 +922,46 @@ class SubstationHojaVidaIntegrationTest {
                 assertEquals(1, cifra(resumen, "Equipos"));
             }
         }
+    }
+
+    @Test
+    void elF18CargaLaEstacionUnaSolaVezSinImportarCuantosEquiposTenga() throws Exception {
+        RepuestoResponse terminal = terminalCadaSeisMeses();
+        LocalDate fecha = LocalDate.of(calendario.anioActual(), 1, 15);
+        java.util.function.IntConsumer conVisita = n -> {
+            for (int i = 0; i < n; i++) {
+                EquipoEntity m = equipo("Motor extra " + UUID.randomUUID());
+                ejecucionUseCase.registrarEjecucion(visita(fecha, i % 2 == 0 ? "CONFORME" : "CON_HALLAZGOS", List.of(motores.getId()),
+                        List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, m.getId())),
+                        List.of(new RepuestoVisitaRequest(m.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
+                        List.of(new LecturaHorasRequest(m.getId(), 100 + i))), usuario);
+            }
+        };
+        PeticionReporte p = new PeticionReporte(null, Map.of("estacionId", ayalas.getId().toString(),
+                "disciplina", "ELECTRICO", "anio", String.valueOf(fecha.getYear())), null, "supervisor");
+
+        conVisita.accept(3);
+        long conPocos = consultasDelF18(p);
+        conVisita.accept(10);
+        long conMuchos = consultasDelF18(p);
+        assertTrue(conMuchos <= conPocos + 3,
+                "con 10 equipos más el F18 no debe hacer una consulta por equipo: " + conPocos + " → " + conMuchos);
+    }
+
+    /** Consultas a la base que hace el F18 de la estación, con la sesión vacía (como una descarga real). */
+    private long consultasDelF18(PeticionReporte p) throws Exception {
+        entityManager.flush();
+        entityManager.clear();
+        var estadisticas = entityManager.getEntityManagerFactory()
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        estadisticas.setStatisticsEnabled(true);
+        estadisticas.clear();
+        try (LibroExcel libro = new LibroExcel("Hoja de vida F18", "supervisor", Periodo.todo())) {
+            exportacion.llenarF18(libro, p);
+        }
+        long consultas = estadisticas.getPrepareStatementCount();
+        estadisticas.setStatisticsEnabled(false);
+        return consultas;
     }
 
     /** El número al lado de una cifra de la portada. */

@@ -37,6 +37,21 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+    /**
+     * Orígenes de la web (CORS de la API y conexiones al WebSocket, WebSocketConfig) cuando el perfil no
+     * define {@code app.cors.origenes}. Producción define solo los suyos: sin front-test ni localhost
+     * (auditoría H-19).
+     */
+    public static final String ORIGENES_POR_DEFECTO = "https://usochicamocha.co,https://web.usochicamocha.co,"
+            + "http://front-test.usochicamocha.co,https://front-test.usochicamocha.co,"
+            + "http://localhost:[*],http://127.0.0.1:[*]";
+
+    /** Propiedad con los orígenes permitidos, separados por coma. */
+    public static final String PROPIEDAD_ORIGENES = "${app.cors.origenes:" + ORIGENES_POR_DEFECTO + "}";
+
+    @Value(PROPIEDAD_ORIGENES)
+    private List<String> origenesWeb;
+
     private final JwtUtils jwtUtils;
     private final UserRepositoryJpa userRepository;
 
@@ -73,8 +88,12 @@ public class SecurityConfig {
                     http.requestMatchers(HttpMethod.POST, "/api/v1/moto/*/oil-change").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.POST, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
-                    http.requestMatchers(HttpMethod.PUT, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
+                    // Corregir o eliminar un cambio de aceite ya registrado ("en caso de error"): solo ADMIN.
+                    // La web solo le muestra Editar/Eliminar al ADMIN y el móvil nunca corrige.
+                    http.requestMatchers(HttpMethod.PUT, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasRole("ADMIN");
                     http.requestMatchers(HttpMethod.DELETE, "/api/oil-changes/**", "/api/v1/oil-changes/**").hasRole("ADMIN");
+                    http.requestMatchers(HttpMethod.PUT, "/api/v1/vehicle/oil-change/**").hasRole("ADMIN");
+                    http.requestMatchers(HttpMethod.DELETE, "/api/v1/vehicle/oil-change/**").hasRole("ADMIN");
 
                     // 2b. Catálogos y marcas
                     http.requestMatchers(HttpMethod.GET, "/api/v1/catalog/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
@@ -105,7 +124,9 @@ public class SecurityConfig {
                             "/api/v1/substation/estaciones", "/api/v1/substation/actividades",
                             "/api/v1/substation/conjuntos", "/api/v1/substation/elementos",
                             "/api/v1/substation/equipos",
-                            "/api/v1/substation/observaciones/frecuentes", "/api/v1/substation/programacion",
+                            "/api/v1/substation/observaciones/frecuentes", "/api/v1/substation/criticos/frecuentes",
+                            "/api/v1/substation/programacion",
+                            "/api/v1/substation/motivos-retraso",
                             "/api/v1/substation/indicadores/cumplimiento",
                             "/api/v1/substation/ejecuciones", "/api/v1/substation/ejecuciones/*",
                             "/api/v1/substation/ejecuciones/por-programacion/*",
@@ -164,8 +185,11 @@ public class SecurityConfig {
                     // 9. Alertas preventivas (web + móvil: OPERARIO, SUPERVISOR_OPERATIVO y ADMIN pueden verlas
                     http.requestMatchers(HttpMethod.GET, "/api/v1/alerts/debug/**").hasRole("ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/v1/alerts/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
-                    http.requestMatchers(HttpMethod.POST, "/api/v1/alerts/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
-                    http.requestMatchers(HttpMethod.DELETE, "/api/v1/alerts/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
+                    // Recalcular y descartar alertas es de la web (campana de notificaciones), que el
+                    // OPERARIO no usa. La limpieza masiva solo la hace ADMIN.
+                    http.requestMatchers(HttpMethod.DELETE, "/api/v1/alerts/cleanup").hasRole("ADMIN");
+                    http.requestMatchers(HttpMethod.POST, "/api/v1/alerts/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
+                    http.requestMatchers(HttpMethod.DELETE, "/api/v1/alerts/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
 
                     // 5. Combustibles
                     http.requestMatchers(HttpMethod.POST, "/api/v1/fuel/purchases").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
@@ -185,8 +209,9 @@ public class SecurityConfig {
                     // Combustibles: SUPERVISOR_OPERATIVO tiene CRUD completo, igual que ADMIN (incluida
                     // la configuración de consumo estándar por activo).
                     http.requestMatchers("/api/v1/fuel/config/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
-                    // Catálogo de tipos y cualquier otra ruta de fuel no listada arriba: cualquier autenticado.
-                    http.requestMatchers("/api/v1/fuel/**").authenticated();
+                    // Catálogo de tipos, reporte de tanqueos (con precios) y cualquier otra ruta de fuel no
+                    // listada arriba: solo la web (SUPERVISOR_OPERATIVO y ADMIN). El móvil no usa combustible.
+                    http.requestMatchers("/api/v1/fuel/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
 
                     // Presión de llantas: el móvil descarga perfiles y asignaciones; la configuración
                     // la administran ADMIN y SUPERVISOR_OPERATIVO (igual que la de combustible).
@@ -214,14 +239,7 @@ public class SecurityConfig {
     @Bean
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of(
-                "https://usochicamocha.co",
-                "https://web.usochicamocha.co",
-                "http://front-test.usochicamocha.co",
-                "https://front-test.usochicamocha.co",
-                "http://localhost:[*]",
-                "http://127.0.0.1:[*]"
-        ));
+        configuration.setAllowedOriginPatterns(origenesWeb);
         configuration.addAllowedHeader("*");
         configuration.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         configuration.setAllowCredentials(true);

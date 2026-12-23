@@ -36,6 +36,10 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEnt
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.PublicacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.MotivoRetrasoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.entity.MotivoRetrasoEntity;
+import com.app.usochicamochabackend.substation.application.dto.MotivoRetrasoRequest;
+import com.app.usochicamochabackend.substation.application.port.SubstationMotivoRetrasoUseCase;
 import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.HallazgoSeguimientoRepository;
@@ -146,7 +150,16 @@ class SubstationServiceIntegrationTest {
     private DataSource dataSource;
 
     @Autowired
+    private MotivoRetrasoRepository motivoRetrasoRepository;
+
+    @Autowired
+    private SubstationMotivoRetrasoUseCase motivoRetrasoUseCase;
+
+    @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private com.app.usochicamochabackend.actions.infrastructure.repository.ActionRepository actionRepository;
 
     private UserPrincipal usuario;
     private DisciplinaEntity civil;
@@ -184,7 +197,7 @@ class SubstationServiceIntegrationTest {
                 .build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").build());
+        civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").build());
 
         estacionUno = crearEstacion("Estación Test Uno");
         estacionDos = crearEstacion("Estación Test Dos");
@@ -246,7 +259,7 @@ class SubstationServiceIntegrationTest {
     }
 
     private ActividadEntity crearActividadCivilCapturable(String nombre) {
-        return actividadRepository.save(ActividadEntity.builder()
+        return actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre(nombre)
                 .disciplina(civil)
                 .capturaMovilHabilitada(true)
@@ -258,6 +271,17 @@ class SubstationServiceIntegrationTest {
         return programacionRepository.save(ProgramacionEntity.builder()
                 .anio(anio)
                 .mes(mes)
+                .estacion(estacion)
+                .actividad(actividad)
+                .status(true)
+                .build());
+    }
+
+    /** Cita sin mes (V62), publicada. */
+    private ProgramacionEntity programarSinMes(EstacionEntity estacion, ActividadEntity actividad, int anio) {
+        return programacionRepository.save(ProgramacionEntity.builder()
+                .anio(anio)
+                .mes(null)
                 .estacion(estacion)
                 .actividad(actividad)
                 .status(true)
@@ -288,14 +312,14 @@ class SubstationServiceIntegrationTest {
     void listarActividadesCapturables_filtraPorDisciplinaYCapturaMovilHabilitada() {
         // Actividad CIVIL pero no capturable, y actividad capturable de otra disciplina:
         // ninguna de las dos debe aparecer en el filtro por CIVIL capturables.
-        actividadRepository.save(ActividadEntity.builder()
+        actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Civil No Capturable")
                 .disciplina(civil)
                 .capturaMovilHabilitada(false)
                 .status(true)
                 .build());
-        DisciplinaEntity otraDisciplina = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity otraDisciplina = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Eléctrica Capturable")
                 .disciplina(otraDisciplina)
                 .capturaMovilHabilitada(true)
@@ -393,6 +417,43 @@ class SubstationServiceIntegrationTest {
     }
 
     @Test
+    void registrarEjecucion_rechazaFechasFuturasConElMargenDeProduccion() {
+        // S-01: un celular con la fecha adelantada metía visitas "del futuro" que contaban en el
+        // avance antes de tiempo. En producción el margen es 1 día (zona horaria); hoy es 15-sep-2026.
+        Object servicio = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(ejecucionUseCase);
+        Object margenAnterior = org.springframework.test.util.ReflectionTestUtils.getField(servicio, "diasFuturosVisita");
+        org.springframework.test.util.ReflectionTestUtils.setField(servicio, "diasFuturosVisita", 1);
+        try {
+            BadRequestException e = assertThrows(BadRequestException.class, () -> ejecucionUseCase
+                    .registrarEjecucion(libre(LocalDate.of(2026, 9, 17), 9, 3, "CONFORME", "obs"), usuario));
+            assertTrue(e.getMessage().contains("es futura"), e.getMessage());
+            assertNotNull(ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 16), 9, 3, "CONFORME", "obs"), usuario));
+            assertNotNull(ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3, "CONFORME", "obs"), usuario));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(servicio, "diasFuturosVisita", margenAnterior);
+        }
+    }
+
+    @Test
+    void registrarEjecucion_rechazaDisciplinasYActividadesQueNoSeRegistranDesdeElCelular() {
+        // S-02: el servidor respeta capturaMovil / capturaMovilHabilitada (antes solo lo filtraba la UI).
+        actividadUno.setCapturaMovilHabilitada(false);
+        actividadRepository.saveAndFlush(actividadUno);
+        EjecucionRequest conActividad = new EjecucionRequest(
+                LocalDate.of(2026, 9, 15), 9, 3, estacionUno.getId(), "CIVIL",
+                "PREVENTIVO", "MANTENIMIENTO", actividadUno.getId(), null, null,
+                "CONFORME", "obs", null, UUID.randomUUID());
+        BadRequestException e = assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.registrarEjecucion(conActividad, usuario));
+        assertTrue(e.getMessage().contains("no se registra desde el celular"), e.getMessage());
+
+        civil.setCapturaMovil(false);
+        disciplinaRepository.saveAndFlush(civil);
+        assertThrows(BadRequestException.class, () -> ejecucionUseCase
+                .registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3, "CONFORME", "obs"), usuario));
+    }
+
+    @Test
     void registrarEjecucion_aceptaTextosLargosDeColasViejasYLimitesDelPeriodo() {
         // Un registro ya encolado con más de 500 caracteres (el móvil no cortaba) no debe quedar
         // rechazado para siempre: el tope del backend es holgado.
@@ -440,6 +501,9 @@ class SubstationServiceIntegrationTest {
 
         EjecucionResponse detalle = ejecucionUseCase.obtenerEjecucion(ejecucion.id());
         assertEquals(1, detalle.evidencias().size());
+        // S-05: la foto queda en la auditoría.
+        assertTrue(actionRepository.findAll().stream().anyMatch(x -> x.getDetails() != null
+                && x.getDetails().contains("Se agregó una foto a la ejecución #" + ejecucion.id())));
         assertFalse(detalle.evidenciaPendiente());
     }
 
@@ -467,6 +531,141 @@ class SubstationServiceIntegrationTest {
         assertThrows(BadRequestException.class, () -> ejecucionUseCase.registrarEjecucion(request, usuario));
     }
 
+    // --- Motivo de retraso de una cita vencida (V60) -------------------------------------------------
+
+    /** Visita de una cita con el motivo de retraso (los demás campos opcionales en null). */
+    private EjecucionRequest conMotivoRetraso(ProgramacionEntity cita, Long motivoId, String detalle) {
+        return new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionUno.getId(), "CIVIL",
+                "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), cita.getId(), null,
+                "CONFORME", "Se hizo tarde.", null,
+                UUID.randomUUID(), null, null, null, null, null, null, null, null, null,
+                motivoId, detalle);
+    }
+
+    private EjecucionEditRequest edicionMotivo(EjecucionResponse e, Long motivoId, String detalle) {
+        return new EjecucionEditRequest(
+                e.fecha(), e.mesEjecucion(), e.semanaEjecucion(), e.tipoMantenimiento(), e.tipoActividad(),
+                e.actividadId(), e.motivoNoCatalogado(), e.resultado(), e.observaciones(), e.descripcionLibre(),
+                "Se corrigió el motivo del retraso de la cita.",
+                null, null, null, null, null, null, null, null, motivoId, detalle);
+    }
+
+    @Test
+    void registrarEjecucion_guardaElMotivoDeRetrasoDeLaLista() {
+        MotivoRetrasoEntity repuestos = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("Faltaron repuestos o materiales").orden(1).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+
+        EjecucionResponse guardada = ejecucionUseCase.registrarEjecucion(
+                conMotivoRetraso(cita, repuestos.getId(), "texto que sobra"), usuario);
+
+        assertEquals(repuestos.getId(), guardada.motivoRetrasoId());
+        assertEquals("Faltaron repuestos o materiales", guardada.motivoRetraso());
+        assertNull(guardada.motivoRetrasoDetalle(), "con un motivo de la lista el texto de «Otro» no se guarda");
+    }
+
+    @Test
+    void registrarEjecucion_otroMotivoGuardaElTextoYUnMotivoInexistenteNoRechaza() {
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse otro = ejecucionUseCase.registrarEjecucion(
+                conMotivoRetraso(cita, null, "  Se dañó   la motobomba  "), usuario);
+        assertNull(otro.motivoRetrasoId());
+        assertEquals("Se dañó la motobomba", otro.motivoRetrasoDetalle());
+
+        // Lista vieja en el teléfono: el motivo ya no existe. Se guarda la visita, sin motivo.
+        ProgramacionEntity otraCita = programar(estacionDos, actividadUno, 2030, 2);
+        EjecucionRequest viejo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionDos.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), otraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID(),
+                null, null, null, null, null, null, null, null, null, 999_999L, null);
+        EjecucionResponse sinMotivo = ejecucionUseCase.registrarEjecucion(viejo, usuario);
+        assertNull(sinMotivo.motivoRetrasoId());
+        assertNull(sinMotivo.motivoRetrasoDetalle());
+
+        // Texto de más de 300 desde el móvil: se recorta, no se rechaza.
+        ProgramacionEntity terceraCita = programar(estacionTres, actividadUno, 2030, 2);
+        EjecucionRequest largo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionTres.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), terceraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID(),
+                null, null, null, null, null, null, null, null, null, null, "x".repeat(400));
+        assertEquals(300, ejecucionUseCase.registrarEjecucion(largo, usuario).motivoRetrasoDetalle().length());
+    }
+
+    @Test
+    void editarEjecucion_cambiaQuitaYConservaElMotivoDeRetraso() {
+        MotivoRetrasoEntity clima = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("Clima o vía de acceso").orden(2).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(conMotivoRetraso(cita, null, "Sin transporte"), usuario);
+
+        EjecucionResponse aLista = ejecucionUseCase.editarEjecucion(creada.id(), edicionMotivo(creada, clima.getId(), null), usuario);
+        assertEquals("Clima o vía de acceso", aLista.motivoRetraso());
+        assertNull(aLista.motivoRetrasoDetalle());
+        var cambio = aLista.ediciones().get(0).cambios().stream()
+                .filter(c -> c.campo().equals("motivoRetraso")).findFirst().orElseThrow();
+        assertEquals("Otro: Sin transporte", cambio.antes());
+        assertEquals("Clima o vía de acceso", cambio.despues());
+
+        // Ambos null (cliente anterior): no lo toca, aunque cambie otra cosa.
+        var otraCosa = new EjecucionEditRequest(
+                aLista.fecha(), aLista.mesEjecucion(), aLista.semanaEjecucion(), aLista.tipoMantenimiento(),
+                aLista.tipoActividad(), aLista.actividadId(), aLista.motivoNoCatalogado(), aLista.resultado(),
+                "Observación corregida.", aLista.descripcionLibre(), "Se corrigió la observación de la visita.");
+        assertEquals(clima.getId(), ejecucionUseCase.editarEjecucion(creada.id(), otraCosa, usuario).motivoRetrasoId());
+
+        // Texto vacío sin motivo: se quita.
+        EjecucionResponse actual = ejecucionUseCase.obtenerEjecucion(creada.id());
+        EjecucionResponse sinMotivo = ejecucionUseCase.editarEjecucion(creada.id(), edicionMotivo(actual, null, ""), usuario);
+        assertNull(sinMotivo.motivoRetrasoId());
+        assertNull(sinMotivo.motivoRetrasoDetalle());
+    }
+
+    @Test
+    void editarEjecucion_rechazaMotivoQuitadoDeLaListaSalvoQueYaFueraElDeLaVisita() {
+        MotivoRetrasoEntity viejo = motivoRetrasoRepository.save(
+                MotivoRetrasoEntity.builder().nombre("No hubo transporte").orden(3).build());
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 2);
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(conMotivoRetraso(cita, viejo.getId(), null), usuario);
+        motivoRetrasoUseCase.cambiarEstado(viejo.getId(), false, usuario);
+
+        // Era el de la visita: se puede seguir corrigiendo lo demás con el mismo motivo.
+        var mismo = new EjecucionEditRequest(
+                creada.fecha(), creada.mesEjecucion(), creada.semanaEjecucion(), creada.tipoMantenimiento(),
+                creada.tipoActividad(), creada.actividadId(), creada.motivoNoCatalogado(), creada.resultado(),
+                "Observación corregida.", creada.descripcionLibre(), "Se corrigió la observación de la visita.",
+                null, null, null, null, null, null, null, null, viejo.getId(), null);
+        assertEquals(viejo.getId(), ejecucionUseCase.editarEjecucion(creada.id(), mismo, usuario).motivoRetrasoId());
+
+        ProgramacionEntity otraCita = programar(estacionDos, actividadUno, 2030, 2);
+        EjecucionRequest sinMotivo = new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionDos.getId(), "CIVIL", "CORRECTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), otraCita.getId(), null, "CONFORME", "obs", null, UUID.randomUUID());
+        EjecucionResponse otra = ejecucionUseCase.registrarEjecucion(sinMotivo, usuario);
+        assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.editarEjecucion(otra.id(), edicionMotivo(otra, viejo.getId(), null), usuario));
+        assertThrows(BadRequestException.class,
+                () -> ejecucionUseCase.editarEjecucion(otra.id(), edicionMotivo(otra, null, "x".repeat(301)), usuario));
+    }
+
+    @Test
+    void motivosRetraso_crearListarQuitarYNombreRepetido() {
+        var creado = motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("  estación   en operación ", null), usuario);
+        assertEquals("Estación en operación", creado.nombre());
+        assertTrue(creado.activo());
+
+        ResponseStatusException repetido = assertThrows(ResponseStatusException.class,
+                () -> motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("ESTACION EN OPERACION", null), usuario));
+        assertEquals(409, repetido.getStatusCode().value());
+
+        motivoRetrasoUseCase.cambiarEstado(creado.id(), false, usuario);
+        assertTrue(motivoRetrasoUseCase.listar(false).stream().noneMatch(m -> m.id().equals(creado.id())));
+        assertTrue(motivoRetrasoUseCase.listar(true).stream().anyMatch(m -> m.id().equals(creado.id()) && !m.activo()));
+        // Quitado, su nombre queda libre.
+        assertNotNull(motivoRetrasoUseCase.crear(new MotivoRetrasoRequest("Estación en operación", null), usuario).id());
+    }
+
     @Test
     void editarEjecucion_actualizaCamposYQuedaEnElHistorial() {
         EjecucionRequest request = new EjecucionRequest(
@@ -490,6 +689,34 @@ class SubstationServiceIntegrationTest {
         assertEquals(1, editada.ediciones().size());
         assertEquals("Técnico de Prueba", editada.ediciones().get(0).usuario());
         assertTrue(editada.ediciones().get(0).motivo().contains("hallazgos por error"));
+    }
+
+    @Test
+    void editarEjecucion_conVersionViejaResponde409YNoPisaLaOtraEdicion() {
+        // S-03: dos personas abren la misma visita; la segunda en guardar no borra lo de la primera.
+        EjecucionResponse creada = ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2026, 9, 15), 9, 3,
+                "CON_HALLAZGOS", "obs original"), usuario);
+        assertEquals(0, creada.version());
+
+        EjecucionResponse primera = ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la primera", 0), usuario);
+        assertEquals(1, primera.version());
+
+        ResponseStatusException e = assertThrows(ResponseStatusException.class,
+                () -> ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la segunda", 0), usuario));
+        assertEquals(409, e.getStatusCode().value());
+        assertTrue(e.getReason().contains("Otra persona cambió esta visita"), e.getReason());
+        assertEquals("obs de la primera", ejecucionUseCase.obtenerEjecucion(creada.id()).observaciones());
+
+        // Con la versión al día sí guarda; sin versión (clientes viejos) no se comprueba.
+        assertEquals(2, ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de la segunda", 1), usuario).version());
+        assertEquals(3, ejecucionUseCase.editarEjecucion(creada.id(), edicionCon("obs de un cliente viejo", null), usuario).version());
+    }
+
+    private EjecucionEditRequest edicionCon(String observaciones, Integer version) {
+        return new EjecucionEditRequest(LocalDate.of(2026, 9, 15), 9, 3, "PREVENTIVO", "MANTENIMIENTO", null,
+                "NO_PROGRAMADO", "CON_HALLAZGOS", observaciones, "trabajo no catalogado",
+                "Corrección de las observaciones de la visita.", null, null, null, null, null, null, null, null,
+                null, null, null, version);
     }
 
     @Test
@@ -838,8 +1065,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cumplimientoYProgramacion_sinDisciplina_devuelvenTodas_yConDisciplina_filtranComoAntes() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Revisar el alternador").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, actividadUno, 2030, 5);
         programar(estacionUno, alternador, 2030, 5);
@@ -859,8 +1086,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void indicadores_sinDisciplina_sumanTodas_yConDisciplina_filtranComoAntes() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity alternador = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Arreglar el alternador").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, actividadUno, 2030, 2);
         programar(estacionUno, alternador, 2030, 3);
@@ -1140,6 +1367,40 @@ class SubstationServiceIntegrationTest {
     }
 
     @Test
+    void ejecucionDelMovil_paraUnaCitaRetiradaDeEstacionDesactivada_seGuardaSinRevivirLaCita() {
+        // Revivirla la dejaría contada en el cumplimiento pero invisible en el Cronograma.
+        ProgramacionEntity retirada = programarEnEstado(estacionUno, actividadUno, 2030, 4, ProgramacionEntity.RETIRADA);
+        estacionUno.setStatus(false);
+        estacionRepository.save(estacionUno);
+
+        EjecucionResponse guardada = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2030, 4, 10), 4, 2, estacionUno.getId(), "CIVIL",
+                "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), retirada.getId(), null,
+                "CONFORME", "Ejecutada sin señal.", null,
+                UUID.randomUUID()), usuario);
+        entityManager.flush();
+
+        assertNotNull(guardada.id());
+        assertFalse(guardada.esProgramada());
+        assertEquals(ProgramacionEntity.RETIRADA, programacionRepository.findById(retirada.getId()).orElseThrow().getEstado());
+    }
+
+    @Test
+    void restaurarCita_deEstacionDesactivada_esConflicto() {
+        ProgramacionEntity cita = programar(estacionUno, actividadUno, 2030, 7);
+        cita.setPendienteRetiro(true);
+        programacionRepository.save(cita);
+        estacionUno.setStatus(false);
+        estacionRepository.save(estacionUno);
+
+        var error = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> cronogramaUseCase.restaurar(cita.getId(), usuario));
+        assertEquals(409, error.getStatusCode().value());
+    }
+
+    @Test
     void segundaEjecucionDeLaMismaCita_seGuardaComoNoProgramada_yLaCitaQuedaConUna() {
         // Una cita = una ejecución. Dos técnicos (o dos teléfonos sin señal) registran la misma
         // cita: el segundo trabajo no se pierde, pero no infla el conteo de la cita.
@@ -1262,8 +1523,8 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cronograma_filtroDisciplina_soloFiltraCitas_elBorradorSeCuentaCompleto() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
-        ActividadEntity actividadElectrica = actividadRepository.save(ActividadEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
+        ActividadEntity actividadElectrica = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Eléctrica").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
         ProgramacionEntity civil = programar(estacionUno, actividadUno, 2030, 6);
         programarEnEstado(estacionUno, actividadElectrica, 2030, 6, ProgramacionEntity.BORRADOR);
@@ -1370,7 +1631,7 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void asignar_datosInvalidos_responde400() {
-        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Inactiva").disciplina(civil).capturaMovilHabilitada(true).status(false).build());
 
         conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2027, inactiva.getId(),
@@ -1444,7 +1705,7 @@ class SubstationServiceIntegrationTest {
         programar(estacionTres, actividadUno, 2025, 7); // estación que se desactiva
         estacionTres.setStatus(false);
         estacionRepository.save(estacionTres);
-        ActividadEntity desactivada = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity desactivada = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Que Se Desactiva").disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         programar(estacionUno, desactivada, 2025, 8);
         desactivada.setStatus(false);
@@ -1895,7 +2156,7 @@ class SubstationServiceIntegrationTest {
         programar(estacionDos, actividadUno, 2020, 2);
         programarEnEstado(estacionTres, actividadUno, 2020, 3, ProgramacionEntity.BORRADOR); // no cuenta
         ejecutar(programar(estacionUno, actividadUno, 2021, 1), estacionUno, actividadUno);  // otro año
-        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder()
+        ActividadEntity inactiva = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Actividad Inactiva Resumen").disciplina(civil).capturaMovilHabilitada(true).status(false).build());
         entityManager.flush();
         entityManager.clear();
@@ -2112,7 +2373,7 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cambiarDisciplina_bloqueadoSiLaActividadYaSeUso() {
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO").build());
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO").build());
         programar(estacionUno, actividadUno, 2026, 10);
         entityManager.flush();
 
@@ -2127,5 +2388,124 @@ class SubstationServiceIntegrationTest {
         var lista = catalogAdminUseCase.listarActividades(null, true);
         assertTrue(lista.stream().filter(a -> a.id().equals(actividadUno.getId())).findFirst().orElseThrow().enUso());
         assertFalse(lista.stream().filter(a -> a.id().equals(actividadDos.getId())).findFirst().orElseThrow().enUso());
+    }
+
+    // ---------------------------------------------------------------------
+    // Citas sin mes (V62): plazo 31/12, fuera del avance
+    // ---------------------------------------------------------------------
+
+    @Test
+    void sinMes_asignarCreaUnaPorEstacion_sinDuplicar_yNoSeMezclaConMeses() {
+        AsignacionResultado r = cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId(), estacionDos.getId()), null, true), usuario);
+        assertEquals(2, r.creadas());
+        assertEquals(2, programacionRepository.findByAnioAndStatusTrueAndEstado(2026, ProgramacionEntity.BORRADOR).stream()
+                .filter(c -> c.getMes() == null).count());
+
+        // Otra vez: ya están. Una cita de octubre de la misma actividad es otra cosa.
+        AsignacionResultado otraVez = cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(), true), usuario);
+        assertEquals(0, otraVez.creadas());
+        assertEquals(1, otraVez.omitidasDuplicadas());
+        assertEquals(1, cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(10)), usuario).creadas());
+
+        conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(10), true), usuario));
+        conStatus(400, () -> cronogramaUseCase.asignar(new AsignarCitasRequest(2026, actividadUno.getId(),
+                List.of(estacionUno.getId()), List.of(), false), usuario));
+
+        // En la grilla sale con mes null y en el resumen del borrador va al final.
+        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2026, "CIVIL");
+        assertEquals(2, cronograma.citas().stream().filter(c -> c.mes() == null).count());
+        List<ResumenBorradorResponse.Cambio> cambiosUno = cronogramaUseCase.resumenBorrador(2026).porEstacion().stream()
+                .filter(e -> e.estacionId().equals(estacionUno.getId())).findFirst().orElseThrow().cambios();
+        assertEquals(java.util.Arrays.asList(10, null), cambiosUno.stream().map(ResumenBorradorResponse.Cambio::mes).toList());
+    }
+
+    @Test
+    void sinMes_elMovilViejoNoLaRecibe_yQuienLaPideLaVeConPlazoAl31DeDiciembre() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        ProgramacionEntity octubre = programar(estacionUno, actividadUno, 2026, 10);
+        entityManager.flush();
+        entityManager.clear();
+
+        // Lo que piden los móviles instalados: nunca una cita con mes null.
+        assertEquals(List.of(octubre.getId()), indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL")
+                .stream().map(CumplimientoResponse::programacionId).toList());
+        assertTrue(indicadoresUseCase.cumplimientoPorMes(2026, null, "CIVIL").isEmpty());
+
+        List<CumplimientoResponse> todas = indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL", true);
+        CumplimientoResponse laSinMes = todas.stream().filter(c -> c.programacionId().equals(sinMes.getId())).findFirst().orElseThrow();
+        assertNull(laSinMes.mes());
+        assertEquals(LocalDate.of(2026, 12, 31), laSinMes.plazo());
+        assertEquals(LocalDate.of(2026, 10, 31), todas.stream().filter(c -> c.programacionId().equals(octubre.getId()))
+                .findFirst().orElseThrow().plazo());
+        assertEquals(List.of(sinMes.getId()), indicadoresUseCase.cumplimientoPorMes(2026, null, "CIVIL", true).stream()
+                .map(CumplimientoResponse::programacionId).toList());
+    }
+
+    @Test
+    void sinMes_hecha_noCuentaEnElAvance_peroLaVisitaSiQuedaEnlazada() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        programar(estacionUno, actividadUno, 2026, 3); // marzo, cerrada y sin hacer
+        EjecucionResponse visita = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2026, 9, 10), 9, 2, estacionUno.getId(), "CIVIL", "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), sinMes.getId(), null, "CONFORME", "Hecho cuando se pudo.", null,
+                UUID.randomUUID()), usuario);
+        assertEquals(sinMes.getId(), visita.programacionId());
+        entityManager.flush();
+        entityManager.clear();
+
+        IndicadorEstacionResponse fila = filaDe(indicadoresUseCase.indicadoresPorEstacion(2026, "CIVIL"), estacionUno);
+        assertEquals(1, fila.programado(), "solo marzo");
+        assertEquals(0, fila.cumple());
+        assertEquals(0.0, fila.porcentajeCumplimiento().doubleValue(), "la sin mes hecha no sube el %");
+        assertEquals(1, filaDe(indicadoresUseCase.resumenPorActividad("CIVIL", 2026), actividadUno).programadoAnual());
+
+        // Pero la cita sí quedó cumplida para quien la consulta.
+        assertTrue(indicadoresUseCase.cumplimientoPorEstacion(estacionUno.getId(), 2026, "CIVIL", true).stream()
+                .filter(c -> c.programacionId().equals(sinMes.getId())).findFirst().orElseThrow().cumple());
+    }
+
+    @Test
+    void sinMes_seQuitaHastaQueTermineSuAnio_yLaVisitaAUnaRetiradaVaALaVigente() {
+        ProgramacionEntity sinMes = programarSinMes(estacionUno, actividadUno, 2026);
+        cronogramaUseCase.quitar(sinMes.getId(), usuario); // septiembre: su plazo (31/12) sigue abierto
+        assertTrue(recargar(sinMes).getPendienteRetiro());
+
+        ProgramacionEntity delAnioPasado = programarSinMes(estacionDos, actividadUno, 2025);
+        conStatus(409, () -> cronogramaUseCase.quitar(delAnioPasado.getId(), usuario));
+
+        // Una visita hecha sin señal a una sin mes que se retiró se enlaza a la sin mes vigente igual.
+        ProgramacionEntity retirada = programarEnEstado(estacionTres, actividadUno, 2026, 1, ProgramacionEntity.RETIRADA);
+        retirada.setMes(null);
+        programacionRepository.save(retirada);
+        ProgramacionEntity vigente = programarSinMes(estacionTres, actividadUno, 2026);
+        EjecucionResponse visita = ejecucionUseCase.registrarEjecucion(new EjecucionRequest(
+                LocalDate.of(2026, 9, 10), 9, 2, estacionTres.getId(), "CIVIL", "PREVENTIVO", "MANTENIMIENTO",
+                actividadUno.getId(), retirada.getId(), null, "CONFORME", "Hecho.", null, UUID.randomUUID()), usuario);
+        assertEquals(vigente.getId(), visita.programacionId());
+    }
+
+    @Test
+    void sinMes_copiarElAnioTambienLasCopia_sinRepetirlas() {
+        programarSinMes(estacionUno, actividadUno, 2026);
+        programar(estacionUno, actividadUno, 2026, 11);
+        programarSinMes(estacionDos, actividadUno, 2026);
+        // Ya está en el borrador de 2027: no se repite.
+        cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(), List.of(estacionDos.getId()),
+                null, true), usuario);
+
+        AsignacionResultado r = cronogramaUseCase.copiarAnio(new CopiarAnioRequest(2026, 2027), usuario);
+        assertEquals(2, r.creadas(), "la sin mes y noviembre de la estación uno");
+        assertEquals(1, r.omitidasDuplicadas());
+        assertEquals(0, r.omitidasMesCerrado(), "en 2027 nada está cerrado");
+
+        List<ProgramacionEntity> borrador = programacionRepository.findByAnioAndStatusTrueAndEstado(2027, ProgramacionEntity.BORRADOR);
+        assertEquals(java.util.Arrays.asList(11, null), borrador.stream()
+                .filter(c -> c.getEstacion().getId().equals(estacionUno.getId()))
+                .map(ProgramacionEntity::getMes).sorted(java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())).toList());
+        assertEquals(1, borrador.stream().filter(c -> c.getEstacion().getId().equals(estacionDos.getId())).count());
     }
 }

@@ -120,13 +120,13 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
 
         // ── 3: insp_detalle_documentos ────────────────────────────────────────
         // Check visual del inspector (Vigente / Próximo a Vencer / Vencido)
-        // Nota: checkLicencia viene en el DTO pero no se guarda en BD (solo SOAT, TECNO, EXTINTOR)
         detalleDocumentosRepository.save(
                 InspDetalleDocumentosEntity.builder()
                         .idInspeccion(idInspeccion)
                         .checkSoat(req.checkSoat())
                         .checkTecno(req.checkTecno())
                         .checkExtintor(req.checkExtintor())
+                        .checkLicencia(textoCorto(req.checkLicencia()))
                         .build());
 
         // ── 4: insp_detalle_elementos ─────────────────────────────────────────
@@ -223,6 +223,13 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
             return;
         }
         saveDocument(new VehicleDocumentRequest(idVehiculo, tipoBd, fecha, imagenUrl, null), registradoPor);
+    }
+
+    /** Hasta 20 caracteres (tamaño de la columna); vacío = null. */
+    public static String textoCorto(String s) {
+        if (s == null || s.isBlank()) return null;
+        String t = s.trim();
+        return t.length() > 20 ? t.substring(0, 20) : t;
     }
 
     private static String blankToNull(String s) {
@@ -409,6 +416,7 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
                 documentos.getCheckSoat(),
                 documentos.getCheckTecno(),
                 documentos.getCheckExtintor(),
+                documentos.getCheckLicencia(),
                 
                 elementos.getTieneBotiquin(),
                 elementos.getTieneSeñalizacion(),

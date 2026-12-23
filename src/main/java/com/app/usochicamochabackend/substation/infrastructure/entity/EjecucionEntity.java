@@ -130,4 +130,37 @@ public class EjecucionEntity {
 
     @Column(name = "elemento_otro", length = 200)
     private String elementoOtro;
+
+    /** Por qué no se hizo a tiempo (V60): un motivo de la lista; null si fue «Otro» o la cita no estaba vencida. */
+    @ManyToOne
+    @JoinColumn(name = "motivo_retraso_id")
+    private MotivoRetrasoEntity motivoRetraso;
+
+    /** Texto de «Otro motivo» (solo cuando motivoRetraso es null). */
+    @Column(name = "motivo_retraso_detalle", length = 300)
+    private String motivoRetrasoDetalle;
+
+    /** «¿Otro componente crítico? Escribe cuál» (V61, P2); null si no escribió. */
+    @Column(name = "critico_otro", length = 200)
+    private String criticoOtro;
+
+    /** El administrador ya revisó {@link #criticoOtro} en «Por revisar». */
+    @Builder.Default
+    @Column(name = "critico_otro_visto", nullable = false)
+    private Boolean criticoOtroVisto = false;
+
+    /**
+     * Sube con cada edición (V66, auditoría S-03). Quien edita manda la que leyó: si otra persona guardó
+     * mientras tanto, se responde 409 en vez de pisar sus cambios. No es {@code @Version} de JPA a propósito:
+     * solo cuentan las ediciones, no cada cambio de estado que hace el sistema.
+     */
+    @Builder.Default
+    @org.hibernate.annotations.ColumnDefault("0")
+    @Column(nullable = false)
+    private Integer version = 0;
+
+    /** Una edición más (ver {@link #version}). */
+    public void subirVersion() {
+        version = (version == null ? 0 : version) + 1;
+    }
 }

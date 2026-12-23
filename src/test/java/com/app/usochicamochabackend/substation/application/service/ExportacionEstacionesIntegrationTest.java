@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -75,14 +76,14 @@ class ExportacionEstacionesIntegrationTest {
         UserEntity u = userRepositoryJpa.save(UserEntity.builder().username("exporta").fullName("Exporta")
                 .email("exporta@example.com").role("ADMIN").password("x").status(true).build());
         usuario = new UserPrincipal(u.getId(), u.getUsername());
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().codigo("ELECTRICO")
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("ELECTRICO")
                 .nombre("Eléctrico").orden(2).conjuntos("OBLIGATORIO").usaElementos(true).build());
-        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().codigo("CIVIL").nombre("Civil").orden(1).build());
+        DisciplinaEntity civil = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true).codigo("CIVIL").nombre("Civil").orden(1).build());
         ayalas = estacionRepository.save(EstacionEntity.builder().nombre("Ayalas").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
         surba = estacionRepository.save(EstacionEntity.builder().nombre("Surba").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder().nombre("Inspección eléctrica")
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Inspección eléctrica")
                 .disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
-        pintura = actividadRepository.save(ActividadEntity.builder().nombre("Pintura muros")
+        pintura = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true).nombre("Pintura muros")
                 .disciplina(civil).capturaMovilHabilitada(true).status(true).build());
         transformador = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Transformador").disciplina(electrico).build());
         estadoFisico = elementoRepository.save(ElementoEntity.builder().nombre("Estado físico").disciplina(electrico).build());
@@ -187,6 +188,17 @@ class ExportacionEstacionesIntegrationTest {
         assertEquals(List.of("Estación", "Ejecutado total", "Criticidad"), filas.get(0));
         // Cada estación tiene la mitad de las intervenciones: ≥ 12 % es Alto.
         assertTrue(filas.contains(List.of("Ayalas", "1", "Alto")), filas.toString());
+    }
+
+    /** QA 2026-12-17: el % del Excel es el mismo avance del año de la web (cumplidas / programadas). */
+    @Test
+    void elPorcentajeEsElAvanceDelAnioComoEnLaWeb() throws Exception {
+        assertEquals(37.5, ExportacionEstacionesService.avanceDelAnio(3, 8));
+        assertEquals(0.0, ExportacionEstacionesService.avanceDelAnio(0, 8), "sin nada hecho es 0 %, no vacío");
+        assertNull(ExportacionEstacionesService.avanceDelAnio(0, 0), "sin citas no hay porcentaje");
+        assertNull(ExportacionEstacionesService.avanceDelAnio(null, null));
+        var archivo = exportar("AVANCE", null, 2026, null, null, List.of("estacion", "porcentaje"), "exporta");
+        assertEquals(List.of("Estación", "% avance del año"), tabla(archivo.contenido(), 1).get(0));
     }
 
     @Test

@@ -34,10 +34,11 @@ public class ResultService implements ExecuteAnOrderUseCase {
     public ExecuteDTO execute(ExecuteAnOrderRequest request) {
         // Obtener la orden
         OrderEntity orderEntity = orderRepository.findById(request.orderId())
-                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("No existe la orden " + request.orderId()));
 
         if (orderEntity.getResult() != null) {
-            throw new RuntimeException("Order has already been executed");
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "La orden ya fue ejecutada");
         }
 
         // Crear y guardar el resultado PRIMERO

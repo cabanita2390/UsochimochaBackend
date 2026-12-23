@@ -1,6 +1,5 @@
 package com.app.usochicamochabackend.order.web;
 
-import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.order.application.dto.*;
 import com.app.usochicamochabackend.order.application.port.*;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,7 +16,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 
@@ -55,18 +53,6 @@ public class OrderController {
             )
             @RequestBody AssignOrderRequest assignOrderRequest) {
 
-        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        Long userId;
-        if (principal instanceof UserPrincipal userPrincipal) {
-            userId = userPrincipal.id();
-        } else if (principal instanceof org.springframework.security.core.userdetails.User user) {
-            // For test purposes, extract user ID from username or use a default
-            userId = 1L; // Default user ID for tests
-        } else {
-            throw new IllegalStateException("Unexpected principal type: " + principal.getClass());
-        }
-        System.out.println("userId = " + userId);
-        
         return ResponseEntity.status(201).body(assignOrderUseCase.assignOrder(assignOrderRequest));
     }
 

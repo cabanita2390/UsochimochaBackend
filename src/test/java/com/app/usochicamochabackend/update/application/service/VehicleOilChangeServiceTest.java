@@ -174,4 +174,31 @@ class VehicleOilChangeServiceTest {
         assertEquals(2L, historial.get(0).brandId());
         assertEquals("Mobil", historial.get(0).brandName());
     }
+
+    // ---- Reintentos del móvil (uuidCliente, V64; auditoría E2E 2026-12-16) ----
+
+    @Test
+    void registerChange_MismoUuidCliente_NoCreaOtro() {
+        when(vehicleOilChangeRepository.findByUuidCliente("uuid-veh-1")).thenReturn(Optional.of(existente()));
+
+        vehicleOilChangeService.registerChange(new VehicleOilChangeRequest("ABC123", LocalDateTime.now(), "MOTOR", 2L,
+                4.0, 15000, 5000, true, "uuid-veh-1"));
+
+        verify(vehicleOilChangeRepository, never()).save(any());
+        verify(vehicleRepository, never()).save(any());
+    }
+
+    @Test
+    void registerChange_UuidNuevo_SeGuardaConElUuid() {
+        when(vehicleOilChangeRepository.findByUuidCliente("uuid-veh-2")).thenReturn(Optional.empty());
+        when(vehicleRepository.findByPlaca("ABC123")).thenReturn(Optional.of(vehiculo(10000)));
+        when(brandRepository.findById(2L)).thenReturn(Optional.of(new com.app.usochicamochabackend.update.infrastructure.entity.BrandEntity()));
+
+        vehicleOilChangeService.registerChange(new VehicleOilChangeRequest("ABC123", LocalDateTime.now(), "MOTOR", 2L,
+                4.0, 15000, 5000, true, "uuid-veh-2"));
+
+        org.mockito.ArgumentCaptor<VehicleOilChangeEntity> guardado = org.mockito.ArgumentCaptor.forClass(VehicleOilChangeEntity.class);
+        verify(vehicleOilChangeRepository).save(guardado.capture());
+        assertEquals("uuid-veh-2", guardado.getValue().getUuidCliente());
+    }
 }

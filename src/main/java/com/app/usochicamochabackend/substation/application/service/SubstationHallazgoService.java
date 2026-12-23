@@ -31,6 +31,7 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
     private final OrdenTrabajoRepository ordenTrabajoRepository;
     private final UserRepositoryJpa userRepositoryJpa;
     private final SaveActionUseCase saveActionUseCase;
+    private final CalendarioMantenimiento calendario;
 
     @Override
     @Transactional
@@ -40,7 +41,7 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
 
         seguimiento.setEstado("EN_PROCESO");
         seguimiento.setActualizadoPor(usuarioEntity);
-        seguimiento.setActualizadoEn(LocalDateTime.now());
+        seguimiento.setActualizadoEn(calendario.ahora());
         HallazgoSeguimientoEntity guardado = hallazgoSeguimientoRepository.save(seguimiento);
 
         saveActionUseCase.save("El usuario " + usuarioEntity.getUsername()
@@ -71,7 +72,7 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
         }
 
         UserEntity usuarioEntity = userRepositoryJpa.getUserEntityById(usuario.id());
-        LocalDateTime ahora = LocalDateTime.now();
+        LocalDateTime ahora = calendario.ahora();
         seguimiento.setEstado("RESUELTO");
         seguimiento.setObservacionesCierre(request.observacionesCierre().trim());
         seguimiento.setResueltoEnEjecucion(resueltoEn);

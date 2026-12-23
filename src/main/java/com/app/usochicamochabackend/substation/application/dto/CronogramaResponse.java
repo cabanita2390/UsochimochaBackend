@@ -39,7 +39,7 @@ public record CronogramaResponse(
 
     public record Cita(
             @Schema(example = "812") Long id,
-            @Schema(description = "Mes 1-12", example = "11") Integer mes,
+            @Schema(description = "Mes 1-12; null = cita sin mes (V62), columna «Sin mes»", example = "11") Integer mes,
             @Schema(example = "1") Long estacionId,
             @Schema(example = "3") Long actividadId,
             @Schema(example = "CIVIL") String disciplina,

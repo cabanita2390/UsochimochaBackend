@@ -1,6 +1,5 @@
 package com.app.usochicamochabackend.moto.application.service;
 
-import com.app.usochicamochabackend.catalog.infrastructure.entity.UbicacionEntity;
 import com.app.usochicamochabackend.catalog.infrastructure.repository.UbicacionRepository;
 import com.app.usochicamochabackend.moto.application.dto.MotoMonitoringDTO;
 import com.app.usochicamochabackend.moto.application.port.MotoMonitoringUseCase;
@@ -11,19 +10,25 @@ import com.app.usochicamochabackend.vehicle.infrastructure.entity.VehicleEntity;
 import com.app.usochicamochabackend.vehicle.infrastructure.repository.VehicleRepository;
 import com.app.usochicamochabackend.vehicleinspection.infrastructure.entity.InspPreOperativaEntity;
 import com.app.usochicamochabackend.vehicleinspection.infrastructure.repository.InspPreOperativaRepository;
+import com.app.usochicamochabackend.update.infrastructure.entity.VehicleOilChangeEntity;
 import com.app.usochicamochabackend.update.infrastructure.repository.VehicleOilChangeRepository;
 import com.app.usochicamochabackend.update.application.service.OilStatusCalculator;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -38,7 +43,9 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
     private final DocumentStatusCalculator documentStatusCalculator;
     private final OilStatusCalculator oilStatusCalculator;
 
+    /** Cuatro consultas en total, haya las motos que haya. La transacción mantiene una sola sesión para las cuatro. */
     @Override
+    @Transactional(readOnly = true)
     public List<MotoMonitoringDTO> getConsolidatedMonitoring() {
         logger.info("Iniciando obtención de monitoreo consolidado de motocicletas");
         long startTime = System.currentTimeMillis();
@@ -48,9 +55,24 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
             logger.debug("Se obtuvieron {} motocicletas", motos.size());
 
             List<MotoMonitoringDTO> result = new ArrayList<>();
+            if (motos.isEmpty()) return result;
+
+            List<Integer> ids = motos.stream().map(VehicleEntity::getIdVehiculo).toList();
+            Map<Integer, InspPreOperativaEntity> ultimasInspecciones = new HashMap<>();
+            inspectionRepository.findUltimasPorVehiculo(ids)
+                    .forEach(i -> ultimasInspecciones.putIfAbsent(i.getIdVehiculo(), i));
+            Map<Integer, VehicleOilChangeEntity> ultimosCambios = new HashMap<>();
+            oilChangeRepository.findUltimosPorVehiculo(ids)
+                    .forEach(c -> ultimosCambios.putIfAbsent(c.getVehicle().getIdVehiculo(), c));
+            Set<Integer> idsUbicaciones = ultimasInspecciones.values().stream()
+                    .map(InspPreOperativaEntity::getIdUbicacion).filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Integer, String> ubicaciones = new HashMap<>();
+            ubicacionRepository.findAllById(idsUbicaciones)
+                    .forEach(u -> ubicaciones.put(u.getId(), u.getNombreUbicacion()));
 
             for (VehicleEntity moto : motos) {
-                result.add(buildMonitoringDTO(moto));
+                Integer id = moto.getIdVehiculo();
+                result.add(buildMonitoringDTO(moto, ultimasInspecciones.get(id), ultimosCambios.get(id), ubicaciones));
             }
 
             long duration = System.currentTimeMillis() - startTime;
@@ -65,17 +87,15 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
         }
     }
 
-    private MotoMonitoringDTO buildMonitoringDTO(VehicleEntity moto) {
-        Optional<InspPreOperativaEntity> lastInsp = inspectionRepository.findLatestByVehicleId(moto.getIdVehiculo());
-
+    private MotoMonitoringDTO buildMonitoringDTO(VehicleEntity moto, InspPreOperativaEntity insp,
+                                                 VehicleOilChangeEntity ultimoCambio, Map<Integer, String> ubicaciones) {
         Long daysSinceReport = null;
         LocalDateTime lastReportDate = moto.getFechaUltimoReporte();
         String estadoMoto = "Optimo";
         String novedad = "Ninguna";
         String unidadUltimoReporte = null;
 
-        if (lastInsp.isPresent()) {
-            InspPreOperativaEntity insp = lastInsp.get();
+        if (insp != null) {
             lastReportDate = insp.getFechaRegistro();
             daysSinceReport = ChronoUnit.DAYS.between(lastReportDate.toLocalDate(), LocalDate.now());
             estadoMoto = insp.getEstadoVehiculo() != null ? insp.getEstadoVehiculo() : "Regular";
@@ -83,9 +103,7 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
                       ? insp.getObservacionesFinales() : "Ninguna";
             Integer idUb = insp.getIdUbicacion();
             if (idUb != null) {
-                unidadUltimoReporte = ubicacionRepository.findById(idUb)
-                        .map(UbicacionEntity::getNombreUbicacion)
-                        .orElse(null);
+                unidadUltimoReporte = ubicaciones.get(idUb);
             }
         } else if (lastReportDate != null) {
             daysSinceReport = ChronoUnit.DAYS.between(lastReportDate.toLocalDate(), LocalDate.now());
@@ -102,9 +120,9 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
             unidadUltimoReporte,
             moto.getPlaca(),
             moto.getKilometrajeActual(),
-            toMotoDocumentStatus(documentStatusCalculator.calculate(moto.getIdVehiculo(), "SOAT")),
-            toMotoDocumentStatus(documentStatusCalculator.calculate(moto.getIdVehiculo(), "TECNOMECANICA")),
-            getOilStatus(moto),
+            toMotoDocumentStatus(documentStatusCalculator.calculate(moto.getDocumentos(), "SOAT")),
+            toMotoDocumentStatus(documentStatusCalculator.calculate(moto.getDocumentos(), "TECNOMECANICA")),
+            getOilStatus(moto, ultimoCambio),
             estadoMoto,
             lastReportDate,
             daysSinceReport,
@@ -117,14 +135,13 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
         return new MotoMonitoringDTO.DocumentStatus(ds.fechaVencimiento(), ds.diasRestantes(), ds.estado());
     }
 
-    private MotoMonitoringDTO.OilStatus getOilStatus(VehicleEntity moto) {
-        var lastChange = oilChangeRepository.findFirstByVehicleIdVehiculoAndStatusOrderByDateStampDesc(moto.getIdVehiculo(), true);
-        if (lastChange.isEmpty()) {
+    private MotoMonitoringDTO.OilStatus getOilStatus(VehicleEntity moto, VehicleOilChangeEntity ultimoCambio) {
+        if (ultimoCambio == null) {
             logger.debug("Sin historial de cambio de aceite para motocicleta: {}", moto.getPlaca());
             return null;
         }
 
-        var oilStatus = oilStatusCalculator.calculate(lastChange.get(), moto.getKilometrajeActual());
+        var oilStatus = oilStatusCalculator.calculate(ultimoCambio, moto.getKilometrajeActual());
 
         if (oilStatus == null) return null;
 

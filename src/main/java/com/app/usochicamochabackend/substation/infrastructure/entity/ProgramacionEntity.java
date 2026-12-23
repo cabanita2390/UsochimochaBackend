@@ -22,7 +22,7 @@ public class ProgramacionEntity {
     @Column(nullable = false)
     private Integer anio;
 
-    @Column(nullable = false)
+    /** 1..12; null = cita sin mes (V62): se hace cuando se pueda dentro del año, con plazo hasta el 31/12. */
     private Integer mes;
 
     @ManyToOne

@@ -15,6 +15,7 @@ import com.app.usochicamochabackend.substation.application.dto.EvidenciaResponse
 import com.app.usochicamochabackend.substation.application.dto.OperarioResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenDetalleResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenEventoResponse;
+import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenMovilResponse;
 import com.app.usochicamochabackend.substation.application.dto.OrdenResumenResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationEjecucionUseCase;
@@ -100,7 +101,9 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         String prioridad = prioridadValida(request.prioridad());
         LocalDate fechaLimite = fechaLimiteValida(request.fechaLimite());
         UserEntity asignado = asignadoDe(request.asignadoAId(), request.paraCualquiera());
-        ActividadEntity actividad = actividadValida(request.actividadId(), hallazgo);
+        ActividadEntity actividad = request.actividadId() == null && textoActividad(request.actividadTexto()) != null
+                ? actividadDeUnUso(request.actividadTexto(), hallazgo, null)
+                : actividadValida(request.actividadId(), hallazgo);
         String instrucciones = textoValido(request.instrucciones(), "instrucciones");
 
         UserEntity creador = userRepositoryJpa.getUserEntityById(usuario.id());
@@ -182,6 +185,11 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         if (request == null) {
             throw new BadRequestException("No hay cambios.");
         }
+        // S-03: si otro supervisor la editó después de que se abrió el formulario, no se pisan sus cambios.
+        if (request.version() != null && !request.version().equals(orden.getVersion())) {
+            throw conflicto("Otra persona cambió la orden " + orden.getConsecutivo() + " mientras la editabas. "
+                    + "Recarga para ver la versión nueva y vuelve a aplicar tus cambios.");
+        }
         List<String> cambios = new ArrayList<>();
         if (request.prioridad() != null && !request.prioridad().equals(orden.getPrioridad())) {
             String nueva = prioridadValida(request.prioridad());
@@ -207,6 +215,11 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
             ActividadEntity nueva = actividadValida(request.actividadId(), orden.getEjecucionOrigen());
             cambios.add("Actividad: " + nueva.getNombre());
             orden.setActividad(nueva);
+        } else if (request.actividadId() == null && textoActividad(request.actividadTexto()) != null
+                && !textoActividad(request.actividadTexto()).equals(orden.getActividad().getNombre())) {
+            ActividadEntity nueva = actividadDeUnUso(request.actividadTexto(), orden.getEjecucionOrigen(), orden.getActividad());
+            cambios.add("Actividad: " + nueva.getNombre());
+            orden.setActividad(nueva);
         }
         if (request.instrucciones() != null && !request.instrucciones().trim().equals(orden.getInstrucciones())) {
             orden.setInstrucciones(textoValido(request.instrucciones(), "instrucciones"));
@@ -218,6 +231,7 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         UserEntity editor = userRepositoryJpa.getUserEntityById(usuario.id());
         LocalDateTime ahora = calendario.ahora();
         orden.setActualizadoEn(ahora);
+        orden.subirVersion();
         ordenRepository.save(orden);
         registrarEvento(orden, "EDITADA", String.join(" · ", cambios), null, editor, ahora);
         saveActionUseCase.save("El usuario " + editor.getUsername() + " editó la orden de trabajo " + orden.getConsecutivo()
@@ -334,7 +348,20 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
                         OrdenResumenResponse.fromEntity(o, hoy),
                         evidenciaRepository.findByEjecucion_Id(o.getEjecucionOrigen().getId()).stream()
                                 .map(EvidenciaResponse::fromEntity).toList(),
-                        ultimaDevolucion(o.getId())))
+                        ultimaDevolucion(o.getId()),
+                        dondeProblema(o)))
+                .toList();
+    }
+
+    /** Lo que el técnico marcó como «aquí está el problema» en la visita que originó la orden (V57). */
+    private static List<ElementoMarcadoResponse> dondeProblema(OrdenTrabajoEntity orden) {
+        var elementos = orden.getEjecucionOrigen().getElementos();
+        if (elementos == null) {
+            return List.of();
+        }
+        return elementos.stream()
+                .filter(m -> Boolean.TRUE.equals(m.getConHallazgo()))
+                .map(ElementoMarcadoResponse::fromEntity)
                 .toList();
     }
 
@@ -445,12 +472,41 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
                 .orElseThrow(() -> new BadRequestException("La orden se asigna a un operario activo."));
     }
 
+    /** Largo del nombre de una actividad. */
+    private static final int LARGO_ACTIVIDAD = 200;
+
+    private static String textoActividad(String texto) {
+        return SubstationService.textoCorto(texto, LARGO_ACTIVIDAD);
+    }
+
+    /**
+     * Actividad escrita al crear o editar la orden (V61): una actividad de la disciplina del hallazgo marcada de un
+     * solo uso. La orden y su visita la usan por id como cualquier otra (no cambian el móvil ni los indicadores), pero
+     * ninguna lista la muestra. Al editar, si la orden ya tenía una de un solo uso, se le cambia el nombre.
+     */
+    private ActividadEntity actividadDeUnUso(String texto, EjecucionEntity hallazgo, ActividadEntity actual) {
+        String nombre = textoActividad(texto);
+        if (actual != null && Boolean.TRUE.equals(actual.getDeUnUso())) {
+            actual.setNombre(nombre);
+            return actividadRepository.save(actual);
+        }
+        return actividadRepository.save(ActividadEntity.builder()
+                .nombre(nombre)
+                .disciplina(hallazgo.getDisciplina())
+                .capturaMovilHabilitada(true)
+                .deUnUso(true)
+                .status(true)
+                .build());
+    }
+
     private ActividadEntity actividadValida(Long actividadId, EjecucionEntity hallazgo) {
         if (actividadId == null) {
             throw new BadRequestException("Elija la actividad con la que se registra la corrección.");
         }
         ActividadEntity actividad = actividadRepository.findById(actividadId)
                 .filter(a -> Boolean.TRUE.equals(a.getStatus()))
+                // La escrita en otra orden no se ofrece de nuevo (sí la que ya tiene esta orden).
+                .filter(a -> !Boolean.TRUE.equals(a.getDeUnUso()))
                 .orElseThrow(() -> new BadRequestException("La actividad no existe o está inactiva."));
         if (!Objects.equals(actividad.getDisciplina().getId(), hallazgo.getDisciplina().getId())) {
             throw new BadRequestException("La actividad debe ser de la misma disciplina del hallazgo.");

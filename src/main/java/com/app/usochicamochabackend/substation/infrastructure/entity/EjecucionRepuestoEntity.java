@@ -53,7 +53,7 @@ public class EjecucionRepuestoEntity {
     @JoinColumn(name = "elemento_id", nullable = false)
     private ElementoEntity elemento;
 
-    /** «Se cambió completo»: el repuesto es el elemento mismo. */
+    /** «Cambio total»: el repuesto es el elemento mismo. */
     @Builder.Default
     @Column(name = "elemento_completo", nullable = false)
     private Boolean elementoCompleto = false;

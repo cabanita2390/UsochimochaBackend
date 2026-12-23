@@ -31,7 +31,9 @@ public record OrdenResumenResponse(
         @Schema(description = "Ejecución en que se encontró el hallazgo") Long hallazgoEjecucionId,
         LocalDate hallazgoFecha,
         String hallazgoResultado,
-        String hallazgoObservaciones
+        String hallazgoObservaciones,
+        @Schema(description = "Versión de la orden (V66): se devuelve al editar para detectar cambios de otra persona")
+        Integer version
 ) {
     public static OrdenResumenResponse fromEntity(OrdenTrabajoEntity o, LocalDate hoy) {
         EjecucionEntity h = o.getEjecucionOrigen();
@@ -45,6 +47,6 @@ public record OrdenResumenResponse(
                 o.getAsignadoA() != null ? o.getAsignadoA().getId() : null, Nombres.de(o.getAsignadoA()),
                 o.getAsignadoA() == null, o.getInstrucciones(),
                 Nombres.de(o.getCreadoPor()), o.getCreadoEn(),
-                h.getId(), h.getFecha(), h.getResultado(), h.getObservaciones());
+                h.getId(), h.getFecha(), h.getResultado(), h.getObservaciones(), o.getVersion());
     }
 }

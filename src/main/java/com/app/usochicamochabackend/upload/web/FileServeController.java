@@ -25,10 +25,16 @@ public class FileServeController {
             @PathVariable String subcategory,
             @PathVariable String filename) {
         try {
-            Path filePath = Paths.get("uploads", category, subcategory, filename);
+            Path base = Paths.get("uploads").toAbsolutePath().normalize();
+            Path filePath = base.resolve(Paths.get(category, subcategory, filename)).normalize();
+            // Defensa en profundidad (H-21): nunca se sirve nada fuera de uploads/, aunque la ruta traiga "..".
+            if (!filePath.startsWith(base)) {
+                log.warn("Ruta fuera de uploads rechazada: {}/{}/{}", category, subcategory, filename);
+                return ResponseEntity.notFound().build();
+            }
             Resource resource = new FileSystemResource(filePath.toFile());
 
-            if (!resource.exists()) {
+            if (!resource.exists() || !resource.isReadable()) {
                 log.warn("File not found: {}", filePath);
                 return ResponseEntity.notFound().build();
             }
@@ -38,7 +44,9 @@ public class FileServeController {
 
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_TYPE, mediaType)
-                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=31536000")
+                    // private: lo guarda el navegador o el teléfono, no un proxy compartido (fotos de personas,
+                    // licencias y documentos; auditoría H-20). Los nombres son únicos, así que no cambian.
+                    .header(HttpHeaders.CACHE_CONTROL, "private, max-age=31536000")
                     .body(resource);
         } catch (Exception e) {
             log.error("Error serving file: {}/{}/{}", category, subcategory, filename, e);

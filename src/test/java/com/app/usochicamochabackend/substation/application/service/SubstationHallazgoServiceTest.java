@@ -55,6 +55,9 @@ class SubstationHallazgoServiceTest {
     @Mock
     private com.app.usochicamochabackend.substation.infrastructure.repository.OrdenTrabajoRepository ordenTrabajoRepository;
 
+    @org.mockito.Spy
+    private CalendarioMantenimiento calendario = new CalendarioMantenimiento();
+
     @InjectMocks
     private SubstationHallazgoService service;
 

@@ -87,13 +87,13 @@ public class PreventiveAlertPersistenceService {
 
     /**
      * Avisa por WebSocket que una alerta se resolvió, para que el frontend la quite del store
-     * en vivo (sin esto, la alerta se borra en BD pero el navegador nunca se entera y queda
+     * en vivo (sin esto, la alerta se retira en BD pero el navegador nunca se entera y queda
      * visible hasta que el usuario recarga la página).
      *
-     * OJO: no mutar la entidad gestionada por JPA aquí. El borrado de arriba es un bulk
-     * @Modifying DELETE que no sincroniza el contexto de persistencia; si se llama
+     * OJO: no mutar la entidad gestionada por JPA aquí. El retiro de arriba es un bulk
+     * @Modifying UPDATE (borrado lógico, status = false) que no sincroniza el contexto de persistencia; si se llama
      * alert.setEstado(...) sobre la entidad ya cargada, Hibernate la marca "sucia" y, al
-     * hacer flush al terminar la transacción, intenta reescribirla — chocando con el DELETE
+     * hacer flush al terminar la transacción, intenta reescribirla — pisando el UPDATE
      * que ya se ejecutó en la misma transacción. Por eso se arma el DTO aparte con withEstado().
      */
     private void notifyResolvedIfPresent(Optional<PreventiveAlertEntity> existing) {

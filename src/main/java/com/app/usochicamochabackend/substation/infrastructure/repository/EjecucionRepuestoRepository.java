@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepuestoEntity, Long> {
 
@@ -31,7 +32,17 @@ public interface EjecucionRepuestoRepository extends JpaRepository<EjecucionRepu
     @Query("SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e WHERE r.repuesto.id = :repuesto")
     List<EjecucionRepuestoEntity> deRepuesto(@Param("repuesto") Long repuestoId);
 
-    /** «Se cambió completo» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
+    /** Cuántas visitas usaron cada repuesto: [repuestoId, visitas]. Los que ninguna usó no vienen. */
+    @Query("""
+        SELECT r.repuesto.id, COUNT(DISTINCT r.ejecucion.id) FROM EjecucionRepuestoEntity r
+        WHERE r.repuesto.id IN :repuestos GROUP BY r.repuesto.id
+        """)
+    List<Object[]> visitasPorRepuesto(@Param("repuestos") Collection<Long> repuestoIds);
+
+    /** La primera visita que usó ese repuesto: quién lo escribió y cuándo, en «Por revisar». */
+    Optional<EjecucionRepuestoEntity> findFirstByRepuesto_IdOrderByIdAsc(Long repuestoId);
+
+    /** «Cambio total» de un elemento en su conjunto, en todas las visitas (para recalcular su próximo cambio). */
     @Query("""
         SELECT r FROM EjecucionRepuestoEntity r JOIN FETCH r.ejecucion e
         WHERE r.elementoCompleto = TRUE AND r.repuesto IS NULL AND r.conjunto.id = :conjunto AND r.elemento.id = :elemento

@@ -4,6 +4,8 @@ import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.EquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaRequest;
+import com.app.usochicamochabackend.substation.application.dto.SubsistemaResponse;
 
 import java.util.List;
 
@@ -28,4 +30,14 @@ public interface SubstationEquiposUseCase {
 
     /** Une un repuesto (normalmente «Por revisar») con otro del mismo elemento. */
     RepuestoResponse unirRepuesto(Long origenId, Long destinoId, UserPrincipal usuario);
+
+    /** Subsistemas (líneas de bombeo, D12) de una estación, también los quitados. */
+    List<SubsistemaResponse> subsistemas(Long estacionId);
+
+    SubsistemaResponse crearSubsistema(SubsistemaRequest request, UserPrincipal usuario);
+
+    SubsistemaResponse actualizarSubsistema(Long id, SubsistemaRequest request, UserPrincipal usuario);
+
+    /** Quitar o reactivar (nunca se borra). Quitar uno con equipos activos es un 409: primero se mueven. */
+    SubsistemaResponse cambiarEstadoSubsistema(Long id, boolean activo, UserPrincipal usuario);
 }

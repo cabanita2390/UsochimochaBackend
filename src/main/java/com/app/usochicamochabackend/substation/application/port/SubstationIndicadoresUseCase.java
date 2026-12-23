@@ -11,10 +11,20 @@ import java.util.List;
 public interface SubstationIndicadoresUseCase {
 
     /** Cumplimiento de todas las estaciones para un mes+año+disciplina (una fila por cita del cronograma). */
-    List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina);
+    /** Las citas del mes; con {@code mes} null y {@code incluirSinMes}, las citas sin mes (V62). */
+    List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina, boolean incluirSinMes);
+
+    default List<CumplimientoResponse> cumplimientoPorMes(Integer anio, Integer mes, String disciplina) {
+        return cumplimientoPorMes(anio, mes, disciplina, false);
+    }
 
     /** Cumplimiento de una estación a lo largo del año, mes a mes. */
-    List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina);
+    /** Las citas de la estación en el año; las sin mes (V62) solo con {@code incluirSinMes}. */
+    List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina, boolean incluirSinMes);
+
+    default List<CumplimientoResponse> cumplimientoPorEstacion(Long estacionId, Integer anio, String disciplina) {
+        return cumplimientoPorEstacion(estacionId, anio, disciplina, false);
+    }
 
     /** Dashboard: una fila por estación activa, con lo publicado y lo ejecutado del año y la disciplina. */
     List<IndicadorEstacionResponse> indicadoresPorEstacion(Integer anio, String disciplina);

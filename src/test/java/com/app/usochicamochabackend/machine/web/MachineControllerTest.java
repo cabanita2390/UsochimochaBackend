@@ -97,6 +97,29 @@ class MachineControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/v1/machine: sin nombre o con textos de más de 255 → 400 con el motivo en español (H-18)")
+    @WithMockUser(roles = "ADMIN")
+    void create_DatosInvalidos_Devuelve400() throws Exception {
+        MachineRequest sinNombre = new MachineRequest("  ", null, null, null, null, null, null, null);
+        mockMvc.perform(post("/api/v1/machine").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(sinNombre)))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("El nombre de la máquina es obligatorio")));
+
+        MachineRequest largo = new MachineRequest("x".repeat(5000), null, null, null, null, null, null, null);
+        mockMvc.perform(post("/api/v1/machine").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(largo)))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("máximo 255")));
+
+        org.mockito.Mockito.verifyNoInteractions(createMachineUseCase);
+    }
+
+    @Test
     @DisplayName("POST /api/v1/machine: crea máquina → 201")
     @WithMockUser(roles = "ADMIN")
     void create_DatosValidos_Devuelve201() throws Exception {

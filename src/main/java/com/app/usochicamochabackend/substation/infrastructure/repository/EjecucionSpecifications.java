@@ -83,7 +83,8 @@ public final class EjecucionSpecifications {
                 // EXISTS en vez de JOIN: un JOIN a la colección repetiría filas y descuadraría la paginación.
                 Subquery<Long> sq = query.subquery(Long.class);
                 Join<EjecucionEntity, ?> marcados = sq.correlate(root).join("elementos");
-                sq.select(marcados.get("id")).where(cb.equal(marcados.get("elemento").get("id"), elementoId));
+                sq.select(marcados.get("id")).where(cb.equal(marcados.get("elemento").get("id"), elementoId),
+                        cb.isTrue(marcados.get("intervenido")));
                 predicados.add(cb.exists(sq));
             }
             if (seguimiento != null && !seguimiento.isEmpty()) {

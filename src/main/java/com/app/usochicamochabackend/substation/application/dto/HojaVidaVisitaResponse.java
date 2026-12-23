@@ -22,6 +22,7 @@ public record HojaVidaVisitaResponse(
         @Schema(description = "Repuestos cambiados en este equipo; null si ninguno") String repuestos,
         @Schema(description = "Horas leídas en esta visita; null si no") Integer horas,
         @Schema(description = "Esas horas no cuadran con la lectura anterior: revisar") Boolean horasSospechosas,
-        @Schema(example = "Andrés Vargas") String responsable
+        @Schema(example = "Andrés Vargas") String responsable,
+        @Schema(description = "«Otro componente crítico» que escribió el operario (V61); null si ninguno") String criticoOtro
 ) {
 }

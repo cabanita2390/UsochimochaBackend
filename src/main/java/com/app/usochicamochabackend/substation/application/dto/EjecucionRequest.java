@@ -37,8 +37,42 @@ public record EjecucionRequest(
         @Schema(description = "Hoja de vida: repuestos cambiados (paso «Repuestos»); null o vacío = ninguno")
         List<RepuestoVisitaRequest> repuestos,
         @Schema(description = "Hoja de vida: horas de funcionamiento leídas; null o vacío = ninguna")
-        List<LecturaHorasRequest> lecturasHoras
+        List<LecturaHorasRequest> lecturasHoras,
+        @Schema(description = "Cita vencida: id del motivo de la lista «¿Por qué no se hizo a tiempo?»; null con «Otro motivo» o si la cita estaba a tiempo")
+        Long motivoRetrasoId,
+        @Schema(description = "Cita vencida: texto de «Otro motivo» (máx. 300); solo cuando motivoRetrasoId es null", example = "Se dañó la motobomba de achique")
+        String motivoRetrasoDetalle,
+        @Schema(description = "«¿Otro componente crítico? Escribe cuál» (máx. 200, V61). Solo en disciplinas con usaCriticos; "
+                + "null o vacío = ninguno", example = "Válvula de pie")
+        String criticoOtro
 ) {
+    /** Sin crítico escrito (móviles anteriores a V61). */
+    public EjecucionRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion, Long estacionId,
+            String disciplina, String tipoMantenimiento, String tipoActividad, Long actividadId, Long programacionId,
+            String motivoNoCatalogado, String resultado, String observaciones, String descripcionLibre,
+            UUID uuidCliente, Long ordenId, List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro,
+            String elementoOtro, List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturasHoras, Long motivoRetrasoId,
+            String motivoRetrasoDetalle) {
+        this(fecha, mesEjecucion, semanaEjecucion, estacionId, disciplina, tipoMantenimiento, tipoActividad,
+                actividadId, programacionId, motivoNoCatalogado, resultado, observaciones, descripcionLibre,
+                uuidCliente, ordenId, conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados,
+                elementosOtros, repuestos, lecturasHoras, motivoRetrasoId, motivoRetrasoDetalle, null);
+    }
+
+    /** Sin motivo de retraso (móviles anteriores a la pregunta de citas vencidas). */
+    public EjecucionRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion, Long estacionId,
+            String disciplina, String tipoMantenimiento, String tipoActividad, Long actividadId, Long programacionId,
+            String motivoNoCatalogado, String resultado, String observaciones, String descripcionLibre,
+            UUID uuidCliente, Long ordenId, List<Long> conjuntoIds, List<Long> elementoIds, String conjuntoOtro,
+            String elementoOtro, List<ElementoMarcadoRequest> elementosMarcados, List<ElementoOtroRequest> elementosOtros,
+            List<RepuestoVisitaRequest> repuestos, List<LecturaHorasRequest> lecturasHoras) {
+        this(fecha, mesEjecucion, semanaEjecucion, estacionId, disciplina, tipoMantenimiento, tipoActividad,
+                actividadId, programacionId, motivoNoCatalogado, resultado, observaciones, descripcionLibre,
+                uuidCliente, ordenId, conjuntoIds, elementoIds, conjuntoOtro, elementoOtro, elementosMarcados,
+                elementosOtros, repuestos, lecturasHoras, null, null, null);
+    }
+
     /** Sin repuestos ni horas (móviles anteriores a la hoja de vida). */
     public EjecucionRequest(LocalDate fecha, Integer mesEjecucion, Integer semanaEjecucion, Long estacionId,
             String disciplina, String tipoMantenimiento, String tipoActividad, Long actividadId, Long programacionId,

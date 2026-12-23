@@ -33,8 +33,9 @@ import java.util.function.Function;
  * <ul>
  *   <li>Consolidados: foto de hoy, sin periodo.</li>
  *   <li>Hojas de vida: todo el historial de cada activo (duran años), sin periodo.</li>
- *   <li>Inspecciones y órdenes: registros del día a día, con periodo.</li>
+ *   <li>Inspecciones y órdenes: registros del día a día; sin elegir periodo traen todo.</li>
  * </ul>
+ * Todos son anteriores al motor: conservan su estructura ({@link ReporteExcel#clasico()}).
  */
 @Configuration
 public class ReportesFlota {
@@ -43,7 +44,7 @@ public class ReportesFlota {
     ReporteExcel reporteConsolidadoAceites(ExcelGenerationService excel,
             GetConsolidateHydraulicAndMotorOilAllMachinesUseCase consolidado) {
         return Reporte.builder("consolidado-aceites-maquinaria", "Consolidado de aceites · Maquinaria", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("consolidado")
                 .llenando((libro, p) -> excel.llenarConsolidadoAceites(libro,
                         consolidado.getConsolidateHydraulicAndMotorOilAllMachines()))
                 .build();
@@ -52,7 +53,7 @@ public class ReportesFlota {
     @Bean
     ReporteExcel reporteConsolidadoVehiculos(ExcelGenerationService excel, VehicleMonitoringUseCase monitoreo) {
         return Reporte.builder("consolidado-vehiculos", "Consolidado de vehículos", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("consolidado_vehiculos")
                 .llenando((libro, p) -> excel.llenarConsolidadoVehiculos(libro, monitoreo.getConsolidatedMonitoring()))
                 .build();
     }
@@ -60,7 +61,7 @@ public class ReportesFlota {
     @Bean
     ReporteExcel reporteConsolidadoMotos(ExcelGenerationService excel, MotoMonitoringUseCase monitoreo) {
         return Reporte.builder("consolidado-motos", "Consolidado de motos", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("consolidado_motos")
                 .llenando((libro, p) -> excel.llenarConsolidadoMotos(libro, monitoreo.getConsolidatedMonitoring()))
                 .build();
     }
@@ -69,7 +70,7 @@ public class ReportesFlota {
     ReporteExcel reporteHojasDeVidaMaquinaria(ExcelGenerationService excel, FindAllMachinesUseCase maquinas,
             GetMachineCurriculumUseCase hojaDeVida) {
         return Reporte.builder("hojas-de-vida-maquinaria", "Hojas de vida · Maquinaria", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("curriculum")
                 .llenando((libro, p) -> excel.llenarHojasDeVidaMaquinaria(libro,
                         conHoja(maquinas.findAllMachines(), m -> hojaDeVida.getMachineCurriculum(m.id())), p.periodo()))
                 .build();
@@ -79,10 +80,10 @@ public class ReportesFlota {
     ReporteExcel reporteHojasDeVidaVehiculos(ExcelGenerationService excel, VehicleUseCase vehiculos,
             GetVehicleCurriculumUseCase hojaDeVida) {
         return Reporte.builder("hojas-de-vida-vehiculos", "Hojas de vida · Vehículos", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("vehiculos_curriculum")
                 .llenando((libro, p) -> excel.llenarHojasDeVidaVehiculos(libro,
                         conHoja(vehiculos.findAllVehicles().stream().filter(v -> !esMoto(v)).toList(),
-                                v -> hojaDeVida.getVehicleCurriculum(v.id())), p.periodo(), "Vehículos"))
+                                v -> hojaDeVida.getVehicleCurriculum(v.id())), p.periodo()))
                 .build();
     }
 
@@ -90,16 +91,16 @@ public class ReportesFlota {
     ReporteExcel reporteHojasDeVidaMotos(ExcelGenerationService excel, MotoCRUDUseCase motos,
             GetVehicleCurriculumUseCase hojaDeVida) {
         return Reporte.builder("hojas-de-vida-motos", "Hojas de vida · Motos", ReporteExcel.FLOTA)
-                .roles(ReporteExcel.ROLES_TODOS)
+                .roles(ReporteExcel.ROLES_TODOS).clasico("motos_curriculum")
                 .llenando((libro, p) -> excel.llenarHojasDeVidaVehiculos(libro,
-                        conHoja(motos.findAllMotos(), v -> hojaDeVida.getVehicleCurriculum(v.id())), p.periodo(), "Motos"))
+                        conHoja(motos.findAllMotos(), v -> hojaDeVida.getVehicleCurriculum(v.id())), p.periodo()))
                 .build();
     }
 
     @Bean
     ReporteExcel reporteInspeccionesMaquinaria(ExcelGenerationService excel, GetAllInspectionsForExportUseCase inspecciones) {
         return Reporte.builder("inspecciones-maquinaria", "Inspecciones pre-operativas · Maquinaria", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("inspecciones")
                 .llenando((libro, p) -> excel.llenarInspeccionesMaquinaria(libro,
                         inspecciones.getAllInspectionsForExport(), p.periodo()))
                 .build();
@@ -108,25 +109,25 @@ public class ReportesFlota {
     @Bean
     ReporteExcel reporteInspeccionesVehiculos(ExcelGenerationService excel, GetVehicleInspectionsUseCase inspecciones) {
         return Reporte.builder("inspecciones-vehiculos", "Inspecciones pre-operativas · Vehículos", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("inspecciones_vehiculos")
                 .llenando((libro, p) -> excel.llenarInspeccionesVehiculos(libro,
-                        inspecciones.getAllVehicleInspections(), p.periodo(), "Vehículos"))
+                        inspecciones.getAllVehicleInspections(), p.periodo()))
                 .build();
     }
 
     @Bean
     ReporteExcel reporteInspeccionesMotos(ExcelGenerationService excel, GetVehicleInspectionsUseCase inspecciones) {
         return Reporte.builder("inspecciones-motos", "Inspecciones pre-operativas · Motos", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("inspecciones_motos")
                 .llenando((libro, p) -> excel.llenarInspeccionesVehiculos(libro,
-                        inspecciones.getMotoInspectionsHistory(), p.periodo(), "Motos"))
+                        inspecciones.getMotoInspectionsHistory(), p.periodo()))
                 .build();
     }
 
     @Bean
     ReporteExcel reporteOrdenesMaquinaria(ExcelGenerationService excel, GetAllOrdersUseCase ordenes) {
         return Reporte.builder("ordenes-maquinaria", "Órdenes de trabajo · Maquinaria", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("ordenes_maquinaria")
                 .llenando((libro, p) -> excel.llenarOrdenesMaquinaria(libro,
                         ordenes.getAllOrders(Pageable.unpaged()).getContent(), p.periodo()))
                 .build();
@@ -134,20 +135,20 @@ public class ReportesFlota {
 
     @Bean
     ReporteExcel reporteOrdenesVehiculos(ExcelGenerationService excel, GetAllVehicleOrdersUseCase ordenes) {
-        // Lo mismo que la pestaña Vehículos de Órdenes: sin las motos (tienen su propia pestaña y reporte).
+        // Trae también las motos, como siempre: las gráficas que lo leen cuentan los dos. Solo motos: ordenes-motos.
         return Reporte.builder("ordenes-vehiculos", "Órdenes de trabajo · Vehículos", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("ordenes_vehiculos")
                 .llenando((libro, p) -> excel.llenarOrdenesVehiculos(libro,
-                        ordenes.getAllVehicleOrders(Pageable.unpaged(), false).getContent(), p.periodo(), "Vehículos"))
+                        ordenes.getAllVehicleOrders(Pageable.unpaged()).getContent(), p.periodo()))
                 .build();
     }
 
     @Bean
     ReporteExcel reporteOrdenesMotos(ExcelGenerationService excel, GetAllVehicleOrdersUseCase ordenes) {
         return Reporte.builder("ordenes-motos", "Órdenes de trabajo · Motos", ReporteExcel.FLOTA)
-                .conPeriodo().roles(ReporteExcel.ROLES_TODOS)
+                .conPeriodo().roles(ReporteExcel.ROLES_TODOS).clasico("ordenes_motos")
                 .llenando((libro, p) -> excel.llenarOrdenesVehiculos(libro,
-                        ordenes.getAllVehicleOrders(Pageable.unpaged(), true).getContent(), p.periodo(), "Motos"))
+                        ordenes.getAllVehicleOrders(Pageable.unpaged(), true).getContent(), p.periodo()))
                 .build();
     }
 

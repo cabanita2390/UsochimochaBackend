@@ -85,11 +85,11 @@ class SubstationConjuntoElementosIntegrationTest {
                 .role("OPERARIO").password("x").status(true).build());
         usuario = new UserPrincipal(user.getId(), user.getUsername());
 
-        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder()
+        DisciplinaEntity electrico = disciplinaRepository.save(DisciplinaEntity.builder().capturaMovil(true)
                 .codigo("ELECTRICO").conjuntos(DisciplinaEntity.CONJUNTOS_OBLIGATORIO).usaElementos(true).build());
         estacion = estacionRepository.save(EstacionEntity.builder()
                 .nombre("Estación Conjuntos").tipo("BOMBEO").frecuenciaBase("MENSUAL").status(true).build());
-        inspeccion = actividadRepository.save(ActividadEntity.builder()
+        inspeccion = actividadRepository.save(ActividadEntity.builder().capturaMovilHabilitada(true)
                 .nombre("Inspección eléctrica").disciplina(electrico).capturaMovilHabilitada(true).status(true).build());
 
         transformador = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Transformador").disciplina(electrico).build());

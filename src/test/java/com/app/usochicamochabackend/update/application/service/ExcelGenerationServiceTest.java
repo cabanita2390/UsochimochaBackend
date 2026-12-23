@@ -31,8 +31,7 @@ class ExcelGenerationServiceTest {
     }
 
     @Test
-    void hojaDeVidaDeUnaMaquinaSinSoatNiRunt() throws Exception {
-        // Una máquina sin SOAT ni RUNT (datos reales): antes rompía con NullPointerException (Map.entry).
+    void hojaDeVidaSoloConLosTrabajosDelPeriodo() throws Exception {
         MachineResponse m = new MachineResponse(12L, "Tractor 13", "Asociación", "2020", null, "John Deere", null,
                 "MOT0012", "INT-012", 1200);
         MachineCurriculumDTO hoja = new MachineCurriculumDTO(m, List.of(
@@ -43,17 +42,8 @@ class ExcelGenerationServiceTest {
         byte[] soloEsteAnio = hojasDeVida(List.of(hoja), new Periodo(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)));
 
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(todo))) {
-            assertEquals("Resumen", wb.getSheetName(0));
-            Sheet s = wb.getSheet("Tractor 13");
-            String texto = s.getRow(0).getCell(0).getStringCellValue();
-            assertEquals("Hoja de vida · Tractor 13", texto);
-            boolean sinSoat = false;
-            for (Row r : s) {
-                if (r.getCell(0) != null && "Vigencia SOAT".equals(r.getCell(0).toString())) {
-                    sinSoat = "—".equals(r.getCell(1).toString());
-                }
-            }
-            assertTrue(sinSoat, "Un dato vacío sale como «—»");
+            assertEquals(1, contarFilas(wb.getSheet("Tractor 13"), "Cambio de filtro"));
+            assertEquals(1, contarFilas(wb.getSheet("Tractor 13"), "Cambio de aceite"));
         }
         try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(soloEsteAnio))) {
             assertTrue(contarFilas(wb.getSheet("Tractor 13"), "Cambio de aceite") == 1);
@@ -63,7 +53,7 @@ class ExcelGenerationServiceTest {
 
     private byte[] hojasDeVida(List<MachineCurriculumDTO> hojas, Periodo periodo) throws java.io.IOException {
         try (com.app.usochicamochabackend.common.excel.LibroExcel libro =
-                new com.app.usochicamochabackend.common.excel.LibroExcel("Hojas de vida · Maquinaria", "admin", periodo)) {
+                com.app.usochicamochabackend.common.excel.LibroExcel.clasico("Hojas de vida · Maquinaria", "admin", periodo)) {
             service.llenarHojasDeVidaMaquinaria(libro, hojas, periodo);
             return libro.bytes();
         }

@@ -4,6 +4,8 @@ import com.app.usochicamochabackend.catalog.application.dto.CatalogDTO;
 import com.app.usochicamochabackend.catalog.infrastructure.entity.TipoVehiculoEntity;
 import com.app.usochicamochabackend.catalog.infrastructure.repository.TipoVehiculoRepository;
 import com.app.usochicamochabackend.common.text.InputTextNormalizer;
+import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
+import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TipoVehiculoService {
     private final TipoVehiculoRepository repository;
+    private final SaveActionUseCase saveActionUseCase;
+
+    private static final String TIPO_MOTOCICLETA = "MOTOCICLETA";
 
     private static String requireUpperName(String raw) {
         String n = InputTextNormalizer.normalizeUpperToken(raw);
@@ -25,26 +30,30 @@ public class TipoVehiculoService {
     }
 
     public List<CatalogDTO> findAll() {
-        return repository.findAll().stream()
+        return repository.findByStatusTrue().stream()
                 .map(t -> new CatalogDTO(t.getId(), t.getNombreTipo(), t.getActivo()))
                 .toList();
     }
 
     public CatalogDTO create(CatalogDTO dto) {
         String nombre = requireUpperName(dto.name());
-        if (repository.findByNombreTipoIgnoreCase(nombre).isPresent()) {
+        var previa = repository.findByNombreTipoIgnoreCase(nombre);
+        if (previa.isPresent() && Boolean.TRUE.equals(previa.get().getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe un tipo de vehículo con ese nombre.");
         }
-        TipoVehiculoEntity entity = TipoVehiculoEntity.builder()
-                .nombreTipo(nombre)
-                .activo(true)
-                .build();
+        // Uno eliminado con el mismo nombre se restaura (índice único por nombre, V21).
+        TipoVehiculoEntity entity = previa.orElseGet(() -> TipoVehiculoEntity.builder().build());
+        entity.setNombreTipo(nombre);
+        entity.setActivo(true);
+        entity.setStatus(true);
         TipoVehiculoEntity saved = repository.save(entity);
+        saveActionUseCase.save("Se creó el tipo de vehículo " + nombre);
         return new CatalogDTO(saved.getId(), saved.getNombreTipo(), saved.getActivo());
     }
 
     public CatalogDTO update(Integer id, CatalogDTO dto) {
-        TipoVehiculoEntity entity = repository.findById(id).orElseThrow();
+        TipoVehiculoEntity entity = repository.findByIdAndStatusTrue(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No existe el tipo de vehículo " + id));
         String nombre = requireUpperName(dto.name());
         var otra = repository.findByNombreTipoIgnoreCase(nombre);
         if (otra.isPresent() && !otra.get().getId().equals(id)) {
@@ -53,10 +62,21 @@ public class TipoVehiculoService {
         entity.setNombreTipo(nombre);
         entity.setActivo(dto.active());
         TipoVehiculoEntity saved = repository.save(entity);
+        saveActionUseCase.save("Se actualizó el tipo de vehículo " + nombre);
         return new CatalogDTO(saved.getId(), saved.getNombreTipo(), saved.getActivo());
     }
 
     public void delete(Integer id) {
-        repository.deleteById(id);
+        // Borrado lógico (antes DELETE físico, y 204 aunque no existiera).
+        TipoVehiculoEntity entity = repository.findByIdAndStatusTrue(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No existe el tipo de vehículo " + id));
+        if (TIPO_MOTOCICLETA.equalsIgnoreCase(entity.getNombreTipo())) {
+            // MotoService lo busca por nombre para crear motos.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El tipo MOTOCICLETA lo usa el sistema y no se puede eliminar.");
+        }
+        entity.setStatus(false);
+        entity.setActivo(false);
+        repository.save(entity);
+        saveActionUseCase.save("Se eliminó el tipo de vehículo " + entity.getNombreTipo());
     }
 }

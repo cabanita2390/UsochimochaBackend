@@ -246,7 +246,7 @@ class FuelReportingE2ETest {
         assertThat(excel).isNotEmpty();
 
         try (var workbook = new XSSFWorkbook(new java.io.ByteArrayInputStream(excel))) {
-            assertThat(workbook.getSheetName(0)).isEqualTo("Resumen");
+            assertThat(workbook.getSheetName(0)).isEqualTo("Tanqueos");
             Sheet tanqueos = workbook.getSheet("Tanqueos");
             assertThat(tanqueos).isNotNull();
             boolean conElTanqueo = false;
@@ -257,7 +257,7 @@ class FuelReportingE2ETest {
             }
             assertThat(conElTanqueo).as("trae el tanqueo registrado").isTrue();
 
-            Sheet proyeccion = workbook.getSheet("Proyección presupuestal");
+            Sheet proyeccion = workbook.getSheet("Proyección Presupuestal");
             assertThat(proyeccion).isNotNull();
         }
     }

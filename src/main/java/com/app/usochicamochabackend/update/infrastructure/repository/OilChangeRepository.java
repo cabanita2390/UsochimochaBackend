@@ -26,4 +26,6 @@ public interface OilChangeRepository extends JpaRepository<OilChangeEntity, Long
             Long machineId, OilType oilType, Boolean status);
 
     Optional<OilChangeEntity> findByIdAndStatus(Long id, Boolean status);
+
+    Optional<OilChangeEntity> findByUuidCliente(String uuidCliente);
 }

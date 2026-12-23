@@ -25,6 +25,12 @@ import lombok.NoArgsConstructor;
 @Table(name = "mant_conjunto_elemento")
 public class ConjuntoElementoEntity {
 
+    /** A qué equipo del par va el elemento (V61, D24). */
+    public static final String DESTINO_MOTOR = "MOTOR";
+    public static final String DESTINO_BOMBA = "BOMBA";
+    public static final String DESTINO_AMBOS = "AMBOS";
+    public static final java.util.List<String> DESTINOS = java.util.List.of(DESTINO_MOTOR, DESTINO_BOMBA, DESTINO_AMBOS);
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,13 +52,35 @@ public class ConjuntoElementoEntity {
     @Column(nullable = false)
     private Integer orden = 0;
 
-    /** «Se cambió completo» se vuelve a cambiar cada tantos meses (V58); null si no aplica. */
+    /** «Cambio total» se vuelve a cambiar cada tantos meses (V58); null si no aplica. */
     @Column(name = "vida_util_meses")
     private Integer vidaUtilMeses;
 
-    /** «Se cambió completo» se vuelve a cambiar cada tantas horas (V58); null si no aplica. */
+    /** «Cambio total» se vuelve a cambiar cada tantas horas (V58); null si no aplica. */
     @Column(name = "vida_util_horas")
     private Integer vidaUtilHoras;
+
+    /** Solo en un conjunto de par (V61, D24): MOTOR, BOMBA o AMBOS; null = a los dos. */
+    @Column(length = 10)
+    private String destino;
+
+    /** El móvil lo pregunta en un paso propio («¿Se hizo alineación láser?») y no en «¿Qué se intervino?» (V61, P1). */
+    @Builder.Default
+    @Column(name = "paso_propio", nullable = false)
+    private Boolean pasoPropio = false;
+
+    /**
+     * Solo en un conjunto de par con destino AMBOS (V73): es una sola pieza del par (el acoplamiento), así que el
+     * celular no pregunta «¿En cuál?» para sus repuestos.
+     */
+    @Builder.Default
+    @Column(name = "pieza_unica", nullable = false)
+    private Boolean piezaUnica = false;
+
+    /** Sus repuestos salen de esta lista compartida (V61, D19); null = los suyos propios. */
+    @ManyToOne
+    @JoinColumn(name = "lista_repuestos_id")
+    private ListaRepuestosEntity listaRepuestos;
 
     /** Lo agregó un operario con "Otro" desde el móvil; el administrador lo revisa. */
     @Builder.Default

@@ -292,9 +292,9 @@ class UserServiceSoftDeleteTest {
         CreateUserRequest request = new CreateUserRequest(
             "user_two",
             "User Two",
-            "USER",
+            "OPERARIO",
             "shared@test.com",
-            "pass123",
+            "pass1234",
             null,
             null
         );
@@ -319,9 +319,9 @@ class UserServiceSoftDeleteTest {
         CreateUserRequest request = new CreateUserRequest(
             "new_user",
             "New User",
-            "USER",
+            "OPERARIO",
             "old@test.com",
-            "pass123",
+            "pass1234",
             null,
             null
         );

@@ -22,7 +22,6 @@ import com.app.usochicamochabackend.review.infrastructure.repository.InspectionR
 import com.app.usochicamochabackend.review.application.dto.ExpirationNotificationDTO;
 import com.app.usochicamochabackend.tire.application.dto.LecturaPresionLlantaResponse;
 import com.app.usochicamochabackend.tire.application.port.PresionLlantasInspeccionUseCase;
-import org.springframework.dao.DataIntegrityViolationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -61,8 +60,15 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
     private final RecalculoAlertasPreventivas recalculoAlertas;
     private final PresionLlantasInspeccionUseCase presionLlantasUseCase;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
+    /**
+     * Todo o nada (H-25): la inspección, sus presiones y la auditoría quedan juntas. Si la misma inspección
+     * llega dos veces a la vez, la segunda choca con el índice único de uuid (V52) y el controlador responde
+     * con la que quedó guardada (registradaConUuid, en otra transacción).
+     */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public InspectionFormResponse createInspectionOnlyData(InspectionFormRequest request) {
         InspectionEntity entity = InspectionMapper.toEntityWithoutOrdersAndImages(
                 request, machineRepository);
@@ -97,14 +103,8 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
             }
         }
 
-        InspectionEntity saved;
-        try {
-            saved = inspectionRepository.save(entity);
-        } catch (DataIntegrityViolationException e) {
-            // La misma inspección enviada dos veces a la vez: la segunda choca con el índice único de
-            // uuid (V52) y se responde con la que quedó registrada.
-            return inspectionRepository.findByUUID(entity.getUUID()).map(this::respuestaDe).orElseThrow(() -> e);
-        }
+        // Un choque con el índice único de uuid (V52) sale de aquí: lo resuelve el controlador.
+        InspectionEntity saved = inspectionRepository.saveAndFlush(entity);
         // Solo reporte: una presión fuera de rango no genera orden ni notificación.
         List<LecturaPresionLlantaResponse> presiones = presionLlantasUseCase.registrarParaInspeccionMaquina(
                 saved.getMachine().getId(), saved.getId(), request.presionesLlantas());
@@ -112,7 +112,10 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
                 saved, presionLlantasUseCase.resumen(presiones), presiones);
 
         if (Boolean.TRUE.equals(saved.getUnexpected())) {
-            notificationService.notifyInspection(inspectionResponse.toString());
+            // JSON (la web lee machine.name y machine.model); antes iba el toString() del record. Se envía
+            // después de guardar: si la transacción falla, la web no avisa de una inspección que no existe.
+            String json = aJson(inspectionResponse);
+            despuesDeGuardar(() -> notificationService.notifyInspection(json));
         }
 
         MachineEntity machine = saved.getMachine();
@@ -158,6 +161,36 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         }
 
         return inspectionResponse;
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public Optional<InspectionFormResponse> registradaConUuid(String uuid) {
+        return uuid == null ? Optional.empty() : inspectionRepository.findByUUID(uuid).map(this::respuestaDe);
+    }
+
+    private String aJson(InspectionFormResponse respuesta) {
+        try {
+            return objectMapper.writeValueAsString(respuesta);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("No se pudo convertir la inspección {} a JSON para el aviso", respuesta.id(), e);
+            return null; // notifyInspection no envía nada con null
+        }
+    }
+
+    /** Corre la acción cuando la transacción se confirma (o enseguida si no hay transacción). */
+    private static void despuesDeGuardar(Runnable accion) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            accion.run();
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        accion.run();
+                    }
+                });
     }
 
     /** La inspección ya registrada, con sus presiones (la respuesta de un reintento es igual a la original). */
