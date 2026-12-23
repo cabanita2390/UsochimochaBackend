@@ -118,11 +118,22 @@ jobs:
 
       - name: Renombrar JAR y reiniciar servicio TEST
         uses: appleboy/ssh-action@v1
+        env:
+          # Contraseña del admin que crea DataSeeder si no existe. Si el secret no está, no se toca nada.
+          SEED_ADMIN_PASSWORD: ${{ secrets.SEED_ADMIN_PASSWORD_TEST }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: SEED_ADMIN_PASSWORD
           script: |
+            if [ -n "$SEED_ADMIN_PASSWORD" ]; then
+              D=/etc/systemd/system/usochicamocha-backend-test.service.d
+              sudo mkdir -p "$D"
+              printf '[Service]\nEnvironment="SEED_ADMIN_PASSWORD=%s"\n' "$SEED_ADMIN_PASSWORD" | sudo tee "$D/seed.conf" >/dev/null
+              sudo chmod 600 "$D/seed.conf"
+              sudo systemctl daemon-reload
+            fi
             mv /opt/usochicamocha/test-back/usochicamocha-backend.jar /opt/usochicamocha/test-back/api-test.jar
             sudo systemctl restart usochicamocha-backend-test
             sleep 5
