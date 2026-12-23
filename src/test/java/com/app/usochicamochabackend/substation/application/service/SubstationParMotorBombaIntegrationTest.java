@@ -362,11 +362,16 @@ class SubstationParMotorBombaIntegrationTest {
 
     @Test
     void unaLineaLlevaVariasValvulasYNoSonDelPar() {
-        EquipoResponse control = equipo("Válvula de control 1", linea1, "VALVULA");
-        equipo("Mariposa 1", linea1, "VALVULA");
+        // En el conjunto por par no va una válvula (2026-12-23): el celular no la muestra ahí.
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> equipo("Válvula en el par", linea1, "VALVULA")).getStatusCode());
+        ItemCatalogoResponse valvulas = catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Válvulas",
+                "ELECTROMECANICO", null, true, false, null), usuario);
+        EquipoResponse control = valvula(valvulas, "Válvula de control 1", linea1);
+        valvula(valvulas, "Mariposa 1", linea1);
         assertEquals("VALVULA", control.rolPar());
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
-                () -> equipo("Válvula suelta", null, "VALVULA")).getStatusCode());
+                () -> valvula(valvulas, "Válvula suelta", null)).getStatusCode());
         // La marca de la línea sigue yendo solo al motor y a la bomba.
         EjecucionResponse v = ejecucionUseCase.registrarEjecucion(visita(List.of(enLinea(alineacion, linea1, "BUENO")),
                 null, null, null), usuario);

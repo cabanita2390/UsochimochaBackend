@@ -259,6 +259,14 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                         ? "Para ser válvula de una línea, «" + nombre + "» necesita su línea (subsistema)"
                         : "Para ser " + rolPar.toLowerCase() + " de un par, «" + nombre + "» necesita su línea (subsistema)");
             }
+            // En un conjunto por par solo van el motor y la bomba de la línea: el celular no muestra ahí una válvula
+            // (decisión 2026-12-23). Las válvulas de una línea van en un conjunto de válvulas.
+            if (EquipoEntity.ROL_VALVULA.equals(rolPar)) {
+                conjuntos.stream().filter(c -> Boolean.TRUE.equals(c.getEsPar())).findFirst().ifPresent(c -> {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + c.getNombre() + "» es por par (motor y "
+                            + "bomba): una válvula no va ahí. Ponla en un conjunto de válvulas, con su línea.");
+                });
+            }
             // Un motor y una bomba por línea; válvulas, las que haya (V68).
             if (!EquipoEntity.ROL_VALVULA.equals(rolPar) && (equipo.getStatus() == null || equipo.getStatus())) {
                 SubsistemaEntity linea = subsistema;
