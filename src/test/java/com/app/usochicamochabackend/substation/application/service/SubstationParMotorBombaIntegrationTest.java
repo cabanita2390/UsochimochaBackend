@@ -74,6 +74,7 @@ class SubstationParMotorBombaIntegrationTest {
     @Autowired private SubstationEjecucionUseCase ejecucionUseCase;
     @Autowired private SubstationCatalogAdminUseCase catalogAdminUseCase;
     @Autowired private SubstationEquiposUseCase equiposUseCase;
+    @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposUseCase;
     @Autowired private com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase hojaVidaUseCase;
     @Autowired private jakarta.persistence.EntityManager entityManager;
     @Autowired private UserRepositoryJpa userRepositoryJpa;
@@ -699,5 +700,30 @@ class SubstationParMotorBombaIntegrationTest {
         var e = assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 () -> ejecucionUseCase.exigirQueSeaSuya(v.id(), new UserPrincipal(otro.getId(), otro.getUsername())));
         assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, e.getStatusCode());
+    }
+
+    /** Prueba del tipo al límite (2026-12-23, B): un motor no toma el tipo de una bomba. */
+    @Test
+    void unEquipoSoloTomaUnTipoDeSuLugar() {
+        var tipoBomba = tiposUseCase.crear(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest(
+                "Bomba horizontal", List.of(), List.of(), "BOMBA", null), usuario);
+        var tipoLibre = tiposUseCase.crear(new com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest(
+                "Equipo genérico", List.of(), List.of(), null, null), usuario);
+        Long linea = equiposUseCase.crearSubsistema(new SubsistemaRequest(ayalas.getId(), "Línea 9", null), usuario).id();
+        EquipoResponse motor = equipo("Motor 9", linea, "MOTOR");
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> conTipo(motor, "MOTOR", tipoBomba.id()));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(e.getReason().contains("tipo de bomba"), e.getReason());
+        // Un tipo sin rol vale en cualquier lugar, y el de bomba en una bomba.
+        assertEquals(tipoLibre.id(), conTipo(motor, "MOTOR", tipoLibre.id()).tipoEquipoId());
+        EquipoResponse bomba = equipo("Bomba 9", linea, "BOMBA");
+        assertEquals(tipoBomba.id(), conTipo(bomba, "BOMBA", tipoBomba.id()).tipoEquipoId());
+        // Pasar la bomba a motor con el tipo de bomba puesto tampoco.
+        assertThrows(ResponseStatusException.class, () -> conTipo(bomba, "MOTOR", tipoBomba.id()));
+    }
+
+    private EquipoResponse conTipo(EquipoResponse e, String rol, Long tipoId) {
+        return equiposUseCase.actualizarEquipo(e.id(), new EquipoRequest(ayalas.getId(), par.id(), e.nombre(), null, null,
+                null, null, null, null, null, null, null, null, null, List.of(), e.subsistemaId(), rol, tipoId, null), usuario);
     }
 }

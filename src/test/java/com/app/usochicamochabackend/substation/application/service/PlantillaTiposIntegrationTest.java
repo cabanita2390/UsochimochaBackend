@@ -307,6 +307,19 @@ class PlantillaTiposIntegrationTest {
         assertEquals(HttpStatus.CONFLICT, repetido.getStatusCode());
     }
 
+    /** Prueba del tipo al límite (2026-12-23): el asistente dice qué equipos no toman el tipo y por qué. */
+    @Test
+    void elAsistenteDiceQueEquiposNoTomanElTipo() {
+        catalogAdminUseCase.guardarElementosConjunto(motor.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(null, "Sello", false, List.of()))), usuario);
+        TipoEquipoResponse weg = motorWeg();
+        motor1(weg.id());
+        PasarATipoResponse vista = tiposUseCase.pasarATipo(new PasarATipoRequest(List.of(motores.id(), motor.id()),
+                "Motor genérico", null, null, null, false, true), usuario);
+        assertEquals(List.of(), vista.equipos());
+        assertEquals(List.of("Motor 1 (Ayalas): ya es «" + weg.nombre() + "»"), vista.equiposQueNoLoToman());
+    }
+
     @Test
     void lasMedidasDelTipoSeCopianYSeQuitanSinBorrarse() {
         TipoEquipoResponse t = motorWeg();

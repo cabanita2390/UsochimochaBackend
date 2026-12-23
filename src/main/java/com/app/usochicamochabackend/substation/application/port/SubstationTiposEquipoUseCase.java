@@ -22,6 +22,9 @@ public interface SubstationTiposEquipoUseCase {
 
     TipoEquipoResponse cambiarEstado(Long id, boolean activo, UserPrincipal usuario);
 
+    /** Un tipo nuevo igual a ese (componentes, repuestos, medidas, preventivo y rol), sin equipos. */
+    TipoEquipoResponse duplicar(Long id, UserPrincipal usuario);
+
 
     /** Asistente «Pasar a tipo» (V74): tipo nuevo con los elementos de esos conjuntos, puesto a sus equipos. */
     com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse pasarATipo(

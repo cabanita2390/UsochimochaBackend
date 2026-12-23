@@ -60,6 +60,14 @@ public class SubstationTiposEquipoController {
         return ResponseEntity.ok(tiposUseCase.cambiarEstado(id, request.activa(), usuario(authentication)));
     }
 
+    @PostMapping("/{id}/duplicar")
+    @Operation(summary = "Duplicar tipo de equipo",
+            description = "Crea «<nombre> (copia)» con los mismos componentes, repuestos confirmados, medidas, preventivo y "
+                    + "rol; sin equipos.")
+    public ResponseEntity<TipoEquipoResponse> duplicar(@PathVariable Long id, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(tiposUseCase.duplicar(id, usuario(authentication)));
+    }
+
     @PostMapping("/desde-conjunto")
     @Operation(summary = "Pasar a tipo (asistente)",
             description = "V74: crea un tipo de equipo con los elementos propios de esos conjuntos (con sus repuestos y "

@@ -216,6 +216,32 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         return subsistemaRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Subsistema no encontrado: " + id));
     }
 
+    /**
+     * Un tipo con rol (Motor, Bomba, Válvula) solo va en un equipo de ese lugar: un motor con el tipo de una bomba
+     * tendría en su F18 el impulsor y el celular no le mostraría sus piezas (prueba del tipo al límite 2026-12-23, B).
+     * Solo se revisa cuando cambia el tipo o el lugar, para no trabar la edición de lo que ya estaba así.
+     */
+    private static void validarRolDelTipo(EquipoEntity equipo, String rolAntes, Long tipoAntesId, String nombre) {
+        TipoEquipoEntity tipo = equipo.getTipoEquipo();
+        if (tipo == null || tipo.getRol() == null || equipo.getRolPar() == null || tipo.getRol().equals(equipo.getRolPar())) {
+            return;
+        }
+        boolean cambio = !java.util.Objects.equals(tipoAntesId, tipo.getId()) || !java.util.Objects.equals(rolAntes, equipo.getRolPar());
+        if (cambio) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + tipo.getNombre() + "» es un tipo de "
+                    + lugar(tipo.getRol()) + " y «" + nombre + "» es " + lugar(equipo.getRolPar())
+                    + " en su línea: elige un tipo de " + lugar(equipo.getRolPar()) + " o uno sin rol.");
+        }
+    }
+
+    private static String lugar(String rol) {
+        return switch (rol) {
+            case EquipoEntity.ROL_MOTOR -> "motor";
+            case EquipoEntity.ROL_BOMBA -> "bomba";
+            default -> "válvula";
+        };
+    }
+
     private void aplicar(EquipoEntity equipo, EquipoRequest request) {
         EstacionEntity estacion = estacionRepository.findById(request.estacionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Estación no encontrada: " + request.estacionId()));
@@ -295,6 +321,8 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         equipo.getConjuntos().clear();
         equipo.getConjuntos().addAll(conjuntos);
         equipo.setSubsistema(subsistema);
+        String rolAntes = equipo.getRolPar();
+        Long tipoAntesId = equipo.getTipoEquipo() == null ? null : equipo.getTipoEquipo().getId();
         equipo.setRolPar(rolPar);
         if (request.tipoEquipoId() != null) {
             equipo.setTipoEquipo(request.tipoEquipoId() == 0 ? null : tipoEquipoRepository.findById(request.tipoEquipoId())
@@ -303,6 +331,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "El tipo de equipo " + request.tipoEquipoId() + " no existe o está quitado")));
         }
+        validarRolDelTipo(equipo, rolAntes, tipoAntesId, nombre);
         if (request.ubicacionManual() != null) {
             equipo.setUbicacionManual(SubstationService.textoCorto(request.ubicacionManual(), 200));
         }

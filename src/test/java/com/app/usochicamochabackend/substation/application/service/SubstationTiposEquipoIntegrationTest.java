@@ -151,4 +151,69 @@ class SubstationTiposEquipoIntegrationTest {
                 () -> tiposUseCase.crear(new TipoEquipoRequest("bomba de EJE  horizontal", null, null), usuario));
         assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
     }
+
+    /** Prueba del tipo al límite (2026-12-23, A): un componente nuevo solo del F18 (sin casillas) se guarda con sus repuestos. */
+    @Test
+    void unComponenteNuevoSinCasillasSeGuardaConSusRepuestos() {
+        TipoEquipoResponse t = tiposUseCase.crear(new TipoEquipoRequest("Bomba F18", List.of(
+                new TipoEquipoRequest.Componente(null, null, "Placa de datos", "1", List.of(), false, false, null, null,
+                        List.of(), List.of()),
+                new TipoEquipoRequest.Componente(null, null, "Sello", "1", List.of(), false, false, null, null,
+                        List.of(new ConjuntoElementosRequest.RepuestoItem(null, "Sello 45 mm", null, 12, null)), List.of())),
+                null), usuario);
+        assertEquals(List.of("Placa de datos", "Sello"), t.componentes().stream().map(TipoEquipoResponse.Componente::descripcion).toList());
+        assertEquals(List.of("Sello 45 mm"), t.componentes().get(1).repuestos().stream().map(r -> r.nombre()).toList());
+
+        // Agregar otro a un tipo que ya existe.
+        TipoEquipoResponse editado = tiposUseCase.actualizar(t.id(), new TipoEquipoRequest("Bomba F18", List.of(
+                new TipoEquipoRequest.Componente(t.componentes().get(0).id(), null, "Placa de datos", "1", List.of(), false, false,
+                        null, null, List.of(), List.of()),
+                new TipoEquipoRequest.Componente(t.componentes().get(1).id(), null, "Sello", "1", List.of(), false, false,
+                        null, null, null, List.of()),
+                new TipoEquipoRequest.Componente(null, null, "Base", "1", List.of(), false, false, null, null,
+                        List.of(new ConjuntoElementosRequest.RepuestoItem(null, "Pernos", null, 24, null)), List.of())),
+                null, null, t.version()), usuario);
+        assertEquals(3, editado.componentes().size());
+        assertEquals(List.of("Pernos"), editado.componentes().get(2).repuestos().stream().map(r -> r.nombre()).toList());
+        // Cada lista tiene su componente (ck_mant_lista_repuestos_duenio).
+        assertEquals(0, listaRepuestosRepository.findAll().stream()
+                .filter(l -> l.getNombre().startsWith("Bomba F18") && l.getTipoComponente() == null).count());
+    }
+
+    /** Prueba del tipo al límite (2026-12-23, E): «Duplicar tipo». */
+    @Test
+    void duplicarCopiaTodoYEnlazaElPreventivoASuCopia() {
+        TipoEquipoResponse t = tiposUseCase.crear(new TipoEquipoRequest("Motor WEG", List.of(
+                new TipoEquipoRequest.Componente(null, "M-01", "Rodamientos", "2", List.of("ELECTROMECANICO"), true, false, null, 20000,
+                        List.of(new ConjuntoElementosRequest.RepuestoItem(null, "6316-C3", null, null, 15000)),
+                        List.of(new TipoEquipoRequest.Medida("ELECTROMECANICO", "Temperatura", "NUMERO", "°C", null, null, false, null, null)))),
+                null, "MOTOR", null), usuario);
+        Long rod = t.componentes().get(0).repuestos().get(0).id();
+        t = tiposUseCase.actualizar(t.id(), new TipoEquipoRequest("Motor WEG", null, List.of(
+                new TipoEquipoRequest.Preventivo(null, "Cambio de rodamientos", null, null, rod),
+                new TipoEquipoRequest.Preventivo(null, "Cambio de empaque", "Cada año", null, null),
+                new TipoEquipoRequest.Preventivo(null, "Rodamiento del conjunto", null, null, rodamiento)), "MOTOR", t.version()), usuario);
+
+        TipoEquipoResponse copia = tiposUseCase.duplicar(t.id(), usuario);
+        assertEquals("Motor WEG (copia)", copia.nombre());
+        assertEquals("MOTOR", copia.rol());
+        assertEquals(0L, copia.equipos());
+        var c = copia.componentes().get(0);
+        assertEquals(List.of("M-01", "Rodamientos", "2"), List.of(c.codigo(), c.descripcion(), c.cantidad()));
+        assertEquals(List.of("ELECTROMECANICO"), c.disciplinas());
+        assertEquals(true, c.pideDetalle());
+        assertEquals(20000, c.vidaUtilHoras());
+        assertEquals(List.of("Temperatura"), c.medidas().stream().map(TipoEquipoResponse.Medida::nombre).toList());
+        Long rodCopia = c.repuestos().get(0).id();
+        assertFalse(rodCopia.equals(rod), "La copia tiene su propio repuesto");
+        assertEquals(rodCopia, copia.preventivo().get(0).repuestoId());
+        assertEquals("Cada 15000 horas", copia.preventivo().get(0).periodicidad());
+        assertEquals("Cada año", copia.preventivo().get(1).periodicidad());
+        // El de otra lista queda con su periodicidad escrita.
+        assertNull(copia.preventivo().get(2).repuestoId());
+        assertEquals("Cada 5000 horas", copia.preventivo().get(2).periodicidad());
+        // El original no cambia y la segunda copia lleva número.
+        assertEquals(rod, tiposUseCase.porIds(List.of(t.id())).get(t.id()).preventivo().get(0).repuestoId());
+        assertEquals("Motor WEG (copia 2)", tiposUseCase.duplicar(t.id(), usuario).nombre());
+    }
 }

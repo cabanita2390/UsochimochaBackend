@@ -61,6 +61,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
     private final com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository conjuntoRepository;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoMedidas catalogoMedidas;
+    private final jakarta.persistence.EntityManager entityManager;
 
     @Override
     @Transactional(readOnly = true)
@@ -136,6 +137,64 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return respuesta(tipo);
     }
 
+    /**
+     * «Duplicar tipo» (prueba del tipo al límite 2026-12-23, E): un modelo parecido parte de una copia. Se copian los
+     * componentes con sus casillas, repuestos confirmados, cambio total y medidas, el preventivo y el rol; las filas del
+     * preventivo enlazadas a un repuesto quedan enlazadas a la copia de ese repuesto. Los equipos no.
+     */
+    @Override
+    @Transactional
+    public TipoEquipoResponse duplicar(Long id, UserPrincipal usuario) {
+        TipoEquipoEntity original = buscar(id);
+        TipoEquipoResponse o = respuesta(original);
+        String nombre = nombreDeCopia(o.nombre());
+        List<TipoEquipoRequest.Componente> componentes = o.componentes().stream()
+                .map(c -> new TipoEquipoRequest.Componente(null, c.codigo(), c.descripcion(), c.cantidad(), c.disciplinas(),
+                        c.pideDetalle(), c.pasoPropio(), c.vidaUtilMeses(), c.vidaUtilHoras(),
+                        c.repuestos().stream().filter(r -> !Boolean.TRUE.equals(r.provisional()))
+                                .map(r -> new ConjuntoElementosRequest.RepuestoItem(null, r.nombre(), r.unidad(),
+                                        r.vidaUtilMeses(), r.vidaUtilHoras()))
+                                .toList(),
+                        c.medidas().stream().map(m -> new TipoEquipoRequest.Medida(m.disciplina(), m.nombre(), m.tipo(),
+                                m.unidad(), m.minimo(), m.maximo(), m.entero(), m.opciones(), m.grupo())).toList()))
+                .toList();
+        TipoEquipoEntity copia = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).rol(original.getRol()).build());
+        aplicarListas(copia, new TipoEquipoRequest(nombre, componentes, null, original.getRol(), null));
+        // El repuesto de cada fila del preventivo: el del mismo componente y nombre en la copia.
+        Map<Long, String> claveOriginal = new java.util.HashMap<>();
+        o.componentes().forEach(c -> c.repuestos().forEach(r -> claveOriginal.put(r.id(), ClaveNombre.de(c.descripcion())
+                + "|" + ClaveNombre.de(r.nombre()))));
+        Map<String, Long> enLaCopia = new java.util.HashMap<>();
+        respuesta(copia).componentes().forEach(c -> c.repuestos().forEach(r -> enLaCopia.putIfAbsent(ClaveNombre.de(c.descripcion())
+                + "|" + ClaveNombre.de(r.nombre()), r.id())));
+        List<TipoEquipoRequest.Preventivo> preventivo = o.preventivo().stream()
+                .map(p -> {
+                    Long repuesto = p.repuestoId() == null ? null : enLaCopia.get(claveOriginal.get(p.repuestoId()));
+                    // Un repuesto que no está en la copia (de otra lista): queda la periodicidad escrita.
+                    return new TipoEquipoRequest.Preventivo(null, p.actividad(), p.periodicidad(), p.materiales(), repuesto);
+                })
+                .toList();
+        aplicarListas(copia, new TipoEquipoRequest(nombre, null, preventivo, original.getRol(), null));
+        int recalculados = proyectar(copia);
+        saveActionUseCase.save("El usuario " + usuario.username() + " duplicó el tipo de equipo «" + o.nombre() + "» como «"
+                + nombre + "»" + recalculadas(recalculados));
+        return respuesta(copia);
+    }
+
+    /** «Motor WEG (copia)», o «(copia 2)», «(copia 3)»… si ya existe. */
+    private String nombreDeCopia(String nombre) {
+        Set<String> usados = tipoEquipoRepository.findAllByOrderByNombreAsc().stream().filter(TipoEquipoEntity::getStatus)
+                .map(t -> ClaveNombre.de(t.getNombre())).collect(Collectors.toSet());
+        for (int n = 1; ; n++) {
+            String sufijo = n == 1 ? " (copia)" : " (copia " + n + ")";
+            String base = nombre.length() + sufijo.length() > LARGO_NOMBRE ? nombre.substring(0, LARGO_NOMBRE - sufijo.length()) : nombre;
+            String candidato = base + sufijo;
+            if (!usados.contains(ClaveNombre.de(candidato))) {
+                return candidato;
+            }
+        }
+    }
+
     /** Deja exactamente esas filas, en ese orden; las que no vienen se quitan sin borrarlas. null = no se cambian. */
     private void aplicarListas(TipoEquipoEntity tipo, TipoEquipoRequest request) {
         List<Pendiente> pendientes = new java.util.ArrayList<>();
@@ -159,9 +218,12 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 fila.setOrden(++orden);
                 fila.setStatus(true);
                 aplicarPlantilla(fila, c);
-                if (fila.getId() != null) {
-                    quedan.add(fila.getId());
+                if (fila.getId() == null) {
+                    // Se guarda ya: si no, el merge de saveAndFlush guarda una copia y la lista de repuestos quedaría
+                    // apuntando a esta, sin guardar (prueba del tipo al límite 2026-12-23, A).
+                    entityManager.persist(fila);
                 }
+                quedan.add(fila.getId());
                 if (c.repuestos() != null) {
                     pendientes.add(new Pendiente(fila, c.repuestos()));
                 }
@@ -348,6 +410,18 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return recalculados > 0 ? "; se recalculó el próximo cambio de " + recalculados + " «Cambio total»" : "";
     }
 
+    private static String quien(EquipoEntity e) {
+        return e.getNombre() + " (" + e.getEstacion().getNombre() + "): ";
+    }
+
+    private static String lugar(String rol) {
+        return switch (rol) {
+            case EquipoEntity.ROL_MOTOR -> "motor";
+            case EquipoEntity.ROL_BOMBA -> "bomba";
+            default -> "válvula";
+        };
+    }
+
     /** MOTOR, BOMBA, VALVULA; vacío = ninguno; null = el actual. */
     private static String rol(String pedido, String actual) {
         if (pedido == null) {
@@ -507,18 +581,40 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
             throw error("Ninguno de esos conjuntos tiene elementos que pasar al tipo");
         }
         // Equipos: los pedidos, o los activos de esos conjuntos sin tipo (en un par, los del papel del tipo).
+        // Los que no lo toman se dicen con el porqué (prueba del tipo al límite 2026-12-23).
+        Map<Long, String> saltados = new java.util.LinkedHashMap<>();
         List<EquipoEntity> equipos;
         if (request.equipoIds() != null) {
             equipos = equipoRepository.findAllById(request.equipoIds()).stream()
-                    .filter(e -> Boolean.TRUE.equals(e.getStatus())).toList();
+                    .filter(e -> Boolean.TRUE.equals(e.getStatus()))
+                    .filter(e -> {
+                        if (rol != null && e.getRolPar() != null && !rol.equals(e.getRolPar())) {
+                            saltados.put(e.getId(), quien(e) + "es " + lugar(e.getRolPar()) + " y el tipo es de " + lugar(rol));
+                            return false;
+                        }
+                        return true;
+                    }).toList();
         } else {
             List<EquipoEntity> todos = equipoRepository.findAll();
             equipos = conjuntos.stream()
                     .flatMap(c -> todos.stream()
-                            .filter(e -> Boolean.TRUE.equals(e.getStatus()) && e.getTipoEquipo() == null && e.estaEn(c.getId()))
-                            .filter(e -> !Boolean.TRUE.equals(c.getEsPar()) || rol == null || rol.equals(e.getRolPar())))
+                            .filter(e -> Boolean.TRUE.equals(e.getStatus()) && e.estaEn(c.getId()))
+                            .filter(e -> {
+                                if (e.getTipoEquipo() != null) {
+                                    saltados.putIfAbsent(e.getId(), quien(e) + "ya es «" + e.getTipoEquipo().getNombre() + "»");
+                                    return false;
+                                }
+                                if (Boolean.TRUE.equals(c.getEsPar()) && rol != null && !rol.equals(e.getRolPar())) {
+                                    saltados.putIfAbsent(e.getId(), quien(e) + (e.getRolPar() == null ? "no tiene lugar en su línea"
+                                            : "es " + lugar(e.getRolPar()) + " y el tipo es de " + lugar(rol)));
+                                    return false;
+                                }
+                                return true;
+                            }))
                     .distinct().toList();
         }
+        equipos.forEach(e -> saltados.remove(e.getId()));
+        List<String> noLoToman = saltados.values().stream().sorted().toList();
         List<com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse.Componente> resumen =
                 porNombre.values().stream()
                         .map(c -> new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse.Componente(
@@ -528,7 +624,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 .map(e -> e.getNombre() + " (" + e.getEstacion().getNombre() + ")").sorted().toList();
         if (Boolean.TRUE.equals(request.simular())) {
             return new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse(true, nombre, resumen,
-                    nombresEquipos, quedan, null);
+                    nombresEquipos, quedan, null, noLoToman);
         }
 
         TipoEquipoEntity tipo = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).rol(rol).build());
@@ -560,7 +656,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 .map(c -> c.getNombre() + " (" + c.getDisciplina().getCodigo() + ")").collect(Collectors.joining(", "))
                 + " y se lo puso a " + equipos.size() + " equipos");
         return new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse(false, nombre, resumen,
-                nombresEquipos, quedan, respuesta(tipo));
+                nombresEquipos, quedan, respuesta(tipo), noLoToman);
     }
 
     /**

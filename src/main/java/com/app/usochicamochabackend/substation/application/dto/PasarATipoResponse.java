@@ -12,7 +12,9 @@ public record PasarATipoResponse(
         List<Componente> componentes,
         @Schema(description = "Equipos que toman el tipo") List<String> equipos,
         @Schema(description = "Elementos que se quedan solo en el conjunto (de la línea o del lugar)") List<String> quedanEnElConjunto,
-        @Schema(description = "El tipo creado; null al simular") TipoEquipoResponse tipo
+        @Schema(description = "El tipo creado; null al simular") TipoEquipoResponse tipo,
+        @Schema(description = "Equipos de esos conjuntos que no lo toman, con el porqué: «Motor 2 (Ayalas): ya es «Motor WEG»»")
+        List<String> equiposQueNoLoToman
 ) {
     public record Componente(String nombre, List<String> disciplinas, Integer repuestos, Integer medidas) {
     }
