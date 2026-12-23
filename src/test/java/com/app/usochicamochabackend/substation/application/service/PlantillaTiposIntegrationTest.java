@@ -57,6 +57,8 @@ class PlantillaTiposIntegrationTest {
     @Autowired private SubstationCatalogAdminUseCase catalogAdminUseCase;
     @Autowired private SubstationEquiposUseCase equiposUseCase;
     @Autowired private CatalogoElementos catalogoElementos;
+    @Autowired private CatalogoEquipos catalogoEquipos;
+    @Autowired private com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository conjuntoRepository;
     @Autowired private UserRepositoryJpa userRepositoryJpa;
     @Autowired private DisciplinaRepository disciplinaRepository;
     @Autowired private EstacionRepository estacionRepository;
@@ -218,10 +220,56 @@ class PlantillaTiposIntegrationTest {
                 new TipoEquipoRequest.Componente(null, null, "Rodamientos", "2", List.of("ELECTROMECANICO"), false, false,
                         null, null, List.of(), List.of())), List.of(), "BOMBA", null), usuario);
         catalogAdminUseCase.actualizarConjunto(linea.id(), new ItemCatalogoRequest("Conjunto Motor-Bomba", "ELECTROMECANICO",
-                null, null, null, null, null, bomba.id()), usuario);
+                null, null, null, null, null, null, bomba.id()), usuario);
         ConjuntoElementoEntity fila = conjuntoElementoRepository.findByTipoEquipo_Id(bomba.id()).get(0);
         assertEquals("Rodamientos de la bomba", fila.getElemento().getNombre());
         assertEquals(ConjuntoElementoEntity.DESTINO_BOMBA, fila.getDestino());
+    }
+
+    @Test
+    void laLineaNuevaDeUnParNaceConElTipoPorDefectoDeCadaPapel() {
+        TipoEquipoResponse motorTipo = tiposUseCase.crear(new TipoEquipoRequest("Motor línea", List.of(
+                new TipoEquipoRequest.Componente(null, null, "Rodamientos", "2", List.of("ELECTROMECANICO"), false, false,
+                        null, null, List.of(), List.of())), List.of(), "MOTOR", null), usuario);
+        TipoEquipoResponse bombaTipo = tiposUseCase.crear(new TipoEquipoRequest("Bomba línea", List.of(
+                new TipoEquipoRequest.Componente(null, null, "Impulsor", "1", List.of("ELECTROMECANICO"), false, false,
+                        null, null, List.of(), List.of())), List.of(), "BOMBA", null), usuario);
+        ItemCatalogoResponse guardado = catalogAdminUseCase.actualizarConjunto(linea.id(), new ItemCatalogoRequest(
+                "Conjunto Motor-Bomba", "ELECTROMECANICO", null, null, null, null, null, motorTipo.id(), bombaTipo.id()), usuario);
+        assertEquals(motorTipo.id(), guardado.tipoEquipoId());
+        assertEquals(bombaTipo.id(), guardado.tipoEquipoBombaId());
+
+        var conjunto = conjuntoRepository.findById(linea.id()).orElseThrow();
+        catalogoEquipos.paraPar(ayalas, conjunto, null, null, null, conjunto.getDisciplina(), false);
+        List<EquipoEntity> nacidos = equipoRepository.activosEnConjunto(ayalas.getId(), linea.id());
+        assertEquals(2, nacidos.size());
+        for (EquipoEntity e : nacidos) {
+            Long esperado = EquipoEntity.ROL_MOTOR.equals(e.getRolPar()) ? motorTipo.id() : bombaTipo.id();
+            assertEquals(esperado, e.getTipoEquipo().getId(), e.getNombre());
+        }
+        // A cada uno se le pregunta lo de su tipo, con el nombre de su parte.
+        EquipoEntity bombaNacida = nacidos.stream().filter(e -> EquipoEntity.ROL_BOMBA.equals(e.getRolPar())).findFirst().orElseThrow();
+        assertTrue(nombres(paraEquipo(linea, bombaNacida.getId())).contains("Impulsor de la bomba"));
+        assertFalse(nombres(paraEquipo(linea, bombaNacida.getId())).contains("Rodamientos del motor"));
+    }
+
+    @Test
+    void enUnParElTipoPorDefectoDebeTenerElRolDeSuParte() {
+        TipoEquipoResponse bombaTipo = tiposUseCase.crear(new TipoEquipoRequest("Bomba línea", List.of(), List.of(), "BOMBA",
+                null), usuario);
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> catalogAdminUseCase.actualizarConjunto(
+                linea.id(), new ItemCatalogoRequest("Conjunto Motor-Bomba", "ELECTROMECANICO", null, null, null, null, null,
+                        bombaTipo.id(), null), usuario));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        catalogAdminUseCase.actualizarConjunto(linea.id(), new ItemCatalogoRequest("Conjunto Motor-Bomba", "ELECTROMECANICO",
+                null, null, null, null, null, null, bombaTipo.id()), usuario);
+        // Ya es el de la bomba: no puede pasar a otro rol.
+        assertThrows(ResponseStatusException.class, () -> tiposUseCase.actualizar(bombaTipo.id(), new TipoEquipoRequest(
+                "Bomba línea", null, null, "MOTOR", null), usuario));
+        // Fuera del par no hay tipo de la bomba.
+        ItemCatalogoResponse suelto = catalogAdminUseCase.actualizarConjunto(motor.id(), new ItemCatalogoRequest("Motor",
+                "ELECTROMECANICO", null, null, null, null, null, null, bombaTipo.id()), usuario);
+        assertNull(suelto.tipoEquipoBombaId());
     }
 
     @Test

@@ -106,6 +106,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         }
         tipo.setNombre(nombre);
         tipo.setRol(rol(request.rol(), tipo.getRol()));
+        revisarRolPorDefecto(tipo);
         tipo.setVersion(tipo.getVersion() + 1);
         aplicarListas(tipo, request);
         int recalculados = proyectar(tipo);
@@ -538,8 +539,17 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         }
         equipoRepository.saveAll(equipos);
         if (Boolean.TRUE.equals(request.porDefecto())) {
-            conjuntos.stream().filter(c -> !Boolean.TRUE.equals(c.getEsPar())).forEach(c -> {
-                c.setTipoEquipo(tipo);
+            // En un par, el tipo por defecto del papel del tipo (motor o bomba); sin ese papel, el par no lo toma.
+            conjuntos.forEach(c -> {
+                if (!Boolean.TRUE.equals(c.getEsPar())) {
+                    c.setTipoEquipo(tipo);
+                } else if (EquipoEntity.ROL_MOTOR.equals(rol)) {
+                    c.setTipoEquipo(tipo);
+                } else if (EquipoEntity.ROL_BOMBA.equals(rol)) {
+                    c.setTipoEquipoBomba(tipo);
+                } else {
+                    return;
+                }
                 conjuntoRepository.save(c);
             });
         }
@@ -551,6 +561,25 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 + " y se lo puso a " + equipos.size() + " equipos");
         return new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse(false, nombre, resumen,
                 nombresEquipos, quedan, respuesta(tipo));
+    }
+
+    /**
+     * Un tipo que es el tipo por defecto del motor o de la bomba de un conjunto por par no puede cambiar a otro rol: el
+     * equipo que nazca en la primera visita tendría las piezas de la otra parte de la línea.
+     */
+    private void revisarRolPorDefecto(TipoEquipoEntity tipo) {
+        for (var c : conjuntoRepository.findByTipoEquipo_IdAndStatusTrue(tipo.getId())) {
+            if (Boolean.TRUE.equals(c.getEsPar()) && !EquipoEntity.ROL_MOTOR.equals(tipo.getRol())) {
+                throw error("«" + tipo.getNombre() + "» es el tipo del motor que nace en «" + c.getNombre()
+                        + "»: su rol debe seguir siendo Motor (cámbialo antes en el conjunto)");
+            }
+        }
+        for (var c : conjuntoRepository.findByTipoEquipoBomba_IdAndStatusTrue(tipo.getId())) {
+            if (!EquipoEntity.ROL_BOMBA.equals(tipo.getRol())) {
+                throw error("«" + tipo.getNombre() + "» es el tipo de la bomba que nace en «" + c.getNombre()
+                        + "»: su rol debe seguir siendo Bomba (cámbialo antes en el conjunto)");
+            }
+        }
     }
 
     private TipoEquipoEntity buscar(Long id) {

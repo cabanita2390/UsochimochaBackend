@@ -15,6 +15,16 @@ public interface ConjuntoRepository extends JpaRepository<ConjuntoEntity, Long> 
     /** Conjuntos activos cuyos equipos nacen de ese tipo (V74). */
     List<ConjuntoEntity> findByTipoEquipo_IdAndStatusTrue(Long tipoEquipoId);
 
+    List<ConjuntoEntity> findByTipoEquipoBomba_IdAndStatusTrue(Long tipoEquipoId);
+
+    /** Los conjuntos activos que tienen el tipo por defecto, para el motor (o fuera del par) o para la bomba. */
+    default List<ConjuntoEntity> conTipoPorDefecto(Long tipoEquipoId) {
+        List<ConjuntoEntity> todos = new java.util.ArrayList<>(findByTipoEquipo_IdAndStatusTrue(tipoEquipoId));
+        findByTipoEquipoBomba_IdAndStatusTrue(tipoEquipoId).stream()
+                .filter(c -> todos.stream().noneMatch(o -> o.getId().equals(c.getId()))).forEach(todos::add);
+        return todos;
+    }
+
     List<ConjuntoEntity> findByDisciplina_CodigoOrderByNombreAsc(String disciplinaCodigo);
 
     List<ConjuntoEntity> findAllByOrderByNombreAsc();

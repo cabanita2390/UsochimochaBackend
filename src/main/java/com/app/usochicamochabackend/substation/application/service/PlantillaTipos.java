@@ -126,7 +126,7 @@ public class PlantillaTipos {
         }
         List<EquipoEntity> equipos = equipoRepository.findByTipoEquipo_IdAndStatusTrue(tipo.getId());
         Set<Long> porDefecto = new HashSet<>();
-        conjuntoRepository.findByTipoEquipo_IdAndStatusTrue(tipo.getId()).forEach(c -> porDefecto.add(c.getId()));
+        conjuntoRepository.conTipoPorDefecto(tipo.getId()).forEach(c -> porDefecto.add(c.getId()));
         return conjuntosDe(tipo).stream()
                 .map(c -> new com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse.UsadoEn(
                         c.getId(), c.getNombre(), c.getDisciplina().getCodigo(),
@@ -139,7 +139,7 @@ public class PlantillaTipos {
         Set<ConjuntoEntity> conjuntos = new java.util.TreeSet<>(Comparator.comparing(ConjuntoEntity::getId));
         equipoRepository.findByTipoEquipo_IdAndStatusTrue(tipo.getId())
                 .forEach((EquipoEntity e) -> conjuntos.addAll(e.conjuntosVigentes()));
-        conjuntos.addAll(conjuntoRepository.findByTipoEquipo_IdAndStatusTrue(tipo.getId()));
+        conjuntos.addAll(conjuntoRepository.conTipoPorDefecto(tipo.getId()));
         conjuntos.removeIf(c -> !Boolean.TRUE.equals(c.getStatus()));
         return conjuntos;
     }

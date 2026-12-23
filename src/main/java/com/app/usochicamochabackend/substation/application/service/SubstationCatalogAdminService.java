@@ -18,6 +18,7 @@ import com.app.usochicamochabackend.substation.application.port.SubstationCatalo
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
@@ -430,13 +431,18 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 new java.util.ArrayList<>(conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id).stream()
                         .map(ConjuntoElementoEntity::getTipoEquipo).filter(java.util.Objects::nonNull).toList());
         tipos.add(conjunto.getTipoEquipo());
-        if (request.tipoEquipoId() != null) {
-            conjunto.setTipoEquipo(request.tipoEquipoId() == 0 ? null : tipoEquipoRepository.findById(request.tipoEquipoId())
-                    .filter(t -> Boolean.TRUE.equals(t.getStatus()))
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "El tipo de equipo " + request.tipoEquipoId() + " no existe o está quitado")));
-            tipos.add(conjunto.getTipoEquipo());
+        tipos.add(conjunto.getTipoEquipoBomba());
+        var tipoMotor = request.tipoEquipoId() != null ? tipoPorDefecto(request.tipoEquipoId()) : conjunto.getTipoEquipo();
+        var tipoBomba = request.tipoEquipoBombaId() != null ? tipoPorDefecto(request.tipoEquipoBombaId())
+                : conjunto.getTipoEquipoBomba();
+        if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
+            tipoBomba = null; // fuera del par no hay tipo de la bomba
         }
+        revisarTiposPorDefecto(conjunto, tipoMotor, tipoBomba);
+        conjunto.setTipoEquipo(tipoMotor);
+        conjunto.setTipoEquipoBomba(tipoBomba);
+        tipos.add(conjunto.getTipoEquipo());
+        tipos.add(conjunto.getTipoEquipoBomba());
         subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.saveAndFlush(conjunto);
         plantillaTipos.sincronizar(tipos);
@@ -807,5 +813,35 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
     private static void subirVersion(ConjuntoEntity conjunto) {
         conjunto.setVersion((conjunto.getVersion() == null ? 0 : conjunto.getVersion()) + 1);
+    }
+
+    /** El tipo pedido como tipo por defecto de un conjunto; 0 = ninguno. */
+    private com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity tipoPorDefecto(Long id) {
+        if (id == 0) {
+            return null;
+        }
+        return tipoEquipoRepository.findById(id).filter(t -> Boolean.TRUE.equals(t.getStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "El tipo de equipo " + id + " no existe o está quitado"));
+    }
+
+    /**
+     * V74: en un conjunto por par el tipo por defecto es el del motor (rol MOTOR) y el de la bomba va aparte (rol BOMBA),
+     * porque cada uno pone sus componentes en su parte de la línea. Fuera del par no hay tipo de la bomba.
+     */
+    private static void revisarTiposPorDefecto(ConjuntoEntity conjunto,
+            com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity motor,
+            com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity bomba) {
+        if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
+            return;
+        }
+        if (motor != null && !EquipoEntity.ROL_MOTOR.equals(motor.getRol())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "En un conjunto por par, el tipo del motor que nace "
+                    + "con la primera visita debe tener el rol Motor («" + motor.getNombre() + "» no lo tiene)");
+        }
+        if (bomba != null && !EquipoEntity.ROL_BOMBA.equals(bomba.getRol())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "En un conjunto por par, el tipo de la bomba que nace "
+                    + "con la primera visita debe tener el rol Bomba («" + bomba.getNombre() + "» no lo tiene)");
+        }
     }
 }

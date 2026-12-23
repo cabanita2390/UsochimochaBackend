@@ -270,6 +270,8 @@ public class CatalogoEquipos {
                     .nombre(nombre)
                     .subsistema(linea)
                     .rolPar(rol)
+                    // V74: el motor y la bomba nacen con el tipo por defecto de su papel en el conjunto.
+                    .tipoEquipo(conjunto.tipoPorDefecto(rol))
                     .origen(EquipoEntity.ORIGEN_PRIMERA_VISITA)
                     .disciplinas(disciplinas)
                     .build());
@@ -294,8 +296,7 @@ public class CatalogoEquipos {
                 .origen(EquipoEntity.ORIGEN_PRIMERA_VISITA)
                 .disciplinas(disciplinas)
                 // V74: nace del tipo por defecto del conjunto, cuyos componentes ya se ven ahí.
-                .tipoEquipo(conjunto.getTipoEquipo() != null && Boolean.TRUE.equals(conjunto.getTipoEquipo().getStatus())
-                        ? conjunto.getTipoEquipo() : null)
+                .tipoEquipo(conjunto.tipoPorDefecto(null))
                 .build());
         log.info("Equipo «{}» creado en {} con la primera visita que marcó su conjunto", nombre, estacion.getNombre());
         return creado;

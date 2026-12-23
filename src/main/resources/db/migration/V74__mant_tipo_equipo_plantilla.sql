@@ -13,6 +13,7 @@
 --   mant_conjunto_elemento          + tipo_equipo_id, tipo_componente_id: NULL = elemento propio del conjunto
 --   mant_lista_repuestos            + tipo_componente_id; disciplina_id opcional (la de un componente es de todas)
 --   mant_conjunto                   + tipo_equipo_id: el tipo de los equipos que nacen en la primera visita
+--                                   + tipo_equipo_bomba_id: en un par, el de la bomba (tipo_equipo_id es el del motor)
 --   mant_equipo_componente_quitado  excepciones: «este motor no tiene ventilador»
 --
 -- Nada cambia para los datos que ya existen: los tipos quedan sin casillas y los conjuntos con sus elementos.
@@ -83,6 +84,9 @@ CREATE INDEX idx_mant_conjunto_elemento_tipo ON mant_conjunto_elemento (tipo_equ
 
 -- Tipo de los equipos que nacen en la primera visita ------------------------------------------------------
 ALTER TABLE mant_conjunto ADD COLUMN tipo_equipo_id BIGINT REFERENCES mant_tipo_equipo(id);
+-- En un conjunto por par, tipo_equipo_id es el del motor y tipo_equipo_bomba_id el de la bomba de la línea que nace con
+-- la primera visita. Fuera del par queda NULL.
+ALTER TABLE mant_conjunto ADD COLUMN tipo_equipo_bomba_id BIGINT REFERENCES mant_tipo_equipo(id);
 
 -- Excepciones de un equipo -------------------------------------------------------------------------------
 CREATE TABLE mant_equipo_componente_quitado (
