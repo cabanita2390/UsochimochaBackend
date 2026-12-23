@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.substation.application.service;
 
+import com.app.usochicamochabackend.substation.application.dto.ElementoDeConjuntoResponse;
 import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.substation.application.dto.ElementoMarcadoRequest;
 import com.app.usochicamochabackend.substation.application.dto.ElementoOtroRequest;
@@ -178,7 +179,7 @@ class MarcasDeVisita {
             }
             ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
             if (estricto && conjuntoElementoRepository
-                    .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId()).isEmpty()) {
+                    .findAllByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId()).isEmpty()) {
                 throw new BadRequestException("\"" + elemento.getNombre() + "\" no es un elemento de \""
                         + conjunto.getNombre() + "\"");
             }
@@ -267,7 +268,7 @@ class MarcasDeVisita {
                     .collect(Collectors.toSet());
             ConjuntoEntity conjunto = suyas.get(0).conjunto();
             String noSePide = destinoQueNoSePide(conjunto, suyas);
-            catalogoElementos.elementosDe(conjunto.getId()).stream()
+            elementosQueSePiden(conjunto, suyas).stream()
                     .filter(e -> noSePide == null || !noSePide.equals(e.destino()))
                     // Lo que tiene su propio paso (la alineación láser) se registra con sus medidas, no con un estado.
                     .filter(e -> !Boolean.TRUE.equals(e.pasoPropio()))
@@ -282,6 +283,22 @@ class MarcasDeVisita {
             throw new BadRequestException("Falta el estado (Bueno, Regular o Malo) de: " + texto);
         }
         log.warn("Visita de {} sin el estado de todos los elementos: {}", disciplina.getCodigo(), texto);
+    }
+
+    /**
+     * Los elementos del conjunto que se le preguntan a los equipos de la marca (V74): los propios más los componentes
+     * del tipo de cada uno (en una línea, los del motor y los de la bomba), sin repetir. Sin equipos, los propios.
+     */
+    private List<ElementoDeConjuntoResponse> elementosQueSePiden(ConjuntoEntity conjunto, List<Marca> suyas) {
+        List<EquipoEntity> equipos = suyas.stream().map(Marca::equipo).filter(java.util.Objects::nonNull).distinct().toList();
+        if (equipos.isEmpty()) {
+            return catalogoElementos.elementosDe(conjunto.getId());
+        }
+        List<ElementoDeConjuntoResponse> delConjunto = catalogoElementos
+                .elementosPorConjunto(List.of(conjunto.getId()), true).getOrDefault(conjunto.getId(), List.of());
+        Map<Long, ElementoDeConjuntoResponse> union = new LinkedHashMap<>();
+        equipos.forEach(eq -> CatalogoElementos.paraEquipo(delConjunto, eq).forEach(e -> union.putIfAbsent(e.id(), e)));
+        return new ArrayList<>(union.values());
     }
 
     /**
@@ -330,7 +347,8 @@ class MarcasDeVisita {
     private List<EquipoEntity> equiposDeLaMarca(EstacionEntity estacion, ConjuntoEntity conjunto, ElementoEntity elemento,
             Long equipoId, Long subsistemaId, String parte, DisciplinaEntity disciplina, boolean estricto) {
         if (conjunto != null && Boolean.TRUE.equals(conjunto.getEsPar()) && (subsistemaId != null || !estricto)) {
-            String destino = conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+            // Las filas de un tipo (V74) llevan el destino del rol del tipo; la del elemento propio, el suyo.
+            String destino = conjuntoElementoRepository.paraEquipo(conjunto.getId(), elemento.getId(), null)
                     .map(ConjuntoElementoEntity::getDestino).orElse(null);
             if (esDeLosDos(destino)) {
                 destino = destinoPedido(parte);
@@ -393,7 +411,7 @@ class MarcasDeVisita {
     }
 
     private boolean tienePasoPropio(Marca m) {
-        return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(m.conjunto().getId(), m.elemento().getId())
+        return conjuntoElementoRepository.paraEquipo(m.conjunto().getId(), m.elemento().getId(), m.equipo())
                 .map(ce -> Boolean.TRUE.equals(ce.getPasoPropio())).orElse(false);
     }
 
@@ -414,11 +432,11 @@ class MarcasDeVisita {
             log.warn("Medidas de {} ignoradas: quedó sin conjunto", elemento.getNombre());
             return List.of();
         }
+        // Las de cualquier fila del elemento en el conjunto: la propia o la del tipo de equipo (V74).
         Map<Long, MedidaEntity> suyas = conjuntoElementoRepository
-                .findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
-                .map(ce -> catalogoMedidas.delConjuntoElemento(ce.getId()))
-                .orElse(List.of()).stream()
-                .collect(Collectors.toMap(MedidaEntity::getId, Function.identity()));
+                .findAllByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId()).stream()
+                .flatMap(ce -> catalogoMedidas.delConjuntoElemento(ce.getId()).stream())
+                .collect(Collectors.toMap(MedidaEntity::getId, Function.identity(), (a, b) -> a));
         Map<Long, Medido> medidas = new LinkedHashMap<>();
         for (MedidaValorRequest p : pedidas) {
             if (p == null) {

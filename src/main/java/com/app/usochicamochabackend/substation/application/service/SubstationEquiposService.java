@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,6 +38,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
 
     private final EquipoRepository equipoRepository;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository subsistemaRepository;
+    private final PlantillaTipos plantillaTipos;
     private final com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository tipoEquipoRepository;
     private final EstacionRepository estacionRepository;
     private final ConjuntoRepository conjuntoRepository;
@@ -66,7 +68,8 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
     public EquipoResponse crearEquipo(EquipoRequest request, UserPrincipal usuario) {
         EquipoEntity equipo = EquipoEntity.builder().origen(EquipoEntity.ORIGEN_ADMIN).build();
         aplicar(equipo, request);
-        EquipoEntity guardado = equipoRepository.save(equipo);
+        EquipoEntity guardado = equipoRepository.saveAndFlush(equipo);
+        plantillaTipos.sincronizar(java.util.Arrays.asList(guardado.getTipoEquipo()));
         saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el equipo " + guardado.getNombre()
                 + " en la estación " + guardado.getEstacion().getNombre());
         return respuesta(guardado);
@@ -76,9 +79,12 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
     @Transactional
     public EquipoResponse actualizarEquipo(Long id, EquipoRequest request, UserPrincipal usuario) {
         EquipoEntity equipo = buscar(id);
+        TipoEquipoEntity tipoAntes = equipo.getTipoEquipo();
         aplicar(equipo, request);
         equipo.setActualizadoEn(calendario.ahora());
-        EquipoEntity guardado = equipoRepository.save(equipo);
+        EquipoEntity guardado = equipoRepository.saveAndFlush(equipo);
+        // V74: sus componentes van a sus conjuntos de ahora; el tipo anterior se recoge de donde ya no tiene equipos.
+        plantillaTipos.sincronizar(java.util.Arrays.asList(tipoAntes, guardado.getTipoEquipo()));
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el equipo " + guardado.getNombre()
                 + " en la estación " + guardado.getEstacion().getNombre());
         return respuesta(guardado);
@@ -104,7 +110,8 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         }
         equipo.setStatus(activo);
         equipo.setActualizadoEn(calendario.ahora());
-        EquipoEntity guardado = equipoRepository.save(equipo);
+        EquipoEntity guardado = equipoRepository.saveAndFlush(equipo);
+        plantillaTipos.sincronizar(java.util.Arrays.asList(guardado.getTipoEquipo()));
         saveActionUseCase.save("El usuario " + usuario.username() + (activo ? " ha reactivado" : " ha dado de baja")
                 + " el equipo " + guardado.getNombre() + " en la estación " + guardado.getEstacion().getNombre());
         return respuesta(guardado);
@@ -209,6 +216,32 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         return subsistemaRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Subsistema no encontrado: " + id));
     }
 
+    /**
+     * Un tipo con rol (Motor, Bomba, Válvula) solo va en un equipo de ese lugar: un motor con el tipo de una bomba
+     * tendría en su F18 el impulsor y el celular no le mostraría sus piezas (prueba del tipo al límite 2026-12-23, B).
+     * Solo se revisa cuando cambia el tipo o el lugar, para no trabar la edición de lo que ya estaba así.
+     */
+    private static void validarRolDelTipo(EquipoEntity equipo, String rolAntes, Long tipoAntesId, String nombre) {
+        TipoEquipoEntity tipo = equipo.getTipoEquipo();
+        if (tipo == null || tipo.getRol() == null || equipo.getRolPar() == null || tipo.getRol().equals(equipo.getRolPar())) {
+            return;
+        }
+        boolean cambio = !java.util.Objects.equals(tipoAntesId, tipo.getId()) || !java.util.Objects.equals(rolAntes, equipo.getRolPar());
+        if (cambio) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + tipo.getNombre() + "» es un tipo de "
+                    + lugar(tipo.getRol()) + " y «" + nombre + "» es " + lugar(equipo.getRolPar())
+                    + " en su línea: elige un tipo de " + lugar(equipo.getRolPar()) + " o uno sin rol.");
+        }
+    }
+
+    private static String lugar(String rol) {
+        return switch (rol) {
+            case EquipoEntity.ROL_MOTOR -> "motor";
+            case EquipoEntity.ROL_BOMBA -> "bomba";
+            default -> "válvula";
+        };
+    }
+
     private void aplicar(EquipoEntity equipo, EquipoRequest request) {
         EstacionEntity estacion = estacionRepository.findById(request.estacionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Estación no encontrada: " + request.estacionId()));
@@ -252,6 +285,14 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                         ? "Para ser válvula de una línea, «" + nombre + "» necesita su línea (subsistema)"
                         : "Para ser " + rolPar.toLowerCase() + " de un par, «" + nombre + "» necesita su línea (subsistema)");
             }
+            // En un conjunto por par solo van el motor y la bomba de la línea: el celular no muestra ahí una válvula
+            // (decisión 2026-12-23). Las válvulas de una línea van en un conjunto de válvulas.
+            if (EquipoEntity.ROL_VALVULA.equals(rolPar)) {
+                conjuntos.stream().filter(c -> Boolean.TRUE.equals(c.getEsPar())).findFirst().ifPresent(c -> {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + c.getNombre() + "» es por par (motor y "
+                            + "bomba): una válvula no va ahí. Ponla en un conjunto de válvulas, con su línea.");
+                });
+            }
             // Un motor y una bomba por línea; válvulas, las que haya (V68).
             if (!EquipoEntity.ROL_VALVULA.equals(rolPar) && (equipo.getStatus() == null || equipo.getStatus())) {
                 SubsistemaEntity linea = subsistema;
@@ -280,6 +321,8 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         equipo.getConjuntos().clear();
         equipo.getConjuntos().addAll(conjuntos);
         equipo.setSubsistema(subsistema);
+        String rolAntes = equipo.getRolPar();
+        Long tipoAntesId = equipo.getTipoEquipo() == null ? null : equipo.getTipoEquipo().getId();
         equipo.setRolPar(rolPar);
         if (request.tipoEquipoId() != null) {
             equipo.setTipoEquipo(request.tipoEquipoId() == 0 ? null : tipoEquipoRepository.findById(request.tipoEquipoId())
@@ -288,8 +331,26 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "El tipo de equipo " + request.tipoEquipoId() + " no existe o está quitado")));
         }
+        validarRolDelTipo(equipo, rolAntes, tipoAntesId, nombre);
         if (request.ubicacionManual() != null) {
             equipo.setUbicacionManual(SubstationService.textoCorto(request.ubicacionManual(), 200));
+        }
+        // V74: excepciones de la plantilla. Solo valen componentes de su tipo; al cambiar de tipo se olvidan.
+        TipoEquipoEntity tipoFinal = equipo.getTipoEquipo();
+        Set<Long> delTipo = tipoFinal == null ? Set.of() : tipoFinal.getComponentes().stream()
+                .map(com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoComponenteEntity::getId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (request.componentesQuitados() != null) {
+            for (Long id : request.componentesQuitados()) {
+                if (id != null && !delTipo.contains(id)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "El componente " + id + " no es del tipo de «" + nombre + "»");
+                }
+            }
+            equipo.getComponentesQuitados().clear();
+            request.componentesQuitados().stream().filter(java.util.Objects::nonNull).forEach(equipo.getComponentesQuitados()::add);
+        } else {
+            equipo.getComponentesQuitados().retainAll(delTipo);
         }
         equipo.setNombre(nombre);
         equipo.getDisciplinas().clear();

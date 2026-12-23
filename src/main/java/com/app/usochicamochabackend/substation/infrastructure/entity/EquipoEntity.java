@@ -1,6 +1,8 @@
 package com.app.usochicamochabackend.substation.infrastructure.entity;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -75,6 +77,18 @@ public class EquipoEntity {
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private Set<ConjuntoEntity> conjuntos = new HashSet<>();
+
+    /**
+     * Componentes de su tipo que este equipo no tiene (V74, excepciones): «este motor no tiene ventilador». Ids de
+     * mant_tipo_equipo_componente; vacío = tiene todo lo de su tipo.
+     */
+    @ElementCollection
+    @CollectionTable(name = "mant_equipo_componente_quitado", joinColumns = @JoinColumn(name = "equipo_id"))
+    @Column(name = "componente_id")
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private Set<Long> componentesQuitados = new HashSet<>();
 
     /** Línea de bombeo a la que pertenece (V59, D12); null si no es de una línea (transformador, gabinete). */
     @ManyToOne

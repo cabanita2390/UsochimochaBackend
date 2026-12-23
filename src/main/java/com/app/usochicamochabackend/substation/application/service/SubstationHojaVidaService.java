@@ -236,8 +236,10 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         List<EjecucionElementoEntity> marcas = datos.marcas().getOrDefault(equipo.getId(), List.of());
         List<EjecucionRepuestoEntity> repuestos = datos.repuestos().getOrDefault(equipo.getId(), List.of());
         Map<Long, String> nombres = new LinkedHashMap<>();
-        conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> elementosPorConjunto
-                .computeIfAbsent(c.getId(), catalogoElementos::elementosDe)
+        // Con los componentes de su tipo (V74): el caché guarda todo el conjunto y aquí se toma lo de este equipo.
+        conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> CatalogoElementos.paraEquipo(elementosPorConjunto
+                        .computeIfAbsent(c.getId(), id -> catalogoElementos.elementosPorConjunto(List.of(id), true)
+                                .getOrDefault(id, List.of())), equipo)
                 .forEach((ElementoDeConjuntoResponse el) -> nombres.putIfAbsent(el.id(), el.nombre())));
         Stream.concat(marcas.stream().map(EjecucionElementoEntity::getElemento),
                         repuestos.stream().map(EjecucionRepuestoEntity::getElemento))

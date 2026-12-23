@@ -30,22 +30,39 @@ public record ItemCatalogoRequest(
 
         @Schema(description = "Solo conjuntos: por par motor-bomba (V61): se marca la línea y cada elemento va al motor, a la "
                 + "bomba o a los dos. Implica varios equipos por instalación. null = no se cambia")
-        Boolean esPar
+        Boolean esPar,
+        @Schema(description = "Solo conjuntos (V74): tipo de equipo de los equipos que nacen con la primera visita; sus "
+                + "componentes se ven en el conjunto. En un conjunto por par es el del motor (rol MOTOR). "
+                + "null = no se cambia; 0 = ninguno", example = "2")
+        Long tipoEquipoId,
+        @Schema(description = "Solo conjuntos por par (V74): tipo de la bomba que nace con la primera visita (rol BOMBA). "
+                + "null = no se cambia; 0 = ninguno", example = "3")
+        Long tipoEquipoBombaId
 ) {
+    /** Sin tipo por defecto de la bomba: no se cambia. */
+    public ItemCatalogoRequest(String nombre, String disciplina, String icono, Boolean variosEquipos, Boolean llevaHoras,
+            Integer version, Boolean esPar, Long tipoEquipoId) {
+        this(nombre, disciplina, icono, variosEquipos, llevaHoras, version, esPar, tipoEquipoId, null);
+    }
+    /** Sin tipo por defecto (clientes anteriores a V74): no se cambia. */
+    public ItemCatalogoRequest(String nombre, String disciplina, String icono, Boolean variosEquipos, Boolean llevaHoras,
+            Integer version, Boolean esPar) {
+        this(nombre, disciplina, icono, variosEquipos, llevaHoras, version, esPar, null, null);
+    }
     /** Sin par motor-bomba (clientes anteriores a V61): no se cambia. */
     public ItemCatalogoRequest(String nombre, String disciplina, String icono, Boolean variosEquipos, Boolean llevaHoras,
             Integer version) {
-        this(nombre, disciplina, icono, variosEquipos, llevaHoras, version, null);
+        this(nombre, disciplina, icono, variosEquipos, llevaHoras, version, null, null, null);
     }
 
     /** Sin versión (clientes anteriores a la página por conjunto): no se revisa. */
     public ItemCatalogoRequest(String nombre, String disciplina, String icono, Boolean variosEquipos, Boolean llevaHoras) {
-        this(nombre, disciplina, icono, variosEquipos, llevaHoras, null, null);
+        this(nombre, disciplina, icono, variosEquipos, llevaHoras, null, null, null, null);
     }
 
     /** Sin datos de equipos (clientes anteriores a la hoja de vida): no los cambia. */
     public ItemCatalogoRequest(String nombre, String disciplina, String icono) {
-        this(nombre, disciplina, icono, null, null, null, null);
+        this(nombre, disciplina, icono, null, null, null, null, null, null);
     }
 
     /**

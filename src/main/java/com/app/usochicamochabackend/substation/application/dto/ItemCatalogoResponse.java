@@ -23,8 +23,21 @@ public record ItemCatalogoResponse(
         @Schema(description = "Solo conjuntos: versión actual (se manda de vuelta al guardar para detectar cambios de otra persona); null en elementos",
                 example = "3")
         Integer version,
-        @Schema(description = "Solo conjuntos: por par motor-bomba (V61); null en elementos") Boolean esPar
+        @Schema(description = "Solo conjuntos: por par motor-bomba (V61); null en elementos") Boolean esPar,
+        @Schema(description = "Solo conjuntos (V74): tipo de los equipos que nacen con la primera visita; null = ninguno")
+        Long tipoEquipoId,
+        String tipoEquipoNombre,
+        @Schema(description = "Solo conjuntos por par (V74): tipo de la bomba que nace con la primera visita (tipoEquipoId "
+                + "es entonces el del motor); null = ninguno")
+        Long tipoEquipoBombaId,
+        String tipoEquipoBombaNombre
 ) {
+    /** Sin tipo por defecto (anterior a V74). */
+    public ItemCatalogoResponse(Long id, String nombre, String disciplina, Boolean activa, Boolean enUso, String icono,
+            List<ElementoDeConjuntoResponse> elementos, Boolean variosEquipos, Boolean llevaHoras, Integer version,
+            Boolean esPar) {
+        this(id, nombre, disciplina, activa, enUso, icono, elementos, variosEquipos, llevaHoras, version, esPar, null, null, null, null);
+    }
     /** Sin equipos (clientes anteriores a la hoja de vida). */
     public ItemCatalogoResponse(Long id, String nombre, String disciplina, Boolean activa, Boolean enUso, String icono,
             List<ElementoDeConjuntoResponse> elementos) {
@@ -34,7 +47,11 @@ public record ItemCatalogoResponse(
     public static ItemCatalogoResponse fromEntity(ConjuntoEntity c, Boolean enUso, List<ElementoDeConjuntoResponse> elementos) {
         return new ItemCatalogoResponse(c.getId(), c.getNombre(), c.getDisciplina().getCodigo(), c.getStatus(), enUso,
                 c.getIcono(), elementos, c.getVariosEquipos(), c.getLlevaHoras(), c.getVersion(),
-                Boolean.TRUE.equals(c.getEsPar()));
+                Boolean.TRUE.equals(c.getEsPar()),
+                c.getTipoEquipo() != null ? c.getTipoEquipo().getId() : null,
+                c.getTipoEquipo() != null ? c.getTipoEquipo().getNombre() : null,
+                c.getTipoEquipoBomba() != null ? c.getTipoEquipoBomba().getId() : null,
+                c.getTipoEquipoBomba() != null ? c.getTipoEquipoBomba().getNombre() : null);
     }
 
     public static ItemCatalogoResponse fromEntity(ElementoEntity e, Boolean enUso) {

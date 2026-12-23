@@ -157,8 +157,14 @@ public class SubstationListasRepuestosService implements SubstationListasRepuest
         return limpio.length() > LARGO_NOMBRE ? limpio.substring(0, LARGO_NOMBRE) : limpio;
     }
 
+    /** Las listas de un componente de tipo (V74) se editan en el tipo, no en la pestaña Repuestos. */
     private ListaRepuestosEntity buscar(Long id) {
-        return listaRepuestosRepository.findById(id)
+        ListaRepuestosEntity lista = listaRepuestosRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lista de repuestos no encontrada: " + id));
+        if (lista.esDeComponente()) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "«" + lista.getNombre() + "» es de un componente de tipo de equipo: se edita en el tipo");
+        }
+        return lista;
     }
 }

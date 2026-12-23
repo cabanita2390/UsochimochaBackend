@@ -7,6 +7,7 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEle
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ElementoRepository;
 import lombok.RequiredArgsConstructor;
@@ -30,14 +31,27 @@ public class CatalogoElementos {
     private final CatalogoRepuestos catalogoRepuestos;
     private final CatalogoMedidas catalogoMedidas;
 
-    /** Elementos vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos y medidas. */
+    /**
+     * Elementos propios vigentes de cada conjunto (en el conjunto y activos), en su orden, con sus repuestos y medidas.
+     * Sin los de los tipos de equipo (V74): es lo que ven Configuración y los celulares anteriores a la plantilla.
+     */
     public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds) {
+        return elementosPorConjunto(conjuntoIds, false);
+    }
+
+    /**
+     * Como {@link #elementosPorConjunto(Collection)}; con {@code conTipos} también las filas de los componentes de los
+     * tipos de equipo (V74), cada una con su tipoEquipoId: el celular nuevo muestra a cada equipo las propias más las
+     * de su tipo ({@link #paraEquipo}).
+     */
+    public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds, boolean conTipos) {
         if (conjuntoIds.isEmpty()) {
             return Map.of();
         }
         List<ConjuntoElementoEntity> vigentes = conjuntoElementoRepository.findByConjunto_IdInOrderByOrdenAscIdAsc(conjuntoIds)
                 .stream()
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
+                .filter(ce -> conTipos || ce.esPropio())
                 .toList();
         List<Long> ids = vigentes.stream().map(ConjuntoElementoEntity::getId).toList();
         Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(vigentes);
@@ -53,6 +67,30 @@ public class CatalogoElementos {
 
     public List<ElementoDeConjuntoResponse> elementosDe(Long conjuntoId) {
         return elementosPorConjunto(List.of(conjuntoId)).getOrDefault(conjuntoId, List.of());
+    }
+
+    /**
+     * Lo que se le pregunta a un equipo en ese conjunto (V74): los elementos propios del conjunto más los componentes
+     * de su tipo, sin los que el equipo no tiene; si un elemento está en los dos, vale el del tipo. Sin equipo, o
+     * equipo sin tipo, los propios (lo de siempre).
+     */
+    public List<ElementoDeConjuntoResponse> paraEquipo(Long conjuntoId, EquipoEntity equipo) {
+        return paraEquipo(elementosPorConjunto(List.of(conjuntoId), true).getOrDefault(conjuntoId, List.of()), equipo);
+    }
+
+    /** {@link #paraEquipo(Long, EquipoEntity)} sobre los elementos ya leídos de un conjunto (con los de los tipos). */
+    public static List<ElementoDeConjuntoResponse> paraEquipo(List<ElementoDeConjuntoResponse> delConjunto, EquipoEntity equipo) {
+        Long tipoId = equipo != null && equipo.getTipoEquipo() != null ? equipo.getTipoEquipo().getId() : null;
+        java.util.Set<Long> quitados = equipo != null ? equipo.getComponentesQuitados() : java.util.Set.of();
+        java.util.Set<Long> delTipo = delConjunto.stream()
+                .filter(e -> tipoId != null && tipoId.equals(e.tipoEquipoId()) && !quitados.contains(e.tipoComponenteId()))
+                .map(ElementoDeConjuntoResponse::id)
+                .collect(java.util.stream.Collectors.toSet());
+        return delConjunto.stream()
+                .filter(e -> e.tipoEquipoId() == null
+                        ? !delTipo.contains(e.id())
+                        : tipoId != null && tipoId.equals(e.tipoEquipoId()) && !quitados.contains(e.tipoComponenteId()))
+                .toList();
     }
 
     /**
@@ -78,7 +116,7 @@ public class CatalogoElementos {
      * la lista. Con {@code provisional} queda marcado para que el administrador lo revise.
      */
     public ConjuntoElementoEntity agregarAConjunto(ConjuntoEntity conjunto, ElementoEntity elemento, boolean provisional) {
-        var existente = conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId());
+        var existente = conjuntoElementoRepository.propio(conjunto.getId(), elemento.getId());
         if (existente.isPresent()) {
             ConjuntoElementoEntity ce = existente.get();
             if (!ce.getStatus()) {

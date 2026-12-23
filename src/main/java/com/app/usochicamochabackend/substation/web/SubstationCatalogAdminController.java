@@ -121,11 +121,14 @@ public class SubstationCatalogAdminController {
     @GetMapping("/conjuntos")
     @Operation(summary = "Listar conjuntos",
             description = "\"Tipo de conjunto intervenido\" del formulario eléctrico. Por defecto solo activos (lo que usa "
-                    + "el móvil); incluirInactivas=true para Configuración. Sin disciplina: todas las disciplinas.")
+                    + "el móvil); incluirInactivas=true para Configuración. Sin disciplina: todas las disciplinas. "
+                    + "conTipos=true (V74) agrega los elementos que vienen de los tipos de equipo, cada uno con su "
+                    + "tipoEquipoId: el celular muestra a cada equipo los propios del conjunto más los de su tipo.")
     public ResponseEntity<List<ItemCatalogoResponse>> listarConjuntos(
             @RequestParam(required = false) String disciplina,
-            @RequestParam(defaultValue = "false") boolean incluirInactivas) {
-        return ResponseEntity.ok(catalogAdminUseCase.listarConjuntos(disciplina, incluirInactivas));
+            @RequestParam(defaultValue = "false") boolean incluirInactivas,
+            @RequestParam(defaultValue = "false") boolean conTipos) {
+        return ResponseEntity.ok(catalogAdminUseCase.listarConjuntos(disciplina, incluirInactivas, conTipos));
     }
 
     @PostMapping("/conjuntos")

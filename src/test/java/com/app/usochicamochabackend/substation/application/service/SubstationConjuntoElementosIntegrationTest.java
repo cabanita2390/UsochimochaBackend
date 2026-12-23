@@ -163,9 +163,9 @@ class SubstationConjuntoElementosIntegrationTest {
         assertEquals(medidor.getId(), r.elementos().get(0).id());
         // Fusibles se quitó del Transformador, pero sigue en la Subestación y no se borra.
         ConjuntoElementoEntity quitado = conjuntoElementoRepository
-                .findByConjunto_IdAndElemento_Id(transformador.getId(), fusibles.getId()).orElseThrow();
+                .propio(transformador.getId(), fusibles.getId()).orElseThrow();
         assertFalse(quitado.getStatus());
-        assertTrue(conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(subestacion.getId(), fusibles.getId())
+        assertTrue(conjuntoElementoRepository.propio(subestacion.getId(), fusibles.getId())
                 .orElseThrow().getStatus());
     }
 
@@ -209,7 +209,7 @@ class SubstationConjuntoElementosIntegrationTest {
         assertEquals(1, borneras.size(), "El mismo texto no crea dos elementos");
         assertTrue(borneras.get(0).getProvisional());
         ConjuntoElementoEntity ce = conjuntoElementoRepository
-                .findByConjunto_IdAndElemento_Id(transformador.getId(), borneras.get(0).getId()).orElseThrow();
+                .propio(transformador.getId(), borneras.get(0).getId()).orElseThrow();
         assertTrue(ce.getProvisional(), "Queda para revisión en Configuración");
     }
 

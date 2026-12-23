@@ -28,7 +28,10 @@ public interface RepuestoRepository extends JpaRepository<RepuestoEntity, Long> 
             WHERE r.status = true AND r.provisional = true
               AND (ce IS NULL OR (ce.status = true AND c.status = true))
               AND (l IS NULL OR l.status = true)
-              AND (:disciplina IS NULL OR dc.codigo = :disciplina OR dl.codigo = :disciplina)
+              AND (:disciplina IS NULL OR dc.codigo = :disciplina OR dl.codigo = :disciplina
+                   OR (l IS NOT NULL AND l.disciplina IS NULL AND EXISTS (
+                        SELECT 1 FROM TipoEquipoComponenteEntity tc JOIN tc.disciplinas td
+                        WHERE tc = l.tipoComponente AND td.codigo = :disciplina)))
             ORDER BY r.id""")
     List<RepuestoEntity> provisionales(@Param("disciplina") String disciplina);
 }

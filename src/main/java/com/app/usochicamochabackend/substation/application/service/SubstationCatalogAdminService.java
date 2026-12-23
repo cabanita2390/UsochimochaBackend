@@ -18,6 +18,7 @@ import com.app.usochicamochabackend.substation.application.port.SubstationCatalo
 import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
@@ -59,6 +60,8 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final EjecucionRepository ejecucionRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final ElementoRepository elementoRepository;
+    private final PlantillaTipos plantillaTipos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository tipoEquipoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
     private final CatalogoRepuestos catalogoRepuestos;
@@ -322,6 +325,12 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     @Override
     @Transactional(readOnly = true)
     public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas) {
+        return listarConjuntos(disciplina, incluirInactivas, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas, boolean conTipos) {
         List<ConjuntoEntity> conjuntos;
         if (incluirInactivas) {
             conjuntos = disciplina == null
@@ -333,7 +342,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                     : conjuntoRepository.findByDisciplina_CodigoAndStatusTrueOrderByNombreAsc(disciplina);
         }
         Map<Long, List<ElementoDeConjuntoResponse>> elementos =
-                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList());
+                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList(), conTipos);
         return conjuntos.stream()
                 .map(c -> ItemCatalogoResponse.fromEntity(c, conjuntoRepository.enUso(c.getId()),
                         elementos.getOrDefault(c.getId(), List.of())))
@@ -417,8 +426,26 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 conjunto.setVariosEquipos(true);
             }
         }
+        // V74: los tipos que ya se ven aquí (el par cambia nombres y destinos) y el tipo por defecto, antes y después.
+        java.util.List<com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity> tipos =
+                new java.util.ArrayList<>(conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id).stream()
+                        .map(ConjuntoElementoEntity::getTipoEquipo).filter(java.util.Objects::nonNull).toList());
+        tipos.add(conjunto.getTipoEquipo());
+        tipos.add(conjunto.getTipoEquipoBomba());
+        var tipoMotor = request.tipoEquipoId() != null ? tipoPorDefecto(request.tipoEquipoId()) : conjunto.getTipoEquipo();
+        var tipoBomba = request.tipoEquipoBombaId() != null ? tipoPorDefecto(request.tipoEquipoBombaId())
+                : conjunto.getTipoEquipoBomba();
+        if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
+            tipoBomba = null; // fuera del par no hay tipo de la bomba
+        }
+        revisarTiposPorDefecto(conjunto, tipoMotor, tipoBomba);
+        conjunto.setTipoEquipo(tipoMotor);
+        conjunto.setTipoEquipoBomba(tipoBomba);
+        tipos.add(conjunto.getTipoEquipo());
+        tipos.add(conjunto.getTipoEquipoBomba());
         subirVersion(conjunto);
-        ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
+        ConjuntoEntity guardado = conjuntoRepository.saveAndFlush(conjunto);
+        plantillaTipos.sincronizar(tipos);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");
@@ -446,7 +473,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
         verificarVersion(conjunto, request.version());
         DisciplinaEntity disciplina = conjunto.getDisciplina();
-        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id);
+        // Solo los propios: los que vienen de un tipo de equipo (V74) se editan en el tipo y no se tocan aquí.
+        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id)
+                .stream().filter(ConjuntoElementoEntity::esPropio).toList();
         subirVersion(conjunto);
         conjuntoRepository.save(conjunto);
 
@@ -509,7 +538,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             }
             if (item.listaRepuestosId() != null) {
                 ce.setListaRepuestos(item.listaRepuestosId() == 0 ? null : listaRepuestosRepository.findById(item.listaRepuestosId())
-                        .filter(l -> l.getDisciplina().getId().equals(disciplina.getId()))
+                        .filter(l -> l.getDisciplina() != null && l.getDisciplina().getId().equals(disciplina.getId()))
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + elemento.getNombre()
                                 + "»: la lista de repuestos " + item.listaRepuestosId() + " no es de " + disciplina.getCodigo())));
             }
@@ -784,5 +813,35 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
 
     private static void subirVersion(ConjuntoEntity conjunto) {
         conjunto.setVersion((conjunto.getVersion() == null ? 0 : conjunto.getVersion()) + 1);
+    }
+
+    /** El tipo pedido como tipo por defecto de un conjunto; 0 = ninguno. */
+    private com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity tipoPorDefecto(Long id) {
+        if (id == 0) {
+            return null;
+        }
+        return tipoEquipoRepository.findById(id).filter(t -> Boolean.TRUE.equals(t.getStatus()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "El tipo de equipo " + id + " no existe o está quitado"));
+    }
+
+    /**
+     * V74: en un conjunto por par el tipo por defecto es el del motor (rol MOTOR) y el de la bomba va aparte (rol BOMBA),
+     * porque cada uno pone sus componentes en su parte de la línea. Fuera del par no hay tipo de la bomba.
+     */
+    private static void revisarTiposPorDefecto(ConjuntoEntity conjunto,
+            com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity motor,
+            com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity bomba) {
+        if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
+            return;
+        }
+        if (motor != null && !EquipoEntity.ROL_MOTOR.equals(motor.getRol())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "En un conjunto por par, el tipo del motor que nace "
+                    + "con la primera visita debe tener el rol Motor («" + motor.getNombre() + "» no lo tiene)");
+        }
+        if (bomba != null && !EquipoEntity.ROL_BOMBA.equals(bomba.getRol())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "En un conjunto por par, el tipo de la bomba que nace "
+                    + "con la primera visita debe tener el rol Bomba («" + bomba.getNombre() + "» no lo tiene)");
+        }
     }
 }

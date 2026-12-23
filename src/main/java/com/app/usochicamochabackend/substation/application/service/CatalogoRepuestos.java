@@ -56,7 +56,7 @@ public class CatalogoRepuestos {
             return new Vida(r.getRepuesto().getVidaUtilMeses(), r.getRepuesto().getVidaUtilHoras());
         }
         if (Boolean.TRUE.equals(r.getElementoCompleto()) && r.getConjunto() != null && r.getElemento() != null) {
-            return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(r.getConjunto().getId(), r.getElemento().getId())
+            return conjuntoElementoRepository.paraEquipo(r.getConjunto().getId(), r.getElemento().getId(), r.getEquipo())
                     .map(ce -> new Vida(ce.getVidaUtilMeses(), ce.getVidaUtilHoras()))
                     .orElse(Vida.NINGUNA);
         }
@@ -77,8 +77,12 @@ public class CatalogoRepuestos {
         ce.setVidaUtilHoras(horas);
         conjuntoElementoRepository.save(ce);
         Vida vida = new Vida(meses, horas);
+        // Solo los de los equipos que leen esta fila (V74): «Rodamientos» del Motor 50 HP no mueve los del de 150 HP.
         List<EjecucionRepuestoEntity> completos = ejecucionRepuestoRepository
-                .completosDe(ce.getConjunto().getId(), ce.getElemento().getId());
+                .completosDe(ce.getConjunto().getId(), ce.getElemento().getId()).stream()
+                .filter(r -> conjuntoElementoRepository.paraEquipo(ce.getConjunto().getId(), ce.getElemento().getId(), r.getEquipo())
+                        .map(x -> x.getId().equals(ce.getId())).orElse(false))
+                .toList();
         for (EjecucionRepuestoEntity r : completos) {
             r.setProximoCambioFecha(proximoCambioFecha(vida, r.getEjecucion().getFecha()));
             r.setProximoCambioHoras(proximoCambioHoras(vida, catalogoEquipos.horasEnLaVisita(r.getEjecucion(), r.getEquipo())));

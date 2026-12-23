@@ -2,8 +2,6 @@ package com.app.usochicamochabackend.substation.web;
 
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.substation.application.dto.CambioEstadoRequest;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase;
@@ -62,14 +60,26 @@ public class SubstationTiposEquipoController {
         return ResponseEntity.ok(tiposUseCase.cambiarEstado(id, request.activa(), usuario(authentication)));
     }
 
-    @PostMapping("/{id}/repuestos")
-    @Operation(summary = "Crear un repuesto desde un componente del tipo",
-            description = "Lo agrega al elemento del conjunto (o a su lista compartida) sin tocar los demás, y sale en el "
-                    + "paso «Repuestos» del móvil cuando baje el catálogo. Uno quitado o «Por revisar» con la misma "
-                    + "referencia se reutiliza. 409 si ya es repuesto de ese elemento; 400 si la disciplina no usa repuestos.")
-    public ResponseEntity<RepuestoResponse> crearRepuesto(@PathVariable Long id,
-            @RequestBody @Valid RepuestoDesdeTipoRequest request, Authentication authentication) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(tiposUseCase.crearRepuesto(id, request, usuario(authentication)));
+    @PostMapping("/{id}/duplicar")
+    @Operation(summary = "Duplicar tipo de equipo",
+            description = "Crea «<nombre> (copia)» con los mismos componentes, repuestos confirmados, medidas, preventivo y "
+                    + "rol; sin equipos.")
+    public ResponseEntity<TipoEquipoResponse> duplicar(@PathVariable Long id, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(tiposUseCase.duplicar(id, usuario(authentication)));
+    }
+
+    @PostMapping("/desde-conjunto")
+    @Operation(summary = "Pasar a tipo (asistente)",
+            description = "V74: crea un tipo de equipo con los elementos propios de esos conjuntos (con sus repuestos y "
+                    + "medidas; un mismo nombre en dos disciplinas es un componente con las dos casillas) y se lo pone a "
+                    + "sus equipos. Los elementos se quedan también en el conjunto para los celulares con la app anterior. "
+                    + "Con simular=true solo responde lo que haría. 409 si ya hay un tipo con ese nombre.")
+    public ResponseEntity<com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse> pasarATipo(
+            @RequestBody @Valid com.app.usochicamochabackend.substation.application.dto.PasarATipoRequest request,
+            Authentication authentication) {
+        var respuesta = tiposUseCase.pasarATipo(request, usuario(authentication));
+        return Boolean.TRUE.equals(respuesta.simulado()) ? ResponseEntity.ok(respuesta)
+                : ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
     }
 
     private UserPrincipal usuario(Authentication authentication) {

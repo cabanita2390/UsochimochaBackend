@@ -485,7 +485,7 @@ class SubstationElectromecanicoIntegrationTest {
         Long elementoDeLaMarca = v.elementos().stream().filter(m -> "Contactor principal".equals(m.nombre()))
                 .findFirst().orElseThrow().id();
         assertEquals(elementoDeLaMarca, r.elementoId(), "Es el mismo elemento que dejó la marca «Otro»");
-        assertTrue(conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(motores.getId(), elementoDeLaMarca)
+        assertTrue(conjuntoElementoRepository.propio(motores.getId(), elementoDeLaMarca)
                 .orElseThrow().getProvisional(), "Queda por revisar en Configuración");
     }
 

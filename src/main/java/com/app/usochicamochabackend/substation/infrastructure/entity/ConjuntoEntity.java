@@ -61,4 +61,30 @@ public class ConjuntoEntity {
     @Builder.Default
     @Column(nullable = false)
     private Integer version = 0;
+
+    /**
+     * Tipo de los equipos que nacen con la primera visita (V74): así el equipo creado sin señal ya tiene sus piezas.
+     * null = nacen sin tipo (solo los elementos propios del conjunto).
+     */
+    @ManyToOne
+    @JoinColumn(name = "tipo_equipo_id")
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
+    private TipoEquipoEntity tipoEquipo;
+
+    /**
+     * Solo en un conjunto por par: el tipo de la bomba de la línea que nace con la primera visita ({@link #tipoEquipo}
+     * es entonces el del motor). null = la bomba nace sin tipo.
+     */
+    @ManyToOne
+    @JoinColumn(name = "tipo_equipo_bomba_id")
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
+    private TipoEquipoEntity tipoEquipoBomba;
+
+    /** El tipo con el que nace un equipo de ese papel en la primera visita (rol null = fuera del par), solo si está activo. */
+    public TipoEquipoEntity tipoPorDefecto(String rolPar) {
+        TipoEquipoEntity t = EquipoEntity.ROL_BOMBA.equals(rolPar) ? tipoEquipoBomba : tipoEquipo;
+        return t != null && Boolean.TRUE.equals(t.getStatus()) ? t : null;
+    }
 }

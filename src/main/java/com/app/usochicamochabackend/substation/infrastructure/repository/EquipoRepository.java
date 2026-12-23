@@ -74,6 +74,9 @@ public interface EquipoRepository extends JpaRepository<EquipoEntity, Long> {
     /** Equipos activos de una clase de máquina (V61). */
     long countByTipoEquipo_IdAndStatusTrue(Long tipoEquipoId);
 
+    /** Los equipos activos de ese tipo (V74: dónde se proyectan sus componentes). */
+    List<EquipoEntity> findByTipoEquipo_IdAndStatusTrue(Long tipoEquipoId);
+
     @Query("""
         SELECT e FROM EquipoEntity e
         WHERE e.estacion.id = :estacionId AND e.status = TRUE AND LOWER(e.nombre) = LOWER(:nombre)

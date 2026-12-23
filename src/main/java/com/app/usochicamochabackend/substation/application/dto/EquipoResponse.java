@@ -43,7 +43,9 @@ public record EquipoResponse(
         @Schema(description = "Clase de máquina (V61); null = sin tipo (componentes y preventivo vacíos en el F18)")
         Long tipoEquipoId,
         @Schema(example = "Bomba de eje horizontal") String tipoEquipoNombre,
-        @Schema(description = "Dónde está el manual (F18)") String ubicacionManual
+        @Schema(description = "Dónde está el manual (F18)") String ubicacionManual,
+        @Schema(description = "V74: componentes de su tipo que este equipo no tiene (ids de componente). El celular no "
+                + "le pregunta los elementos que vienen de ellos") List<Long> componentesQuitados
 ) {
     public static EquipoResponse fromEntity(EquipoEntity e, Integer ultimaLecturaHoras, LocalDate ultimaLecturaFecha) {
         return fromEntity(e, ultimaLecturaHoras, ultimaLecturaFecha, false);
@@ -64,7 +66,8 @@ public record EquipoResponse(
                 e.getRolPar(),
                 e.getTipoEquipo() != null ? e.getTipoEquipo().getId() : null,
                 e.getTipoEquipo() != null ? e.getTipoEquipo().getNombre() : null,
-                e.getUbicacionManual());
+                e.getUbicacionManual(),
+                e.getComponentesQuitados().stream().sorted().toList());
     }
 
     /**
@@ -78,7 +81,7 @@ public record EquipoResponse(
         return new EquipoResponse(id, estacionId, estacionNombre, c.getId(), c.getNombre(), nombre, origen, disciplinas,
                 llevaHoras, codigo, marca, modelo, potencia, serie, anioAdquisicion, tieneManual, cargoResponsable,
                 observaciones, orden, activo, ultimaLecturaHoras, ultimaLecturaFecha, ultimaLecturaSospechosa, conjuntoIds,
-                subsistemaId, subsistemaNombre, rolPar, tipoEquipoId, tipoEquipoNombre, ubicacionManual);
+                subsistemaId, subsistemaNombre, rolPar, tipoEquipoId, tipoEquipoNombre, ubicacionManual, componentesQuitados);
     }
 
     /** ¿Lo ven varias disciplinas? (un motor en Eléctrico y Electromecánico). */

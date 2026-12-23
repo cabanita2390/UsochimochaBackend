@@ -37,15 +37,26 @@ public record EquipoRequest(
                 + "null = no se cambia; 0 = sin tipo", example = "2")
         Long tipoEquipoId,
         @Schema(description = "Dónde está el manual (F18, V61). null = no se cambia; vacío = se borra",
-                example = "Copia magnética (Mantenimiento)") @Size(max = 200) String ubicacionManual
+                example = "Copia magnética (Mantenimiento)") @Size(max = 200) String ubicacionManual,
+        @Schema(description = "V74: componentes de su tipo que este equipo no tiene (ids de componente). null = no se "
+                + "cambian; vacía = tiene todo lo de su tipo") List<Long> componentesQuitados
 ) {
+    /** Sin excepciones de la plantilla (clientes anteriores a V74): no se cambian. */
+    public EquipoRequest(Long estacionId, Long conjuntoId, String nombre, List<String> disciplinas, String codigo,
+            String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
+            String cargoResponsable, String observaciones, Integer orden, List<Long> otrosConjuntoIds, Long subsistemaId,
+            String rolPar, Long tipoEquipoId, String ubicacionManual) {
+        this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
+                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, rolPar, tipoEquipoId,
+                ubicacionManual, null);
+    }
     /** Sin tipo de equipo ni ubicación del manual (clientes anteriores a V61): no se cambian. */
     public EquipoRequest(Long estacionId, Long conjuntoId, String nombre, List<String> disciplinas, String codigo,
             String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
             String cargoResponsable, String observaciones, Integer orden, List<Long> otrosConjuntoIds, Long subsistemaId,
             String rolPar) {
         this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
-                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, rolPar, null, null);
+                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, rolPar, null, null, null);
     }
 
     /** Sin papel en el par (clientes anteriores a V61): no se cambia. */
@@ -53,7 +64,7 @@ public record EquipoRequest(
             String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
             String cargoResponsable, String observaciones, Integer orden, List<Long> otrosConjuntoIds, Long subsistemaId) {
         this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
-                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, null, null, null);
+                tieneManual, cargoResponsable, observaciones, orden, otrosConjuntoIds, subsistemaId, null, null, null, null);
     }
 
     /** Sin conjuntos compartidos ni subsistema (clientes anteriores a V59): esos datos no se tocan. */
@@ -61,6 +72,6 @@ public record EquipoRequest(
             String marca, String modelo, String potencia, String serie, Integer anioAdquisicion, Boolean tieneManual,
             String cargoResponsable, String observaciones, Integer orden) {
         this(estacionId, conjuntoId, nombre, disciplinas, codigo, marca, modelo, potencia, serie, anioAdquisicion,
-                tieneManual, cargoResponsable, observaciones, orden, null, null, null, null, null);
+                tieneManual, cargoResponsable, observaciones, orden, null, null, null, null, null, null);
     }
 }
