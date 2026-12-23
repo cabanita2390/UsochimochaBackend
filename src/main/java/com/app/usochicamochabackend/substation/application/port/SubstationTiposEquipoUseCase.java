@@ -1,8 +1,6 @@
 package com.app.usochicamochabackend.substation.application.port;
 
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 
@@ -10,7 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-/** Clases de máquina (V61): componentes y preventivo de la ficha F18. */
+/** Clases de máquina (V61): componentes y preventivo de la ficha F18; desde V74, la plantilla de sus equipos. */
 public interface SubstationTiposEquipoUseCase {
 
     List<TipoEquipoResponse> listar(boolean incluirInactivos);
@@ -24,9 +22,8 @@ public interface SubstationTiposEquipoUseCase {
 
     TipoEquipoResponse cambiarEstado(Long id, boolean activo, UserPrincipal usuario);
 
-    /**
-     * Un componente del tipo pasa a ser repuesto de un elemento del conjunto (o de su lista compartida), para que
-     * salga en el paso «Repuestos» del móvil. 409 si ya es repuesto de ese elemento.
-     */
-    RepuestoResponse crearRepuesto(Long tipoId, RepuestoDesdeTipoRequest request, UserPrincipal usuario);
+
+    /** Asistente «Pasar a tipo» (V74): tipo nuevo con los elementos de esos conjuntos, puesto a sus equipos. */
+    com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse pasarATipo(
+            com.app.usochicamochabackend.substation.application.dto.PasarATipoRequest request, UserPrincipal usuario);
 }

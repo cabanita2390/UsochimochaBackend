@@ -66,6 +66,9 @@ public interface SubstationCatalogAdminUseCase {
      */
     List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas);
 
+    /** Con {@code conTipos}, también los elementos que vienen de los tipos de equipo (V74), para el celular nuevo. */
+    List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas, boolean conTipos);
+
     ItemCatalogoResponse crearConjunto(ItemCatalogoRequest request, UserPrincipal usuario);
 
     ItemCatalogoResponse actualizarConjunto(Long id, ItemCatalogoRequest request, UserPrincipal usuario);

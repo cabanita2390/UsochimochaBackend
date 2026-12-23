@@ -158,7 +158,7 @@ class SubstationHojaVidaIntegrationTest {
     }
 
     private ConjuntoElementoEntity ce(ConjuntoEntity c, ElementoEntity e) {
-        return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(c.getId(), e.getId()).orElseThrow();
+        return conjuntoElementoRepository.propio(c.getId(), e.getId()).orElseThrow();
     }
 
     /** Guarda en Configuración los repuestos de Borneras de potencia (Motores) y devuelve el de 6 meses. */

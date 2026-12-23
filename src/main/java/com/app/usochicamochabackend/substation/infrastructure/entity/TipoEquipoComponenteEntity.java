@@ -44,4 +44,57 @@ public class TipoEquipoComponenteEntity {
     @Builder.Default
     @Column(nullable = false)
     private Boolean status = true;
+
+    // ---- Plantilla (V74) ----------------------------------------------------------------------------------
+
+    /**
+     * Disciplinas donde aparece (las casillas): al visitar un equipo de este tipo en una de ellas, el componente es un
+     * elemento más de su conjunto. Vacío = solo sale en el F18.
+     */
+    @ManyToMany
+    @JoinTable(name = "mant_tipo_componente_disciplina",
+            joinColumns = @JoinColumn(name = "componente_id"),
+            inverseJoinColumns = @JoinColumn(name = "disciplina_id"))
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private java.util.Set<DisciplinaEntity> disciplinas = new java.util.HashSet<>();
+
+    /** Al marcarlo el operario escribe cómo se encuentra. */
+    @Builder.Default
+    @Column(name = "pide_detalle", nullable = false)
+    private Boolean pideDetalle = false;
+
+    /** Se pregunta en su propio paso (alineación láser). */
+    @Builder.Default
+    @Column(name = "paso_propio", nullable = false)
+    private Boolean pasoPropio = false;
+
+    /** «Cambio total»: cada cuántos meses se cambia el componente entero; null si no aplica. */
+    @Column(name = "vida_util_meses")
+    private Integer vidaUtilMeses;
+
+    /** «Cambio total»: cada cuántas horas; null si no aplica. */
+    @Column(name = "vida_util_horas")
+    private Integer vidaUtilHoras;
+
+    /** Sus repuestos (referencias): una lista propia que sirve en todas sus disciplinas; null = aún sin repuestos. */
+    @ManyToOne
+    @JoinColumn(name = "lista_repuestos_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private ListaRepuestosEntity listaRepuestos;
+
+    /** Lo que se mide, por disciplina (también lo quitado). */
+    @OneToMany(mappedBy = "componente", cascade = CascadeType.ALL)
+    @OrderBy("orden, id")
+    @Builder.Default
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private java.util.List<TipoComponenteMedidaEntity> medidas = new java.util.ArrayList<>();
+
+    /** ¿Aparece en esa disciplina? */
+    public boolean apareceEn(Long disciplinaId) {
+        return disciplinas.stream().anyMatch(d -> d.getId().equals(disciplinaId));
+    }
 }

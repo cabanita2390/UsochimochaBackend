@@ -193,7 +193,7 @@ public class HojaVidaVisita {
         String elementoOtro = SubstationService.textoCorto(r.elementoOtro(), LARGO_ELEMENTO);
         if (delCatalogo == null && r.elementoId() == null && elementoOtro != null && conjunto != null) {
             delCatalogo = catalogoElementos.elementoPorNombre(disciplina, elementoOtro, true);
-            conjuntoElemento(conjunto, delCatalogo);
+            conjuntoElemento(conjunto, delCatalogo, null);
         }
         ElementoEntity elemento = delCatalogo;
         if (elemento == null || conjunto == null) {
@@ -222,7 +222,7 @@ public class HojaVidaVisita {
                 // En un par el repuesto va al motor o a la bomba según el destino del elemento (D24).
                 ? catalogoEquipos.paraRepuestoEnPar(visita.getEstacion(), conjunto,
                         r.equipoId() != null ? r.equipoId() : dondeSeTrabajo(visita, conjunto, elemento), r.subsistemaId(),
-                        conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                        conjuntoElementoRepository.paraEquipo(conjunto.getId(), elemento.getId(), null)
                                 .map(ConjuntoElementoEntity::getDestino).orElse(null),
                         disciplina, estricto)
                 : catalogoEquipos.paraMarca(visita.getEstacion(), conjunto, r.equipoId(), disciplina, estricto);
@@ -235,8 +235,8 @@ public class HojaVidaVisita {
         if (r.repuestoId() != null) {
             repuesto = repuestoRepository.findById(r.repuestoId())
                     // Uno del elemento en ese conjunto o de su lista (V61).
-                    .filter(x -> conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
-                            .map(ce -> CatalogoRepuestos.sirveEn(x, ce)).orElse(false))
+                    .filter(x -> conjuntoElementoRepository.findAllByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                            .stream().anyMatch(ce -> CatalogoRepuestos.sirveEn(x, ce)))
                     .orElse(null);
             if (repuesto == null) {
                 rechazar(estricto, "El repuesto " + r.repuestoId() + " no es de «" + elemento.getNombre() + "»");
@@ -246,7 +246,7 @@ public class HojaVidaVisita {
             }
         }
         if (repuesto == null && otro != null) {
-            repuesto = catalogoRepuestos.porNombre(conjuntoElemento(conjunto, elemento), otro);
+            repuesto = catalogoRepuestos.porNombre(conjuntoElemento(conjunto, elemento, equipo), otro);
         }
         if (repuesto != null) {
             completo = false;
@@ -262,7 +262,7 @@ public class HojaVidaVisita {
         // Cada cuánto se cambia: el repuesto del catálogo, o el elemento entero si fue «Cambio total» (V58).
         CatalogoRepuestos.Vida vida = repuesto != null
                 ? new CatalogoRepuestos.Vida(repuesto.getVidaUtilMeses(), repuesto.getVidaUtilHoras())
-                : conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+                : conjuntoElementoRepository.paraEquipo(conjunto.getId(), elemento.getId(), equipo)
                         .map(ce -> new CatalogoRepuestos.Vida(ce.getVidaUtilMeses(), ce.getVidaUtilHoras()))
                         .orElse(CatalogoRepuestos.Vida.NINGUNA);
         return EjecucionRepuestoEntity.builder()
@@ -287,9 +287,13 @@ public class HojaVidaVisita {
         }
     }
 
-    /** El elemento dentro de su conjunto; si no está (catálogo viejo en el teléfono), se agrega por revisar. */
-    private ConjuntoElementoEntity conjuntoElemento(ConjuntoEntity conjunto, ElementoEntity elemento) {
-        return conjuntoElementoRepository.findByConjunto_IdAndElemento_Id(conjunto.getId(), elemento.getId())
+    /**
+     * El elemento dentro de su conjunto, el del tipo del equipo si lo tiene (V74: un «Otro» va a la lista del
+     * componente y lo ven todos los equipos de ese tipo); si no está (catálogo viejo en el teléfono), se agrega por
+     * revisar.
+     */
+    private ConjuntoElementoEntity conjuntoElemento(ConjuntoEntity conjunto, ElementoEntity elemento, EquipoEntity equipo) {
+        return conjuntoElementoRepository.paraEquipo(conjunto.getId(), elemento.getId(), equipo)
                 .orElseGet(() -> catalogoElementos.agregarAConjunto(conjunto, elemento, true));
     }
 

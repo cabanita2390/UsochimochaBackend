@@ -61,4 +61,14 @@ public class ConjuntoEntity {
     @Builder.Default
     @Column(nullable = false)
     private Integer version = 0;
+
+    /**
+     * Tipo de los equipos que nacen con la primera visita (V74): así el equipo creado sin señal ya tiene sus piezas.
+     * null = nacen sin tipo (solo los elementos propios del conjunto).
+     */
+    @ManyToOne
+    @JoinColumn(name = "tipo_equipo_id")
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
+    private TipoEquipoEntity tipoEquipo;
 }

@@ -52,7 +52,17 @@ public record PorRevisarResponse(
                         ce.getConjunto().getDisciplina().getCodigo(), operario, fecha, opciones);
             }
             return new Repuesto(r.getId(), r.getNombre(), null, null, null, null, r.getLista().getId(),
-                    r.getLista().getNombre(), r.getLista().getDisciplina().getCodigo(), operario, fecha, opciones);
+                    r.getLista().getNombre(), disciplinaDe(r.getLista()), operario, fecha, opciones);
+        }
+
+        /** La de la lista; la de un componente de tipo (V74) es de todas sus disciplinas: la primera. */
+        private static String disciplinaDe(com.app.usochicamochabackend.substation.infrastructure.entity.ListaRepuestosEntity l) {
+            if (l.getDisciplina() != null) {
+                return l.getDisciplina().getCodigo();
+            }
+            return l.getTipoComponente() == null ? null : l.getTipoComponente().getDisciplinas().stream()
+                    .map(com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity::getCodigo)
+                    .sorted().findFirst().orElse(null);
         }
     }
 

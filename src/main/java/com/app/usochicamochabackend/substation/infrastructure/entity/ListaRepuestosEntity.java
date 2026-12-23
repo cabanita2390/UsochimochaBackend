@@ -27,10 +27,25 @@ public class ListaRepuestosEntity {
     private Long id;
 
     @ManyToOne
-    @JoinColumn(name = "disciplina_id", nullable = false)
+    @JoinColumn(name = "disciplina_id")
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private DisciplinaEntity disciplina;
+
+    /**
+     * La lista de un componente de tipo de equipo (V74): sirve en todas sus disciplinas, así que no tiene disciplina
+     * y no sale en la pestaña Repuestos (se edita en el tipo). null = lista de una disciplina.
+     */
+    @OneToOne
+    @JoinColumn(name = "tipo_componente_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private TipoEquipoComponenteEntity tipoComponente;
+
+    /** ¿Es la lista de un componente de tipo (V74) y no de una disciplina? */
+    public boolean esDeComponente() {
+        return tipoComponente != null;
+    }
 
     @Column(nullable = false, length = 120)
     private String nombre;

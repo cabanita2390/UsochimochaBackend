@@ -59,6 +59,8 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     private final EjecucionRepository ejecucionRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final ElementoRepository elementoRepository;
+    private final PlantillaTipos plantillaTipos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository tipoEquipoRepository;
     private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoElementos catalogoElementos;
     private final CatalogoRepuestos catalogoRepuestos;
@@ -322,6 +324,12 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     @Override
     @Transactional(readOnly = true)
     public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas) {
+        return listarConjuntos(disciplina, incluirInactivas, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas, boolean conTipos) {
         List<ConjuntoEntity> conjuntos;
         if (incluirInactivas) {
             conjuntos = disciplina == null
@@ -333,7 +341,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                     : conjuntoRepository.findByDisciplina_CodigoAndStatusTrueOrderByNombreAsc(disciplina);
         }
         Map<Long, List<ElementoDeConjuntoResponse>> elementos =
-                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList());
+                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList(), conTipos);
         return conjuntos.stream()
                 .map(c -> ItemCatalogoResponse.fromEntity(c, conjuntoRepository.enUso(c.getId()),
                         elementos.getOrDefault(c.getId(), List.of())))
@@ -417,8 +425,21 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 conjunto.setVariosEquipos(true);
             }
         }
+        // V74: los tipos que ya se ven aquí (el par cambia nombres y destinos) y el tipo por defecto, antes y después.
+        java.util.List<com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity> tipos =
+                new java.util.ArrayList<>(conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id).stream()
+                        .map(ConjuntoElementoEntity::getTipoEquipo).filter(java.util.Objects::nonNull).toList());
+        tipos.add(conjunto.getTipoEquipo());
+        if (request.tipoEquipoId() != null) {
+            conjunto.setTipoEquipo(request.tipoEquipoId() == 0 ? null : tipoEquipoRepository.findById(request.tipoEquipoId())
+                    .filter(t -> Boolean.TRUE.equals(t.getStatus()))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "El tipo de equipo " + request.tipoEquipoId() + " no existe o está quitado")));
+            tipos.add(conjunto.getTipoEquipo());
+        }
         subirVersion(conjunto);
-        ConjuntoEntity guardado = conjuntoRepository.save(conjunto);
+        ConjuntoEntity guardado = conjuntoRepository.saveAndFlush(conjunto);
+        plantillaTipos.sincronizar(tipos);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");
@@ -446,7 +467,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .orElseThrow(() -> new ResourceNotFoundException("Conjunto no encontrado: " + id));
         verificarVersion(conjunto, request.version());
         DisciplinaEntity disciplina = conjunto.getDisciplina();
-        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id);
+        // Solo los propios: los que vienen de un tipo de equipo (V74) se editan en el tipo y no se tocan aquí.
+        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id)
+                .stream().filter(ConjuntoElementoEntity::esPropio).toList();
         subirVersion(conjunto);
         conjuntoRepository.save(conjunto);
 
@@ -509,7 +532,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             }
             if (item.listaRepuestosId() != null) {
                 ce.setListaRepuestos(item.listaRepuestosId() == 0 ? null : listaRepuestosRepository.findById(item.listaRepuestosId())
-                        .filter(l -> l.getDisciplina().getId().equals(disciplina.getId()))
+                        .filter(l -> l.getDisciplina() != null && l.getDisciplina().getId().equals(disciplina.getId()))
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "«" + elemento.getNombre()
                                 + "»: la lista de repuestos " + item.listaRepuestosId() + " no es de " + disciplina.getCodigo())));
             }

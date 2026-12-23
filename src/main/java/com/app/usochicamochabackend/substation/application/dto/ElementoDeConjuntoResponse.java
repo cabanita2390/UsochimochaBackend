@@ -22,8 +22,19 @@ public record ElementoDeConjuntoResponse(
                 example = "4") Long listaRepuestosId,
         @Schema(example = "Rodamientos de bombas") String listaRepuestosNombre,
         @Schema(description = "Conjunto por par, destino AMBOS (V73): una sola pieza para el motor y la bomba (el "
-                + "acoplamiento); el móvil no pregunta en cuál va el repuesto") Boolean piezaUnica
+                + "acoplamiento); el móvil no pregunta en cuál va el repuesto") Boolean piezaUnica,
+        @Schema(description = "V74: viene del componente de este tipo de equipo y solo lo ven los equipos de ese tipo; "
+                + "null = elemento propio del conjunto (lo ven todos)", example = "3") Long tipoEquipoId,
+        @Schema(description = "V74: el componente del tipo (para las excepciones del equipo, componentesQuitados)")
+        Long tipoComponenteId
 ) {
+    /** Sin tipo de equipo (anterior a V74): un elemento propio del conjunto. */
+    public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
+            List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaResponse> medidas,
+            String destino, Boolean pasoPropio, Long listaRepuestosId, String listaRepuestosNombre, Boolean piezaUnica) {
+        this(id, nombre, pideDetalle, provisional, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio,
+                listaRepuestosId, listaRepuestosNombre, piezaUnica, null, null);
+    }
     /** Sin pieza única (anterior a V73). */
     public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
             List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaResponse> medidas,
@@ -68,6 +79,8 @@ public record ElementoDeConjuntoResponse(
                 ce.getDestino(), Boolean.TRUE.equals(ce.getPasoPropio()),
                 ce.getListaRepuestos() != null ? ce.getListaRepuestos().getId() : null,
                 ce.getListaRepuestos() != null ? ce.getListaRepuestos().getNombre() : null,
-                Boolean.TRUE.equals(ce.getPiezaUnica()));
+                Boolean.TRUE.equals(ce.getPiezaUnica()),
+                ce.getTipoEquipo() != null ? ce.getTipoEquipo().getId() : null,
+                ce.getTipoComponente() != null ? ce.getTipoComponente().getId() : null);
     }
 }

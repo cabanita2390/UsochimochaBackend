@@ -12,6 +12,9 @@ public interface ConjuntoRepository extends JpaRepository<ConjuntoEntity, Long> 
 
     List<ConjuntoEntity> findByStatusTrueOrderByNombreAsc();
 
+    /** Conjuntos activos cuyos equipos nacen de ese tipo (V74). */
+    List<ConjuntoEntity> findByTipoEquipo_IdAndStatusTrue(Long tipoEquipoId);
+
     List<ConjuntoEntity> findByDisciplina_CodigoOrderByNombreAsc(String disciplinaCodigo);
 
     List<ConjuntoEntity> findAllByOrderByNombreAsc();

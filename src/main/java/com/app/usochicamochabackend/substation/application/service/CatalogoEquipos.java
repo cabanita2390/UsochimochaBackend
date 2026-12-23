@@ -293,6 +293,9 @@ public class CatalogoEquipos {
                 .nombre(nombre)
                 .origen(EquipoEntity.ORIGEN_PRIMERA_VISITA)
                 .disciplinas(disciplinas)
+                // V74: nace del tipo por defecto del conjunto, cuyos componentes ya se ven ahí.
+                .tipoEquipo(conjunto.getTipoEquipo() != null && Boolean.TRUE.equals(conjunto.getTipoEquipo().getStatus())
+                        ? conjunto.getTipoEquipo() : null)
                 .build());
         log.info("Equipo «{}» creado en {} con la primera visita que marcó su conjunto", nombre, estacion.getNombre());
         return creado;

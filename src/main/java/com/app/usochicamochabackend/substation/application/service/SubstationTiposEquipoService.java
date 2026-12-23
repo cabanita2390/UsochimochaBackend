@@ -4,7 +4,7 @@ import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.common.text.ClaveNombre;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
+import com.app.usochicamochabackend.substation.application.dto.ConjuntoElementosRequest;
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
@@ -13,8 +13,13 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.RepuestoEnt
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoComponenteEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoPreventivoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity;
-import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.entity.DisciplinaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.ListaRepuestosEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.MedidaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.TipoComponenteMedidaEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.DisciplinaRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ListaRepuestosRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.RepuestoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoRepository;
@@ -42,13 +47,20 @@ import java.util.stream.Collectors;
 public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCase {
 
     private static final int LARGO_NOMBRE = 120;
+    /** Largo del nombre de un elemento (mant_elemento.nombre). */
+    private static final int LARGO_ELEMENTO = 200;
 
     private final TipoEquipoRepository tipoEquipoRepository;
     private final RepuestoRepository repuestoRepository;
     private final EquipoRepository equipoRepository;
     private final SaveActionUseCase saveActionUseCase;
-    private final ConjuntoElementoRepository conjuntoElementoRepository;
     private final CatalogoRepuestos catalogoRepuestos;
+    private final DisciplinaRepository disciplinaRepository;
+    private final ListaRepuestosRepository listaRepuestosRepository;
+    private final PlantillaTipos plantillaTipos;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository conjuntoRepository;
+    private final com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository conjuntoElementoRepository;
+    private final CatalogoMedidas catalogoMedidas;
 
     @Override
     @Transactional(readOnly = true)
@@ -71,24 +83,35 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
     public TipoEquipoResponse crear(TipoEquipoRequest request, UserPrincipal usuario) {
         String nombre = nombre(request.nombre());
         validarLibre(nombre, null);
-        TipoEquipoEntity tipo = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).build());
+        TipoEquipoEntity tipo = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre)
+                .rol(rol(request.rol(), null)).build());
         aplicarListas(tipo, request);
-        saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el tipo de equipo «" + nombre + "»");
-        return respuesta(tipoEquipoRepository.saveAndFlush(tipo));
+        int recalculados = proyectar(tipo);
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el tipo de equipo «" + nombre + "»"
+                + recalculadas(recalculados));
+        return respuesta(tipo);
     }
 
     @Override
     @Transactional
     public TipoEquipoResponse actualizar(Long id, TipoEquipoRequest request, UserPrincipal usuario) {
         TipoEquipoEntity tipo = buscar(id);
+        if (request.version() != null && !request.version().equals(tipo.getVersion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Otra persona guardó «" + tipo.getNombre()
+                    + "» mientras lo tenías abierto. Vuelve a abrirlo para ver sus cambios.");
+        }
         String nombre = nombre(request.nombre());
         if (tipo.getStatus()) {
             validarLibre(nombre, id);
         }
         tipo.setNombre(nombre);
+        tipo.setRol(rol(request.rol(), tipo.getRol()));
+        tipo.setVersion(tipo.getVersion() + 1);
         aplicarListas(tipo, request);
-        saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el tipo de equipo «" + nombre + "»");
-        return respuesta(tipoEquipoRepository.saveAndFlush(tipo));
+        int recalculados = proyectar(tipo);
+        saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el tipo de equipo «" + nombre + "»"
+                + recalculadas(recalculados));
+        return respuesta(tipo);
     }
 
     @Override
@@ -105,13 +128,16 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
             validarLibre(tipo.getNombre(), id);
         }
         tipo.setStatus(activo);
+        tipo.setVersion(tipo.getVersion() + 1);
+        proyectar(tipo);
         saveActionUseCase.save("El usuario " + usuario.username() + (activo ? " ha reactivado" : " ha quitado")
                 + " el tipo de equipo «" + tipo.getNombre() + "»");
-        return respuesta(tipoEquipoRepository.saveAndFlush(tipo));
+        return respuesta(tipo);
     }
 
     /** Deja exactamente esas filas, en ese orden; las que no vienen se quitan sin borrarlas. null = no se cambian. */
     private void aplicarListas(TipoEquipoEntity tipo, TipoEquipoRequest request) {
+        List<Pendiente> pendientes = new java.util.ArrayList<>();
         if (request.componentes() != null) {
             Set<Long> quedan = new HashSet<>();
             int orden = 0;
@@ -131,8 +157,12 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 fila.setCantidad(texto(c.cantidad()));
                 fila.setOrden(++orden);
                 fila.setStatus(true);
+                aplicarPlantilla(fila, c);
                 if (fila.getId() != null) {
                     quedan.add(fila.getId());
+                }
+                if (c.repuestos() != null) {
+                    pendientes.add(new Pendiente(fila, c.repuestos()));
                 }
             }
             tipo.getComponentes().stream()
@@ -181,19 +211,184 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                     .filter(x -> x.getId() != null && !quedan.contains(x.getId()))
                     .forEach(x -> x.setStatus(false));
         }
+        // Los repuestos van en la lista del componente, que necesita su id: primero se guarda el tipo.
+        tipoEquipoRepository.saveAndFlush(tipo);
+        for (Pendiente p : pendientes) {
+            catalogoRepuestos.guardarRepuestos(listaDe(p.fila()), p.repuestos());
+        }
+    }
+
+    private record Pendiente(TipoEquipoComponenteEntity fila, List<ConjuntoElementosRequest.RepuestoItem> repuestos) {
+    }
+
+    /**
+     * Lo que hace del componente una pieza de la plantilla (V74): casillas, detalle, paso propio, vida útil del cambio
+     * total y medidas. Cada dato null se deja como estaba (clientes anteriores mandan solo la ficha del F18).
+     */
+    private void aplicarPlantilla(TipoEquipoComponenteEntity fila, TipoEquipoRequest.Componente c) {
+        if (c.disciplinas() != null) {
+            Set<DisciplinaEntity> disciplinas = new HashSet<>();
+            for (String codigo : c.disciplinas()) {
+                if (codigo == null || codigo.isBlank()) {
+                    continue;
+                }
+                DisciplinaEntity d = disciplinaRepository.findByCodigo(codigo.trim().toUpperCase(java.util.Locale.ROOT))
+                        .orElseThrow(() -> error("Disciplina desconocida: " + codigo));
+                if (!Boolean.TRUE.equals(d.getUsaEquipos())) {
+                    throw error("«" + fila.getDescripcion() + "»: " + d.getNombre() + " no trabaja con equipos");
+                }
+                disciplinas.add(d);
+            }
+            fila.getDisciplinas().clear();
+            fila.getDisciplinas().addAll(disciplinas);
+        }
+        if (!fila.getDisciplinas().isEmpty() && fila.getDescripcion().length() > LARGO_ELEMENTO) {
+            throw error("«" + fila.getDescripcion().substring(0, 40) + "…»: el nombre de un componente que aparece en "
+                    + "las visitas va con hasta " + LARGO_ELEMENTO + " letras");
+        }
+        if (c.pideDetalle() != null) {
+            fila.setPideDetalle(c.pideDetalle());
+        }
+        if (c.pasoPropio() != null) {
+            fila.setPasoPropio(c.pasoPropio());
+        }
+        // Como en los conjuntos: la vida útil del cambio total viaja con los repuestos.
+        if (c.repuestos() != null) {
+            CatalogoRepuestos.validarVida(c.vidaUtilMeses(), c.vidaUtilHoras());
+            fila.setVidaUtilMeses(c.vidaUtilMeses());
+            fila.setVidaUtilHoras(c.vidaUtilHoras());
+        }
+        if (c.medidas() != null) {
+            aplicarMedidas(fila, c.medidas());
+        }
+    }
+
+    /** Deja exactamente esas medidas (por disciplina, grupo y nombre); las que no vienen se quitan sin borrarlas. */
+    private void aplicarMedidas(TipoEquipoComponenteEntity fila, List<TipoEquipoRequest.Medida> medidas) {
+        // Por identidad: la entidad es @Data y su hashCode cambia al editarla.
+        Set<TipoComponenteMedidaEntity> quedan = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        Set<String> vistas = new HashSet<>();
+        int orden = 0;
+        for (TipoEquipoRequest.Medida m : medidas) {
+            if (m == null) {
+                continue;
+            }
+            String nombre = texto(m.nombre());
+            if (nombre == null) {
+                throw error("Cada medida de «" + fila.getDescripcion() + "» necesita nombre");
+            }
+            DisciplinaEntity disciplina = fila.getDisciplinas().stream()
+                    .filter(d -> d.getCodigo().equalsIgnoreCase(m.disciplina() == null ? "" : m.disciplina().trim()))
+                    .findFirst()
+                    .orElseThrow(() -> error("«" + nombre + "»: «" + fila.getDescripcion() + "» no aparece en " + m.disciplina()));
+            String grupo = texto(m.grupo());
+            String clave = disciplina.getId() + "|" + (grupo == null ? "" : ClaveNombre.de(grupo)) + "|" + ClaveNombre.de(nombre);
+            if (!vistas.add(clave)) {
+                continue; // repetida: cuenta una vez
+            }
+            String tipoMedida = m.tipo() == null ? null : m.tipo().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!MedidaEntity.TIPOS.contains(tipoMedida)) {
+                throw error("«" + nombre + "»: el tipo debe ser NUMERO, SI_NO u OPCION");
+            }
+            List<String> opciones = m.opciones() == null ? List.of()
+                    : m.opciones().stream().map(SubstationTiposEquipoService::texto).filter(java.util.Objects::nonNull).distinct().toList();
+            if (MedidaEntity.OPCION.equals(tipoMedida) && opciones.size() < 2) {
+                throw error("«" + nombre + "»: una medida de opciones necesita al menos dos");
+            }
+            boolean numero = MedidaEntity.NUMERO.equals(tipoMedida);
+            if (numero && m.minimo() != null && m.maximo() != null && m.minimo().compareTo(m.maximo()) > 0) {
+                throw error("«" + nombre + "»: el mínimo es mayor que el máximo");
+            }
+            TipoComponenteMedidaEntity medida = fila.getMedidas().stream()
+                    .filter(x -> !quedan.contains(x) && (x.getDisciplina().getId() + "|"
+                            + (x.getGrupo() == null ? "" : ClaveNombre.de(x.getGrupo())) + "|" + ClaveNombre.de(x.getNombre()))
+                            .equals(clave))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        TipoComponenteMedidaEntity nueva = TipoComponenteMedidaEntity.builder().componente(fila).build();
+                        fila.getMedidas().add(nueva);
+                        return nueva;
+                    });
+            medida.setDisciplina(disciplina);
+            medida.setNombre(nombre);
+            medida.setGrupo(grupo);
+            medida.setTipo(tipoMedida);
+            medida.setUnidad(numero ? texto(m.unidad()) : null);
+            medida.setMinimo(numero ? m.minimo() : null);
+            medida.setMaximo(numero ? m.maximo() : null);
+            medida.setEntero(numero && Boolean.TRUE.equals(m.entero()));
+            medida.setOpciones(MedidaEntity.OPCION.equals(tipoMedida) ? String.join(MedidaEntity.SEPARADOR, opciones) : null);
+            medida.setOrden(++orden);
+            medida.setStatus(true);
+            quedan.add(medida);
+        }
+        fila.getMedidas().stream().filter(x -> !quedan.contains(x)).forEach(x -> x.setStatus(false));
+    }
+
+    /** La lista de repuestos del componente; se crea la primera vez (no es de una disciplina: sirve en todas). */
+    private ListaRepuestosEntity listaDe(TipoEquipoComponenteEntity fila) {
+        if (fila.getListaRepuestos() == null) {
+            String nombre = fila.getTipoEquipo().getNombre() + " › " + fila.getDescripcion();
+            fila.setListaRepuestos(listaRepuestosRepository.save(ListaRepuestosEntity.builder()
+                    .nombre(nombre.length() > LARGO_NOMBRE ? nombre.substring(0, LARGO_NOMBRE) : nombre)
+                    .tipoComponente(fila)
+                    .build()));
+        }
+        return fila.getListaRepuestos();
+    }
+
+    /** Guarda y pone sus componentes en los conjuntos donde va (V74). */
+    private int proyectar(TipoEquipoEntity tipo) {
+        tipoEquipoRepository.saveAndFlush(tipo);
+        return plantillaTipos.sincronizar(tipo);
+    }
+
+    private static String recalculadas(int recalculados) {
+        return recalculados > 0 ? "; se recalculó el próximo cambio de " + recalculados + " «Cambio total»" : "";
+    }
+
+    /** MOTOR, BOMBA, VALVULA; vacío = ninguno; null = el actual. */
+    private static String rol(String pedido, String actual) {
+        if (pedido == null) {
+            return actual;
+        }
+        String rol = pedido.trim().toUpperCase(java.util.Locale.ROOT);
+        if (rol.isEmpty()) {
+            return null;
+        }
+        if (!EquipoEntity.ROLES_PAR.contains(rol)) {
+            throw error("El rol debe ser MOTOR, BOMBA o VALVULA");
+        }
+        return rol;
     }
 
     private TipoEquipoResponse respuesta(TipoEquipoEntity t) {
         return new TipoEquipoResponse(t.getId(), t.getNombre(), t.getStatus(),
                 t.getComponentes().stream().filter(TipoEquipoComponenteEntity::getStatus)
-                        .map(c -> new TipoEquipoResponse.Componente(c.getId(), c.getCodigo(), c.getDescripcion(), c.getCantidad()))
+                        .map(this::componente)
                         .toList(),
                 t.getPreventivo().stream().filter(TipoEquipoPreventivoEntity::getStatus)
                         .map(p -> new TipoEquipoResponse.Preventivo(p.getId(), p.getActividad(), periodicidad(p), p.getMateriales(),
                                 p.getRepuesto() != null ? p.getRepuesto().getId() : null,
                                 p.getRepuesto() != null ? p.getRepuesto().getNombre() : null))
                         .toList(),
-                t.getId() == null ? 0 : equipoRepository.countByTipoEquipo_IdAndStatusTrue(t.getId()));
+                t.getId() == null ? 0 : equipoRepository.countByTipoEquipo_IdAndStatusTrue(t.getId()),
+                t.getRol(), t.getVersion(), plantillaTipos.usadoEn(t));
+    }
+
+    private TipoEquipoResponse.Componente componente(TipoEquipoComponenteEntity c) {
+        List<RepuestoResponse> repuestos = c.getListaRepuestos() == null ? List.of()
+                : repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(c.getListaRepuestos().getId()).stream()
+                        .filter(RepuestoEntity::getStatus).map(RepuestoResponse::fromEntity).toList();
+        List<TipoEquipoResponse.Medida> medidas = c.getMedidas().stream().filter(TipoComponenteMedidaEntity::getStatus)
+                .map(m -> new TipoEquipoResponse.Medida(m.getId(), m.getDisciplina().getCodigo(), m.getNombre(), m.getTipo(),
+                        m.getUnidad(), m.getMinimo(), m.getMaximo(), m.getEntero(),
+                        m.getOpciones() == null ? List.of() : List.of(m.getOpciones().split("\\|")), m.getGrupo()))
+                .toList();
+        return new TipoEquipoResponse.Componente(c.getId(), c.getCodigo(), c.getDescripcion(), c.getCantidad(),
+                c.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
+                c.getPideDetalle(), c.getPasoPropio(), c.getVidaUtilMeses(), c.getVidaUtilHoras(), repuestos, medidas,
+                !repuestos.isEmpty() || c.getVidaUtilMeses() != null || c.getVidaUtilHoras() != null);
     }
 
     /** «Cada 5000 horas» o «Cada 6 meses» con la vida útil del repuesto; si no tiene repuesto, la escrita. */
@@ -245,24 +440,117 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, mensaje);
     }
 
+    // ---- Asistente «Pasar a tipo» (V74, D4) ----------------------------------------------------------------
+
     @Override
     @Transactional
-    public RepuestoResponse crearRepuesto(Long tipoId, RepuestoDesdeTipoRequest request, UserPrincipal usuario) {
-        TipoEquipoEntity tipo = buscar(tipoId);
-        ConjuntoElementoEntity ce = conjuntoElementoRepository
-                .findByConjunto_IdAndElemento_Id(request.conjuntoId(), request.elementoId())
-                .filter(x -> x.getStatus() && x.getConjunto().getStatus())
-                .orElseThrow(() -> new ResourceNotFoundException("Ese elemento no está en el conjunto " + request.conjuntoId()));
-        if (!Boolean.TRUE.equals(ce.getConjunto().getDisciplina().getUsaRepuestos())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La disciplina de «" + ce.getConjunto().getNombre()
-                    + "» no registra repuestos");
+    public com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse pasarATipo(
+            com.app.usochicamochabackend.substation.application.dto.PasarATipoRequest request, UserPrincipal usuario) {
+        String nombre = nombre(request.nombre());
+        validarLibre(nombre, null);
+        String rol = rol(request.rol(), null);
+        List<com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoEntity> conjuntos =
+                request.conjuntoIds().stream().distinct()
+                        .map(id -> conjuntoRepository.findById(id).filter(c -> Boolean.TRUE.equals(c.getStatus()))
+                                .orElseThrow(() -> error("Conjunto no encontrado o quitado: " + id)))
+                        .toList();
+        for (var c : conjuntos) {
+            if (!Boolean.TRUE.equals(c.getDisciplina().getUsaEquipos())) {
+                throw error("«" + c.getNombre() + "»: " + c.getDisciplina().getNombre() + " no trabaja con equipos");
+            }
         }
-        var r = catalogoRepuestos.agregarUno(ce, request.nombre(), request.unidad(), request.vidaUtilMeses(),
-                request.vidaUtilHoras());
-        saveActionUseCase.save("El usuario " + usuario.username() + " agregó el repuesto «" + r.getNombre() + "» a «"
-                + ce.getElemento().getNombre() + "» (" + ce.getConjunto().getNombre() + ") desde el tipo de equipo «"
-                + tipo.getNombre() + "»");
-        return RepuestoResponse.fromEntity(r);
+        // Componentes: los elementos propios elegidos; el mismo nombre en dos disciplinas es un solo componente.
+        Map<String, TipoEquipoRequest.Componente> porNombre = new java.util.LinkedHashMap<>();
+        Map<String, java.util.LinkedHashSet<String>> disciplinas = new java.util.LinkedHashMap<>();
+        Map<String, List<ConjuntoElementosRequest.RepuestoItem>> repuestos = new java.util.LinkedHashMap<>();
+        Map<String, List<TipoEquipoRequest.Medida>> medidas = new java.util.LinkedHashMap<>();
+        Map<String, com.app.usochicamochabackend.substation.infrastructure.entity.ConjuntoElementoEntity> origen = new java.util.LinkedHashMap<>();
+        List<String> quedan = new java.util.ArrayList<>();
+        for (var c : conjuntos) {
+            boolean par = Boolean.TRUE.equals(c.getEsPar());
+            for (var ce : conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(c.getId())) {
+                if (!ce.esPropio() || !Boolean.TRUE.equals(ce.getStatus()) || Boolean.TRUE.equals(ce.getProvisional())
+                        || !Boolean.TRUE.equals(ce.getElemento().getStatus())) {
+                    continue;
+                }
+                boolean pasa = request.elementoIds() != null
+                        ? request.elementoIds().contains(ce.getElemento().getId())
+                        : !Boolean.TRUE.equals(ce.getPasoPropio()) && !Boolean.TRUE.equals(ce.getPiezaUnica())
+                                && (!par || rol == null || rol.equals(ce.getDestino()));
+                if (!pasa) {
+                    quedan.add(c.getNombre() + " › " + ce.getElemento().getNombre());
+                    continue;
+                }
+                String clave = ClaveNombre.de(ce.getElemento().getNombre());
+                origen.putIfAbsent(clave, ce);
+                disciplinas.computeIfAbsent(clave, k -> new java.util.LinkedHashSet<>()).add(c.getDisciplina().getCodigo());
+                repuestos.computeIfAbsent(clave, k -> new java.util.ArrayList<>());
+                java.util.Set<String> yaEstan = new HashSet<>();
+                repuestos.get(clave).forEach(r -> yaEstan.add(ClaveNombre.sinSeparadores(r.nombre())));
+                catalogoRepuestos.todosDe(ce).stream()
+                        .filter(r -> Boolean.TRUE.equals(r.getStatus()) && !Boolean.TRUE.equals(r.getProvisional()))
+                        .filter(r -> yaEstan.add(ClaveNombre.sinSeparadores(r.getNombre())))
+                        .forEach(r -> repuestos.get(clave).add(new ConjuntoElementosRequest.RepuestoItem(null, r.getNombre(),
+                                r.getUnidad(), r.getVidaUtilMeses(), r.getVidaUtilHoras())));
+                medidas.computeIfAbsent(clave, k -> new java.util.ArrayList<>());
+                catalogoMedidas.delConjuntoElemento(ce.getId()).stream().filter(MedidaEntity::getStatus)
+                        .forEach(m -> medidas.get(clave).add(new TipoEquipoRequest.Medida(c.getDisciplina().getCodigo(),
+                                m.getNombre(), m.getTipo(), m.getUnidad(), m.getMinimo(), m.getMaximo(), m.getEntero(),
+                                m.listaOpciones(), m.getGrupo())));
+            }
+        }
+        origen.forEach((clave, ce) -> porNombre.put(clave, new TipoEquipoRequest.Componente(null, null,
+                ce.getElemento().getNombre(), null, List.copyOf(disciplinas.get(clave)), ce.getPideDetalle(), false,
+                ce.getVidaUtilMeses(), ce.getVidaUtilHoras(), repuestos.get(clave), medidas.get(clave))));
+        if (porNombre.isEmpty()) {
+            throw error("Ninguno de esos conjuntos tiene elementos que pasar al tipo");
+        }
+        // Equipos: los pedidos, o los activos de esos conjuntos sin tipo (en un par, los del papel del tipo).
+        List<EquipoEntity> equipos;
+        if (request.equipoIds() != null) {
+            equipos = equipoRepository.findAllById(request.equipoIds()).stream()
+                    .filter(e -> Boolean.TRUE.equals(e.getStatus())).toList();
+        } else {
+            List<EquipoEntity> todos = equipoRepository.findAll();
+            equipos = conjuntos.stream()
+                    .flatMap(c -> todos.stream()
+                            .filter(e -> Boolean.TRUE.equals(e.getStatus()) && e.getTipoEquipo() == null && e.estaEn(c.getId()))
+                            .filter(e -> !Boolean.TRUE.equals(c.getEsPar()) || rol == null || rol.equals(e.getRolPar())))
+                    .distinct().toList();
+        }
+        List<com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse.Componente> resumen =
+                porNombre.values().stream()
+                        .map(c -> new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse.Componente(
+                                c.descripcion(), c.disciplinas(), c.repuestos().size(), c.medidas().size()))
+                        .toList();
+        List<String> nombresEquipos = equipos.stream()
+                .map(e -> e.getNombre() + " (" + e.getEstacion().getNombre() + ")").sorted().toList();
+        if (Boolean.TRUE.equals(request.simular())) {
+            return new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse(true, nombre, resumen,
+                    nombresEquipos, quedan, null);
+        }
+
+        TipoEquipoEntity tipo = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).rol(rol).build());
+        aplicarListas(tipo, new TipoEquipoRequest(nombre, List.copyOf(porNombre.values()), null, rol, null));
+        for (EquipoEntity e : equipos) {
+            e.setTipoEquipo(tipo);
+            e.getComponentesQuitados().clear();
+        }
+        equipoRepository.saveAll(equipos);
+        if (Boolean.TRUE.equals(request.porDefecto())) {
+            conjuntos.stream().filter(c -> !Boolean.TRUE.equals(c.getEsPar())).forEach(c -> {
+                c.setTipoEquipo(tipo);
+                conjuntoRepository.save(c);
+            });
+        }
+        equipoRepository.flush();
+        proyectar(tipo);
+        saveActionUseCase.save("El usuario " + usuario.username() + " pasó a tipo de equipo «" + nombre + "» "
+                + porNombre.size() + " elementos de " + conjuntos.stream()
+                .map(c -> c.getNombre() + " (" + c.getDisciplina().getCodigo() + ")").collect(Collectors.joining(", "))
+                + " y se lo puso a " + equipos.size() + " equipos");
+        return new com.app.usochicamochabackend.substation.application.dto.PasarATipoResponse(false, nombre, resumen,
+                nombresEquipos, quedan, respuesta(tipo));
     }
 
     private TipoEquipoEntity buscar(Long id) {

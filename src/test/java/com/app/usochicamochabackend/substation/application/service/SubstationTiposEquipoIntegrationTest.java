@@ -8,8 +8,6 @@ import com.app.usochicamochabackend.substation.application.dto.EquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.EquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoRequest;
 import com.app.usochicamochabackend.substation.application.dto.ItemCatalogoResponse;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoDesdeTipoRequest;
-import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
 import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationCatalogAdminUseCase;
@@ -152,77 +150,5 @@ class SubstationTiposEquipoIntegrationTest {
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> tiposUseCase.crear(new TipoEquipoRequest("bomba de EJE  horizontal", null, null), usuario));
         assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
-    }
-
-    // ---- Opción B: un componente de la ficha se vuelve repuesto del elemento (lo ve el celular) ----
-
-    private List<String> repuestosDeRodamientos() {
-        return catalogAdminUseCase.listarConjuntos("ELECTROMECANICO", false).get(0).elementos().get(0).repuestos().stream()
-                .map(x -> x.nombre()).toList();
-    }
-
-    private RepuestoDesdeTipoRequest pedido(String nombre, Integer meses, Integer horas) {
-        var ce = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(bombas.id()).get(0);
-        return new RepuestoDesdeTipoRequest(bombas.id(), ce.getElemento().getId(), nombre, null, meses, horas);
-    }
-
-    @Test
-    void unComponenteSeVuelveRepuestoDelElemento() {
-        electromecanico.setUsaRepuestos(true);
-        TipoEquipoResponse t = bombaEstandar();
-        RepuestoResponse r = tiposUseCase.crearRepuesto(t.id(), pedido("  Retenedor  85x110 ", null, 4000), usuario);
-        assertEquals("Retenedor 85x110", r.nombre());
-        assertEquals(4000, r.vidaUtilHoras());
-        assertEquals(List.of("6313-C3", "Empaque", "Retenedor 85x110"), repuestosDeRodamientos());
-
-        // Otra vez el mismo (escrito distinto): 409, no se duplica.
-        ResponseStatusException dup = assertThrows(ResponseStatusException.class,
-                () -> tiposUseCase.crearRepuesto(t.id(), pedido("RETENEDOR 85X110", null, null), usuario));
-        assertEquals(HttpStatus.CONFLICT, dup.getStatusCode());
-
-        // Dar meses y horas a la vez no vale.
-        ResponseStatusException vida = assertThrows(ResponseStatusException.class,
-                () -> tiposUseCase.crearRepuesto(t.id(), pedido("Sello", 6, 4000), usuario));
-        assertEquals(HttpStatus.BAD_REQUEST, vida.getStatusCode());
-    }
-
-    @Test
-    void unPorRevisarConElMismoNombreSeConfirmaEnVezDeDuplicarse() {
-        electromecanico.setUsaRepuestos(true);
-        TipoEquipoResponse t = bombaEstandar();
-        var ce = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(bombas.id()).get(0);
-        RepuestoEntity provisional = repuestoRepository.save(RepuestoEntity.builder().conjuntoElemento(ce)
-                .nombre("Nucleo de acople").provisional(true).build());
-        RepuestoResponse r = tiposUseCase.crearRepuesto(t.id(), pedido("Núcleo de acople", 12, null), usuario);
-        assertEquals(provisional.getId(), r.id());
-        assertEquals("Núcleo de acople", r.nombre());
-        assertEquals(12, r.vidaUtilMeses());
-        assertFalse(repuestoRepository.findById(r.id()).orElseThrow().getProvisional());
-    }
-
-    @Test
-    void siElElementoUsaUnaListaElRepuestoVaALaLista() {
-        electromecanico.setUsaRepuestos(true);
-        TipoEquipoResponse t = bombaEstandar();
-        var ce = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(bombas.id()).get(0);
-        ListaRepuestosEntity lista = listaRepuestosRepository.save(ListaRepuestosEntity.builder()
-                .disciplina(electromecanico).nombre("Rodamientos SKF").build());
-        ce.setListaRepuestos(lista);
-        RepuestoResponse r = tiposUseCase.crearRepuesto(t.id(), pedido("6315-C3", null, 5000), usuario);
-        RepuestoEntity guardado = repuestoRepository.findById(r.id()).orElseThrow();
-        assertEquals(lista.getId(), guardado.getLista().getId());
-        assertNull(guardado.getConjuntoElemento());
-    }
-
-    @Test
-    void sinRepuestosEnLaDisciplinaOElementoAjenoNoSeCrea() {
-        TipoEquipoResponse t = bombaEstandar();
-        ResponseStatusException sinRepuestos = assertThrows(ResponseStatusException.class,
-                () -> tiposUseCase.crearRepuesto(t.id(), pedido("Retenedor", null, null), usuario));
-        assertEquals(HttpStatus.BAD_REQUEST, sinRepuestos.getStatusCode());
-
-        electromecanico.setUsaRepuestos(true);
-        assertThrows(RuntimeException.class, () -> tiposUseCase.crearRepuesto(t.id(),
-                new RepuestoDesdeTipoRequest(bombas.id(), 999_999L, "Retenedor", null, null, null), usuario));
     }
 }

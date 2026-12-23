@@ -11,6 +11,8 @@ import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import lombok.NoArgsConstructor;
 
 /**
@@ -82,6 +84,23 @@ public class ConjuntoElementoEntity {
     @JoinColumn(name = "lista_repuestos_id")
     private ListaRepuestosEntity listaRepuestos;
 
+    /**
+     * Fila proyectada de un componente del tipo de equipo (V74): la ven solo los equipos de ese tipo y se edita en el
+     * tipo, nunca en el conjunto. null = elemento propio del conjunto (lo de siempre).
+     */
+    @ManyToOne
+    @JoinColumn(name = "tipo_equipo_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private TipoEquipoEntity tipoEquipo;
+
+    /** El componente que proyecta esta fila (V74); null en los elementos propios. */
+    @ManyToOne
+    @JoinColumn(name = "tipo_componente_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private TipoEquipoComponenteEntity tipoComponente;
+
     /** Lo agregó un operario con "Otro" desde el móvil; el administrador lo revisa. */
     @Builder.Default
     @Column(nullable = false)
@@ -91,4 +110,9 @@ public class ConjuntoElementoEntity {
     @Builder.Default
     @Column(nullable = false)
     private Boolean status = true;
+
+    /** ¿Es un elemento propio del conjunto (no viene de un tipo de equipo)? */
+    public boolean esPropio() {
+        return tipoEquipo == null;
+    }
 }
