@@ -36,61 +36,7 @@ CREATE INDEX idx_mant_ejecucion_elemento_elemento ON mant_ejecucion_elemento(ele
 ALTER TABLE mant_ejecucion ADD COLUMN conjunto_otro VARCHAR(200);
 ALTER TABLE mant_ejecucion ADD COLUMN elemento_otro VARCHAR(200);
 
--- --- Catálogos eléctricos iniciales (se editan después desde Configuración) ---
--- ON CONFLICT: si alguien ya creó alguno desde la web con el mismo nombre, no se duplica.
-
-INSERT INTO mant_conjunto (nombre, disciplina_id)
-SELECT v.nombre, d.id
-FROM (VALUES
-    ('Subestación'),
-    ('Gabinetes de control'),
-    ('Red de media tensión'),
-    ('Generador VAR'),
-    ('Iluminación'),
-    ('Motores'),
-    ('Transformador'),
-    ('Postes')
-) AS v(nombre)
-CROSS JOIN mant_disciplina d
-WHERE d.codigo = 'ELECTRICO'
-ON CONFLICT (nombre, disciplina_id) DO NOTHING;
-
-INSERT INTO mant_elemento (nombre, disciplina_id, provisional)
-SELECT v.nombre, d.id, FALSE
-FROM (VALUES
-    ('Variador de velocidad'),
-    ('Arrancador suave'),
-    ('PLC / sistema de control'),
-    ('Breaker'),
-    ('Contactores'),
-    ('Relés de protección'),
-    ('Transformador'),
-    ('Sistema de puesta a tierra'),
-    ('Cableado y conexiones'),
-    ('Sensores / instrumentación'),
-    ('Gabinete eléctrico'),
-    ('Motor eléctrico'),
-    ('Generador VAR'),
-    ('Red media tensión'),
-    ('Arranque'),
-    ('Subestación'),
-    ('Iluminación'),
-    ('Reconectador'),
-    ('Postes')
-) AS v(nombre)
-CROSS JOIN mant_disciplina d
-WHERE d.codigo = 'ELECTRICO'
-ON CONFLICT (nombre, disciplina_id) DO NOTHING;
-
--- Actividades del cronograma anual eléctrico, habilitadas para el móvil.
-INSERT INTO mant_actividad (nombre, disciplina_id, nombre_corto, captura_movil_habilitada)
-SELECT v.nombre, d.id, v.corto, TRUE
-FROM (VALUES
-    ('Inspección eléctrica y electrónica general de estaciones', 'Insp. eléctrica general'),
-    ('Limpieza cárcamos/retiro de polvo/ajuste de contactos (gabinetes, bornes)', 'Limpieza y contactos'),
-    ('Limpieza subestaciones/verificar tierra/nivel aceite transformador', 'Subestación y trafo'),
-    ('Inspección y arreglo de hallazgos línea MT', 'Línea MT')
-) AS v(nombre, corto)
-CROSS JOIN mant_disciplina d
-WHERE d.codigo = 'ELECTRICO'
-ON CONFLICT (nombre, disciplina_id) DO NOTHING;
+-- --- Sin catálogos iniciales ----------------------------------------------
+-- Los conjuntos, elementos y actividades de Eléctrico se crean a mano desde Configuración en cada ambiente
+-- (2026-12-24: los que sembraba esta migración confundían al armar una base desde cero). Esta versión nunca
+-- llegó a producción.

@@ -16,13 +16,8 @@ CREATE TABLE mant_motivo_retraso (
 );
 CREATE UNIQUE INDEX uq_mant_motivo_retraso_nombre ON mant_motivo_retraso (LOWER(nombre)) WHERE status;
 
--- Lista inicial (la del diseño aprobado); el administrador la ajusta en cada ambiente.
-INSERT INTO mant_motivo_retraso (nombre, orden) VALUES
-    ('Faltaron repuestos o materiales', 1),
-    ('Clima o vía de acceso', 2),
-    ('No hubo transporte', 3),
-    ('Se atendió una emergencia u otra prioridad', 4),
-    ('La estación estaba en operación', 5);
+-- Sin lista inicial: el administrador crea los motivos en Configuración (2026-12-24). El móvil siempre ofrece
+-- «Otro motivo» con texto libre, así que la pregunta funciona aunque la lista esté vacía.
 
 ALTER TABLE mant_ejecucion ADD COLUMN motivo_retraso_id BIGINT REFERENCES mant_motivo_retraso(id);
 ALTER TABLE mant_ejecucion ADD COLUMN motivo_retraso_detalle VARCHAR(300);
