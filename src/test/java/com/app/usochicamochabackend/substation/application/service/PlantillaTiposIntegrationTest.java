@@ -116,7 +116,7 @@ class PlantillaTiposIntegrationTest {
 
     private List<ElementoDeConjuntoResponse> paraEquipo(ItemCatalogoResponse conjunto, Long equipoId) {
         EquipoEntity equipo = equipoId == null ? null : equipoRepository.findById(equipoId).orElseThrow();
-        return catalogoElementos.paraEquipo(conjunto.id(), equipo);
+        return catalogoElementos.paraEquipo(conjuntoRepository.findById(conjunto.id()).orElseThrow(), equipo);
     }
 
     private static List<String> nombres(List<ElementoDeConjuntoResponse> elementos) {
@@ -128,18 +128,18 @@ class PlantillaTiposIntegrationTest {
         TipoEquipoResponse t = motorWeg();
         EquipoResponse m1 = motor1(t.id());
 
-        // Eléctrico: lo propio (Bornera) más lo del tipo marcado para Eléctrico; Rodamientos está en los dos y vale el del tipo.
+        // Eléctrico: solo lo del tipo marcado para Eléctrico. Lo propio del conjunto (Bornera) es de los equipos sin tipo.
         List<ElementoDeConjuntoResponse> electrico = paraEquipo(motores, m1.id());
-        assertEquals(List.of("Bornera", "Rodamientos", "Devanado"), nombres(electrico));
-        assertEquals(t.id(), electrico.get(1).tipoEquipoId(), "Rodamientos viene del tipo");
-        assertTrue(electrico.get(2).pideDetalle());
+        assertEquals(List.of("Rodamientos", "Devanado"), nombres(electrico));
+        assertEquals(t.id(), electrico.get(0).tipoEquipoId(), "Rodamientos viene del tipo");
+        assertTrue(electrico.get(1).pideDetalle());
         // Electromecánico: Rodamientos con su medida y Sello; nunca Devanado ni la Placa (sin casillas, solo F18).
         List<ElementoDeConjuntoResponse> em = paraEquipo(motor, m1.id());
         assertEquals(List.of("Rodamientos", "Sello mecánico"), nombres(em));
         assertEquals(List.of("Temperatura"), em.get(0).medidas().stream().map(x -> x.nombre()).toList());
         assertEquals(12, em.get(1).vidaUtilMeses());
         // Los repuestos del componente son una sola lista para las dos disciplinas.
-        assertEquals(electrico.get(1).listaRepuestosId(), em.get(0).listaRepuestosId());
+        assertEquals(electrico.get(0).listaRepuestosId(), em.get(0).listaRepuestosId());
         assertEquals(List.of("6313-C3"), em.get(0).repuestos().stream().map(x -> x.nombre()).toList());
         assertEquals(20000, em.get(0).vidaUtilHoras());
 
@@ -165,7 +165,7 @@ class PlantillaTiposIntegrationTest {
                 "Motor 1", null, null, null, null, null, null, null, null, null, null, null, List.of(motor.id()), null, null,
                 null, null, List.of(devanado)), usuario);
         assertEquals(List.of(devanado), sinDevanado.componentesQuitados());
-        assertEquals(List.of("Bornera", "Rodamientos"), nombres(paraEquipo(motores, m1.id())));
+        assertEquals(List.of("Rodamientos"), nombres(paraEquipo(motores, m1.id())));
 
         // Un componente que no es de su tipo no vale.
         ResponseStatusException ajeno = assertThrows(ResponseStatusException.class, () -> equiposUseCase.actualizarEquipo(
@@ -178,7 +178,7 @@ class PlantillaTiposIntegrationTest {
     void cambiarLaPlantillaSeVeEnTodosSusEquiposYSinEquiposSeRecoge() {
         TipoEquipoResponse t = motorWeg();
         EquipoResponse m1 = motor1(t.id());
-        // Se desmarca Eléctrico en Rodamientos: en Eléctrico vuelve a valer el propio del conjunto.
+        // Se desmarca Eléctrico en Rodamientos: en Eléctrico deja de preguntarse (no vuelve el propio del conjunto).
         var rod = t.componentes().get(0);
         TipoEquipoResponse editado = tiposUseCase.actualizar(t.id(), new TipoEquipoRequest("Motor WEG 150 HP", List.of(
                 new TipoEquipoRequest.Componente(rod.id(), rod.codigo(), rod.descripcion(), rod.cantidad(),
@@ -188,8 +188,7 @@ class PlantillaTiposIntegrationTest {
                 new TipoEquipoRequest.Componente(t.componentes().get(3).id(), null, "Placa", "1")),
                 null, null, t.version()), usuario);
         List<ElementoDeConjuntoResponse> electrico = paraEquipo(motores, m1.id());
-        assertEquals(List.of("Rodamientos", "Bornera", "Devanado"), nombres(electrico));
-        assertNull(electrico.get(0).tipoEquipoId());
+        assertEquals(List.of("Devanado"), nombres(electrico));
         assertEquals(List.of("6313-C3"), paraEquipo(motor, m1.id()).get(0).repuestos().stream().map(x -> x.nombre()).toList(),
                 "Los repuestos no se tocan si no vienen");
 
@@ -211,7 +210,7 @@ class PlantillaTiposIntegrationTest {
         EquipoResponse m1 = motor1(t.id());
         catalogAdminUseCase.guardarElementosConjunto(motores.id(), new ConjuntoElementosRequest(List.of(
                 new ConjuntoElementosRequest.Item(null, "Bornera", false, List.of()))), usuario);
-        assertEquals(List.of("Bornera", "Rodamientos", "Devanado"), nombres(paraEquipo(motores, m1.id())));
+        assertEquals(List.of("Rodamientos", "Devanado"), nombres(paraEquipo(motores, m1.id())));
     }
 
     @Test
@@ -371,5 +370,105 @@ class PlantillaTiposIntegrationTest {
                         List.of(new TipoEquipoRequest.Medida("ELECTROMECANICO", "Vibración", "NUMERO", null, null, null, null,
                                 null, null)))), null, null, null), usuario));
         assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+    }
+
+    // ---- Una sola fuente por equipo (2026-12-24) ----
+
+    private TipoEquipoResponse tipo(String nombre, String rol, String... componentes) {
+        return tiposUseCase.crear(new TipoEquipoRequest(nombre, java.util.Arrays.stream(componentes)
+                .map(c -> new TipoEquipoRequest.Componente(null, null, c, "1", List.of("ELECTROMECANICO"), false, false, null,
+                        null, List.of(), List.of())).toList(), List.of(), rol, null), usuario);
+    }
+
+    private ConjuntoElementosRequest.Item dePar(String nombre, String destino) {
+        return new ConjuntoElementosRequest.Item(null, nombre, false, List.of(), null, null, List.of(), destino, false, null);
+    }
+
+    private EquipoEntity delPar(String rol) {
+        return equipoRepository.activosEnConjunto(ayalas.getId(), linea.id()).stream()
+                .filter(e -> rol.equals(e.getRolPar())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void quitarTodosLosComponentesNoHaceVolverLosDelConjunto() {
+        TipoEquipoResponse t = motorWeg();
+        EquipoResponse m1 = motor1(t.id());
+        equiposUseCase.actualizarEquipo(m1.id(), new EquipoRequest(ayalas.getId(), motores.id(), "Motor 1", null, null, null,
+                null, null, null, null, null, null, null, null, List.of(motor.id()), null, null, null, null,
+                List.of(t.componentes().get(0).id(), t.componentes().get(1).id())), usuario);
+        assertEquals(List.of(), nombres(paraEquipo(motores, m1.id())));
+    }
+
+    @Test
+    void enUnParCadaEquipoTieneLoSuyoSinRepetirLoDeSuTipo() {
+        catalogAdminUseCase.guardarElementosConjunto(linea.id(), new ConjuntoElementosRequest(List.of(
+                dePar("Rodamientos", "AMBOS"), dePar("Empaque", "AMBOS"), dePar("Motor eléctrico", "MOTOR"),
+                dePar("Sello mecánico", "BOMBA"))), usuario);
+        TipoEquipoResponse deMotor = tipo("Motor línea", "MOTOR", "Rodamientos", "Tapa");
+        catalogAdminUseCase.actualizarConjunto(linea.id(), new ItemCatalogoRequest("Conjunto Motor-Bomba", "ELECTROMECANICO",
+                null, null, null, null, null, deMotor.id(), null), usuario);
+        var conjunto = conjuntoRepository.findById(linea.id()).orElseThrow();
+        List<EquipoEntity> par = catalogoEquipos.paraPar(ayalas, conjunto, null, null, null, conjunto.getDisciplina(), false);
+        EquipoEntity m = delPar(EquipoEntity.ROL_MOTOR);
+        EquipoEntity b = delPar(EquipoEntity.ROL_BOMBA);
+
+        assertEquals(java.util.Set.of("Empaque", "Rodamientos del motor", "Tapa del motor"),
+                java.util.Set.copyOf(nombres(paraEquipo(linea, m.getId()))));
+        assertEquals(java.util.Set.of("Rodamientos", "Empaque", "Sello mecánico"),
+                java.util.Set.copyOf(nombres(paraEquipo(linea, b.getId()))));
+
+        // «Rodamientos» del conjunto con «Los dos» va solo a la bomba; «Empaque», a los dos.
+        ElementoDeConjuntoResponse rod = paraEquipo(linea, b.getId()).stream()
+                .filter(e -> e.nombre().equals("Rodamientos")).findFirst().orElseThrow();
+        ElementoDeConjuntoResponse emp = paraEquipo(linea, b.getId()).stream()
+                .filter(e -> e.nombre().equals("Empaque")).findFirst().orElseThrow();
+        assertEquals(List.of(b.getId()), catalogoElementos.losQueLoLlevan(conjunto, elemento(rod.id()), par).stream()
+                .map(EquipoEntity::getId).toList());
+        assertEquals(2, catalogoElementos.losQueLoLlevan(conjunto, elemento(emp.id()), par).size());
+    }
+
+    private com.app.usochicamochabackend.substation.infrastructure.entity.ElementoEntity elemento(Long id) {
+        return conjuntoElementoRepository.findAll().stream().map(ConjuntoElementoEntity::getElemento)
+                .filter(e -> e.getId().equals(id)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void loQueElTipoYaTraeSeReconoceAunqueSeEscribaConOtro() {
+        TipoEquipoResponse t = motorWeg();
+        EquipoEntity m1 = equipoRepository.findById(motor1(t.id()).id()).orElseThrow();
+        var conjunto = conjuntoRepository.findById(motores.id()).orElseThrow();
+        assertEquals("Devanado", catalogoElementos.componenteDelTipo(conjunto, m1, " devanado ").orElseThrow().getNombre());
+        assertTrue(catalogoElementos.componenteDelTipo(conjunto, m1, "Sello mecánico").isEmpty(), "es de Electromecánico");
+        assertTrue(catalogoElementos.componenteDelTipo(conjunto, m1, "Bornera").isEmpty(), "es del conjunto, no del tipo");
+        assertTrue(catalogoElementos.componenteDelTipo(conjunto, null, "Devanado").isEmpty());
+    }
+
+    /** La Bomba 1 de Electromecánico no entra en «Motores» de Eléctrico aunque el celular mande su id. */
+    @Test
+    void unaBombaOUnEquipoDeOtroTipoNoSeVinculaAMotores() {
+        TipoEquipoResponse t = motorWeg();
+        catalogAdminUseCase.actualizarConjunto(motores.id(), new ItemCatalogoRequest("Motores", "ELECTRICO", null, true, true,
+                null, null, t.id(), null), usuario);
+        var par = conjuntoRepository.findById(linea.id()).orElseThrow();
+        catalogoEquipos.paraPar(ayalas, par, null, null, null, par.getDisciplina(), false);
+        EquipoEntity b = delPar(EquipoEntity.ROL_BOMBA);
+        EquipoEntity m = delPar(EquipoEntity.ROL_MOTOR);
+        var destino = conjuntoRepository.findById(motores.id()).orElseThrow();
+
+        catalogoEquipos.paraMarca(ayalas, destino, b.getId(), destino.getDisciplina(), false);
+        assertTrue(equipoRepository.activosEnConjunto(ayalas.getId(), motores.id()).stream()
+                .noneMatch(e -> e.getId().equals(b.getId())));
+        // El motor de la línea sí es de las dos especialidades.
+        assertEquals(m.getId(), catalogoEquipos.paraMarca(ayalas, destino, m.getId(), destino.getDisciplina(), false).getId());
+
+        // Con un solo motor vinculado, lo marcado en la bomba no se le pasa a él: queda sin equipo.
+        assertNull(catalogoEquipos.paraMarca(ayalas, destino, b.getId(), destino.getDisciplina(), false));
+
+        TipoEquipoResponse valvula = tipo("Válvula", null, "Asiento");
+        EquipoResponse v = equiposUseCase.crearEquipo(new EquipoRequest(ayalas.getId(), motor.id(), "Válvula 1", null, null,
+                null, null, null, null, null, null, null, null, null, List.of(), null, null, valvula.id(), null, null), usuario);
+        catalogoEquipos.paraMarca(ayalas, destino, v.id(), destino.getDisciplina(), false);
+        assertTrue(equipoRepository.activosEnConjunto(ayalas.getId(), motores.id()).stream()
+                .noneMatch(e -> e.getId().equals(v.id())));
     }
 }
