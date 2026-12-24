@@ -254,6 +254,35 @@ class PlantillaTiposIntegrationTest {
     }
 
     @Test
+    void alCrearUnConjuntoSeGuardaSuTipoPorDefecto() {
+        // Prueba conjunta 2026-12-23: el tipo elegido al crear el conjunto se perdía; solo quedaba al editarlo.
+        TipoEquipoResponse valvula = tiposUseCase.crear(new TipoEquipoRequest("Válvula de control", List.of(
+                new TipoEquipoRequest.Componente(null, null, "Piloto", "1", List.of("ELECTROMECANICO"), false, false,
+                        null, null, List.of(), List.of())), List.of(), "VALVULA", null), usuario);
+        ItemCatalogoResponse creado = catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Válvulas nuevas",
+                "ELECTROMECANICO", "VALVULA", true, false, null, false, valvula.id(), null), usuario);
+        assertEquals(valvula.id(), creado.tipoEquipoId());
+        assertEquals(valvula.id(), conjuntoRepository.findById(creado.id()).orElseThrow().getTipoEquipo().getId());
+        assertTrue(conjuntoElementoRepository.findByTipoEquipo_Id(valvula.id()).stream()
+                .anyMatch(f -> f.getConjunto().getId().equals(creado.id())), "sus componentes ya se ven en el conjunto");
+
+        TipoEquipoResponse motorTipo = tiposUseCase.crear(new TipoEquipoRequest("Motor nuevo par", List.of(), List.of(),
+                "MOTOR", null), usuario);
+        TipoEquipoResponse bombaTipo = tiposUseCase.crear(new TipoEquipoRequest("Bomba nuevo par", List.of(), List.of(),
+                "BOMBA", null), usuario);
+        ItemCatalogoResponse par = catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Par nuevo", "ELECTROMECANICO",
+                "BOMBA", null, false, null, true, motorTipo.id(), bombaTipo.id()), usuario);
+        assertEquals(motorTipo.id(), par.tipoEquipoId());
+        assertEquals(bombaTipo.id(), par.tipoEquipoBombaId());
+        // En un par, el del motor debe tener rol Motor: no se crea.
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> catalogAdminUseCase.crearConjunto(
+                new ItemCatalogoRequest("Par mal", "ELECTROMECANICO", "BOMBA", null, false, null, true, bombaTipo.id(), null),
+                usuario));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+        assertTrue(conjuntoRepository.findAll().stream().noneMatch(c -> "Par mal".equals(c.getNombre())));
+    }
+
+    @Test
     void enUnParElTipoPorDefectoDebeTenerElRolDeSuParte() {
         TipoEquipoResponse bombaTipo = tiposUseCase.crear(new TipoEquipoRequest("Bomba línea", List.of(), List.of(), "BOMBA",
                 null), usuario);
