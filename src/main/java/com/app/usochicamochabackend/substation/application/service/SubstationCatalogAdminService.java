@@ -358,7 +358,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         validarUnico(conjuntoRepository.findByDisciplina_CodigoOrderByNombreAsc(disciplina.getCodigo()),
                 ConjuntoEntity::getId, ConjuntoEntity::getNombre, nombre, null, "el conjunto", disciplina);
 
-        ConjuntoEntity guardado = conjuntoRepository.save(ConjuntoEntity.builder()
+        ConjuntoEntity conjunto = ConjuntoEntity.builder()
                 .nombre(nombre)
                 .disciplina(disciplina)
                 .icono(validarIcono(request.icono()))
@@ -366,7 +366,23 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                 .variosEquipos(Boolean.TRUE.equals(request.variosEquipos()) || Boolean.TRUE.equals(request.esPar()))
                 .llevaHoras(Boolean.TRUE.equals(request.llevaHoras()))
                 .esPar(Boolean.TRUE.equals(request.esPar()))
-                .build());
+                .build();
+        // El tipo de los equipos que nacen con la primera visita (en un par, el del motor y el de la bomba) se elige
+        // también al crearlo, no solo al editarlo (prueba conjunta 2026-12-23: se perdía).
+        var tipoMotor = request.tipoEquipoId() != null ? tipoPorDefecto(request.tipoEquipoId()) : null;
+        var tipoBomba = Boolean.TRUE.equals(conjunto.getEsPar()) && request.tipoEquipoBombaId() != null
+                ? tipoPorDefecto(request.tipoEquipoBombaId()) : null;
+        revisarTiposPorDefecto(conjunto, tipoMotor, tipoBomba);
+        conjunto.setTipoEquipo(tipoMotor);
+        conjunto.setTipoEquipoBomba(tipoBomba);
+        ConjuntoEntity guardado = conjuntoRepository.saveAndFlush(conjunto);
+        if (tipoMotor != null || tipoBomba != null) {
+            java.util.List<com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity> tipos =
+                    new java.util.ArrayList<>();
+            tipos.add(tipoMotor);
+            tipos.add(tipoBomba);
+            plantillaTipos.sincronizar(tipos);
+        }
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha creado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");
