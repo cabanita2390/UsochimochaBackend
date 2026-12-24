@@ -269,11 +269,11 @@ public class ExportacionHojaVidaService {
      */
     private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<SubstationHojaVidaService.VisitaF18> visitas, TipoEquipoResponse tipo) {
         EquipoResponse eq = e.equipo();
-        // Los del tipo menos los que este equipo no tiene (V74).
+        // Los del tipo menos los que este equipo no tiene (V74) y los que solo se preguntan en la visita (V75).
         java.util.Set<Long> quitados = eq.componentesQuitados() == null ? java.util.Set.of()
                 : new java.util.HashSet<>(eq.componentesQuitados());
         List<String[]> componentes = tipo == null ? List.of() : tipo.componentes().stream()
-                .filter(c -> !quitados.contains(c.id()))
+                .filter(c -> !quitados.contains(c.id()) && !Boolean.FALSE.equals(c.saleEnF18()))
                 .map(c -> new String[]{nn(c.codigo()), c.descripcion(), nn(c.cantidad())}).toList();
         List<String[]> preventivo = tipo == null ? List.of() : tipo.preventivo().stream()
                 .map(p -> new String[]{p.actividad(), nn(p.periodicidad()), nn(p.materiales())}).toList();

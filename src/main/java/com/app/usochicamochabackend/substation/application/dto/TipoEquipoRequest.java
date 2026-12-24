@@ -43,8 +43,18 @@ public record TipoEquipoRequest(
             @Schema(description = "V74: sus repuestos (referencias), en orden; sirven en todas sus disciplinas. null = no "
                     + "se cambian; vacía = se quitan") @Valid List<ConjuntoElementosRequest.RepuestoItem> repuestos,
             @Schema(description = "V74: lo que se mide, cada una con su disciplina. null = no se cambia; vacía = se quitan")
-            @Valid List<Medida> medidas
+            @Valid List<Medida> medidas,
+            @Schema(description = "V75: sale en «Componentes» del F18; false = solo se pregunta en la visita (necesita alguna "
+                    + "disciplina). null = no se cambia") Boolean saleEnF18
     ) {
+        /** Sin «Sale en el F18» (clientes anteriores a V75): no se cambia. */
+        public Componente(Long id, String codigo, String descripcion, String cantidad, List<String> disciplinas,
+                Boolean pideDetalle, Boolean pasoPropio, Integer vidaUtilMeses, Integer vidaUtilHoras,
+                List<ConjuntoElementosRequest.RepuestoItem> repuestos, List<Medida> medidas) {
+            this(id, codigo, descripcion, cantidad, disciplinas, pideDetalle, pasoPropio, vidaUtilMeses, vidaUtilHoras,
+                    repuestos, medidas, null);
+        }
+
         /** Solo la ficha del F18 (clientes anteriores a V74): lo demás no se cambia. */
         public Componente(Long id, String codigo, String descripcion, String cantidad) {
             this(id, codigo, descripcion, cantidad, null, null, null, null, null, null, null);

@@ -35,11 +35,12 @@ public record TipoEquipoResponse(
             Integer vidaUtilHoras,
             @Schema(description = "V74: sus repuestos (referencias), los «Por revisar» incluidos") List<RepuestoResponse> repuestos,
             @Schema(description = "V74: lo que se mide, cada una con su disciplina") List<Medida> medidas,
-            @Schema(description = "V74: se cambia (tiene repuestos o vida útil de cambio total)") Boolean seCambia
+            @Schema(description = "V74: se cambia (tiene repuestos o vida útil de cambio total)") Boolean seCambia,
+            @Schema(description = "V75: sale en «Componentes» del F18; false = solo se pregunta en la visita") Boolean saleEnF18
     ) {
         /** Solo la ficha del F18 (anterior a V74). */
         public Componente(Long id, String codigo, String descripcion, String cantidad) {
-            this(id, codigo, descripcion, cantidad, List.of(), false, false, null, null, List.of(), List.of(), false);
+            this(id, codigo, descripcion, cantidad, List.of(), false, false, null, null, List.of(), List.of(), false, true);
         }
     }
 

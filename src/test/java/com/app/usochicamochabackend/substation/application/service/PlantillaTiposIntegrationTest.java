@@ -58,6 +58,7 @@ class PlantillaTiposIntegrationTest {
     @Autowired private SubstationEquiposUseCase equiposUseCase;
     @Autowired private CatalogoElementos catalogoElementos;
     @Autowired private CatalogoEquipos catalogoEquipos;
+    @Autowired private ExportacionHojaVidaService exportacion;
     @Autowired private com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository conjuntoRepository;
     @Autowired private UserRepositoryJpa userRepositoryJpa;
     @Autowired private DisciplinaRepository disciplinaRepository;
@@ -250,6 +251,65 @@ class PlantillaTiposIntegrationTest {
         EquipoEntity bombaNacida = nacidos.stream().filter(e -> EquipoEntity.ROL_BOMBA.equals(e.getRolPar())).findFirst().orElseThrow();
         assertTrue(nombres(paraEquipo(linea, bombaNacida.getId())).contains("Impulsor de la bomba"));
         assertFalse(nombres(paraEquipo(linea, bombaNacida.getId())).contains("Rodamientos del motor"));
+    }
+
+    @Test
+    void aCadaValvulaSeLePreguntaSoloSuClaseYElF18QuedaComoElPapel() throws Exception {
+        // Revisión contra los Excel 2026-12-24: calificar una válvula de control obligaba a calificar también las mariposas.
+        ItemCatalogoResponse valvulas = catalogAdminUseCase.crearConjunto(new ItemCatalogoRequest("Válvulas", "ELECTROMECANICO",
+                "VALVULA", true, false), usuario);
+        catalogAdminUseCase.guardarElementosConjunto(valvulas.id(), new ConjuntoElementosRequest(List.of(
+                new ConjuntoElementosRequest.Item(null, "Válvulas de control", false, List.of()),
+                new ConjuntoElementosRequest.Item(null, "Válvulas mariposa", false, List.of()))), usuario);
+        TipoEquipoResponse mariposa = tiposUseCase.crear(new TipoEquipoRequest("Válvula mariposa", List.of(
+                new TipoEquipoRequest.Componente(null, null, "Junta inferior", "1"),
+                soloVisita(null, "Válvulas mariposa", List.of("ELECTROMECANICO"))), List.of(), "VALVULA", null), usuario);
+        assertEquals(List.of(true, false), mariposa.componentes().stream().map(TipoEquipoResponse.Componente::saleEnF18).toList());
+        EquipoResponse m = valvula(valvulas, "Mariposa 1", mariposa.id());
+        EquipoResponse control = valvula(valvulas, "Control 1", null);
+
+        assertEquals(List.of("Válvulas mariposa"), nombres(paraEquipo(valvulas, m.id())));
+        assertEquals(List.of("Válvulas de control", "Válvulas mariposa"), nombres(paraEquipo(valvulas, control.id())),
+                "sin tipo, lo del conjunto");
+
+        var p = new com.app.usochicamochabackend.common.excel.reporte.PeticionReporte(null, java.util.Map.of(
+                "estacionId", ayalas.getId().toString(), "disciplina", "ELECTROMECANICO", "equipoId", m.id().toString()),
+                null, "supervisor");
+        String f18 = "";
+        try (var libro = new com.app.usochicamochabackend.common.excel.LibroExcel("F18", "supervisor",
+                com.app.usochicamochabackend.common.excel.Periodo.todo())) {
+            exportacion.llenarF18(libro, p);
+            try (var wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(libro.bytes()))) {
+                StringBuilder t = new StringBuilder();
+                wb.getSheet("AYALAS").forEach(fila -> fila.forEach(c -> t.append(c).append('\n')));
+                f18 = t.toString();
+            }
+        }
+        assertTrue(f18.contains("Junta inferior"), "la pieza del papel");
+        assertFalse(f18.contains("Válvulas mariposa"), "la válvula entera no es una pieza suya");
+
+        // Un cliente anterior (sin el dato) no lo cambia; la copia lo conserva.
+        TipoEquipoResponse otra = tiposUseCase.actualizar(mariposa.id(), new TipoEquipoRequest("Válvula mariposa",
+                mariposa.componentes().stream().map(c -> new TipoEquipoRequest.Componente(c.id(), c.codigo(), c.descripcion(),
+                        c.cantidad())).toList(), null), usuario);
+        assertEquals(List.of(true, false), otra.componentes().stream().map(TipoEquipoResponse.Componente::saleEnF18).toList());
+        assertEquals(List.of(true, false), tiposUseCase.duplicar(mariposa.id(), usuario).componentes().stream()
+                .map(TipoEquipoResponse.Componente::saleEnF18).toList());
+
+        // Ni en el F18 ni en una visita: no se vería en ningún lado.
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, () -> tiposUseCase.crear(new TipoEquipoRequest(
+                "Válvula mal", List.of(soloVisita(null, "Nada", List.of())), List.of(), "VALVULA", null), usuario));
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+    }
+
+    private static TipoEquipoRequest.Componente soloVisita(Long id, String nombre, List<String> disciplinas) {
+        return new TipoEquipoRequest.Componente(id, null, nombre, null, disciplinas, false, false, null, null, List.of(),
+                List.of(), false);
+    }
+
+    private EquipoResponse valvula(ItemCatalogoResponse conjunto, String nombre, Long tipoId) {
+        return equiposUseCase.crearEquipo(new EquipoRequest(ayalas.getId(), conjunto.id(), nombre, null, null, null, null,
+                null, null, null, null, null, null, null, List.of(), null, null, tipoId, null, null), usuario);
     }
 
     @Test
@@ -470,5 +530,22 @@ class PlantillaTiposIntegrationTest {
         catalogoEquipos.paraMarca(ayalas, destino, v.id(), destino.getDisciplina(), false);
         assertTrue(equipoRepository.activosEnConjunto(ayalas.getId(), motores.id()).stream()
                 .noneMatch(e -> e.getId().equals(v.id())));
+    }
+
+    /** Un equipo sin tipo que no es de lo que lleva el conjunto no se vincula; un motor sí entra en «Motores». */
+    @Test
+    void unEquipoSinTipoDeOtraClaseNoSeVincula() {
+        var destino = conjuntoRepository.findById(motores.id()).orElseThrow();
+        EquipoResponse tablero = equiposUseCase.crearEquipo(new EquipoRequest(ayalas.getId(), motor.id(), "Tablero 1", null,
+                null, null, null, null, null, null, null, null, null, null, List.of(), null), usuario);
+
+        catalogoEquipos.paraMarca(ayalas, destino, tablero.id(), destino.getDisciplina(), false);
+        assertTrue(equipoRepository.activosEnConjunto(ayalas.getId(), motores.id()).stream()
+                .noneMatch(e -> e.getId().equals(tablero.id())));
+
+        EquipoEntity m = equipoRepository.findById(tablero.id()).orElseThrow();
+        m.setNombre("Motor A1");
+        equipoRepository.save(m);
+        assertEquals(m.getId(), catalogoEquipos.paraMarca(ayalas, destino, m.getId(), destino.getDisciplina(), false).getId());
     }
 }
