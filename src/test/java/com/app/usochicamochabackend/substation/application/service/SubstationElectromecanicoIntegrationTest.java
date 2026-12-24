@@ -438,7 +438,7 @@ class SubstationElectromecanicoIntegrationTest {
 
     @Test
     void enUnConjuntoDeUnoPorEstacionSeVinculaSoloSiTodaviaNoTieneElSuyo() {
-        ConjuntoEntity tablero = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Tablero").disciplina(motores.getDisciplina()).build());
+        ConjuntoEntity tablero = conjuntoRepository.save(ConjuntoEntity.builder().nombre("Motor auxiliar").disciplina(motores.getDisciplina()).build());
         ElementoEntity breaker = elementoRepository.save(ElementoEntity.builder().nombre("Breaker").disciplina(motores.getDisciplina()).build());
         meter(tablero, breaker);
         EquipoResponse a1 = motorSoloDeElectromecanico("Motor A1");
