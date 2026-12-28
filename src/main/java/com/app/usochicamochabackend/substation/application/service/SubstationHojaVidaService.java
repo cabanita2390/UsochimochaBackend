@@ -239,7 +239,7 @@ public class SubstationHojaVidaService implements SubstationHojaVidaUseCase {
         // Con los componentes de su tipo (V74): el caché guarda todo el conjunto y aquí se toma lo de este equipo.
         conjuntosDeLaDisciplina(equipo, disciplina).forEach(c -> CatalogoElementos.paraEquipo(elementosPorConjunto
                         .computeIfAbsent(c.getId(), id -> catalogoElementos.elementosPorConjunto(List.of(id), true)
-                                .getOrDefault(id, List.of())), equipo)
+                                .getOrDefault(id, List.of())), Boolean.TRUE.equals(c.getEsPar()), equipo)
                 .forEach((ElementoDeConjuntoResponse el) -> nombres.putIfAbsent(el.id(), el.nombre())));
         Stream.concat(marcas.stream().map(EjecucionElementoEntity::getElemento),
                         repuestos.stream().map(EjecucionRepuestoEntity::getElemento))

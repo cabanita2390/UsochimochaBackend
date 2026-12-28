@@ -180,6 +180,16 @@ public class HojaVidaVisita {
         return equipos.size() == 1 ? equipos.get(0) : null;
     }
 
+    /** El componente con ese nombre del tipo de un equipo que la visita marcó en el conjunto; null si ninguno lo trae. */
+    private ElementoEntity delTipoMarcado(EjecucionEntity visita, ConjuntoEntity conjunto, Long equipoId, String texto) {
+        return visita.getElementos().stream()
+                .filter(m -> m.getEquipo() != null && (equipoId == null || equipoId.equals(m.getEquipo().getId()))
+                        && m.getConjunto() != null && m.getConjunto().getId().equals(conjunto.getId()))
+                .map(m -> m.getEquipo()).distinct()
+                .flatMap(e -> catalogoElementos.componenteDelTipo(conjunto, e, texto).stream())
+                .findFirst().orElse(null);
+    }
+
     private EjecucionRepuestoEntity filaDe(EjecucionEntity visita, DisciplinaEntity disciplina, RepuestoVisitaRequest r,
             boolean estricto) {
         ConjuntoEntity conjunto = r.conjuntoId() == null ? null : conjuntoRepository.findById(r.conjuntoId())
@@ -192,8 +202,12 @@ public class HojaVidaVisita {
         // (por revisar); si no vino como marca, se agrega igual.
         String elementoOtro = SubstationService.textoCorto(r.elementoOtro(), LARGO_ELEMENTO);
         if (delCatalogo == null && r.elementoId() == null && elementoOtro != null && conjunto != null) {
-            delCatalogo = catalogoElementos.elementoPorNombre(disciplina, elementoOtro, true);
-            conjuntoElemento(conjunto, delCatalogo, null);
+            // Si el tipo de un equipo que la visita marcó ya lo trae, es ese componente (como en la marca).
+            delCatalogo = delTipoMarcado(visita, conjunto, r.equipoId(), elementoOtro);
+            if (delCatalogo == null) {
+                delCatalogo = catalogoElementos.elementoPorNombre(disciplina, elementoOtro, true);
+                conjuntoElemento(conjunto, delCatalogo, null);
+            }
         }
         ElementoEntity elemento = delCatalogo;
         if (elemento == null || conjunto == null) {
@@ -226,6 +240,19 @@ public class HojaVidaVisita {
                                 .map(ConjuntoElementoEntity::getDestino).orElse(null),
                         disciplina, estricto)
                 : catalogoEquipos.paraMarca(visita.getEstacion(), conjunto, r.equipoId(), disciplina, estricto);
+
+        // Con «Los dos», un celular con el catálogo de antes manda el motor aunque lo marcado quedó solo en la bomba (el
+        // tipo del motor ya trae ese elemento con su nombre): el repuesto va donde se trabajó.
+        if (!estricto && equipo != null && equipo.esDelPar()) {
+            Long trabajado = dondeSeTrabajo(visita, conjunto, elemento);
+            if (trabajado != null && !trabajado.equals(equipo.getId())) {
+                Long actual = equipo.getSubsistema() == null ? null : equipo.getSubsistema().getId();
+                equipo = visita.getElementos().stream().map(m -> m.getEquipo())
+                        .filter(e -> e != null && e.getId().equals(trabajado) && e.getSubsistema() != null
+                                && e.getSubsistema().getId().equals(actual))
+                        .findFirst().orElse(equipo);
+            }
+        }
 
         // El repuesto: botón del catálogo, «Cambio total» u «Otro».
         RepuestoEntity repuesto = null;

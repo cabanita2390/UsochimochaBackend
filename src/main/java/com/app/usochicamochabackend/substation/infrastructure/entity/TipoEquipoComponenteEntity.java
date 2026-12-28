@@ -70,6 +70,14 @@ public class TipoEquipoComponenteEntity {
     @Column(name = "paso_propio", nullable = false)
     private Boolean pasoPropio = false;
 
+    /**
+     * V75: sale en «Componentes» del F18. false = solo se pregunta en la visita: «Válvulas mariposa» es la válvula entera
+     * (D14) y no una pieza suya, así que el papel no la trae.
+     */
+    @Builder.Default
+    @Column(name = "sale_en_f18", nullable = false)
+    private Boolean saleEnF18 = true;
+
     /** «Cambio total»: cada cuántos meses se cambia el componente entero; null si no aplica. */
     @Column(name = "vida_util_meses")
     private Integer vidaUtilMeses;

@@ -189,7 +189,7 @@ class MarcasDeVisita {
             List<Medido> medidas = medidasDeLaMarca(r.medidas(), conjunto, elemento, estricto);
             // En un par la misma marca va al motor, a la bomba o a los dos, con todo lo suyo.
             for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
-                    r.parte(), disciplina, estricto)) {
+                    r.parte(), disciplina, estricto, anteriores)) {
                 Marca m = new Marca(conjunto, elemento, SubstationService.textoCorto(r.detalle(), LARGO_DETALLE), equipo,
                         conHallazgo, conHallazgo ? SubstationService.textoCorto(r.hallazgoDetalle(), LARGO_DETALLE) : null,
                         critico, medidas, estado(r.estado(), disciplina), true);
@@ -220,6 +220,17 @@ class MarcasDeVisita {
                 continue;
             }
             ConjuntoEntity conjunto = conjuntoDeLaMarca(r.conjuntoId(), conjuntos, disciplina, estricto);
+            // Lo que el tipo del equipo ya trae («Breaker» en un motor cuyo tipo lo tiene) es ese componente: agregarlo al
+            // conjunto lo dejaba dos veces.
+            Map<EquipoEntity, ElementoEntity> delTipo = componentesDelTipo(estacion, conjunto, texto, r, disciplina);
+            if (!delTipo.isEmpty()) {
+                delTipo.forEach((equipo, componente) -> {
+                    Marca m = new Marca(conjunto, componente, null, equipo, false, null, false, List.of(),
+                            estado(r.estado(), disciplina), true);
+                    marcas.merge(m.clave(), m, (antes, ahora) -> antes.intervenido() ? antes : ahora);
+                });
+                continue;
+            }
             ElementoEntity elemento = catalogoElementos.elementoPorNombre(disciplina, texto, true);
             if (conjunto != null) {
                 ConjuntoElementoEntity ce = catalogoElementos.agregarAConjunto(conjunto, elemento, true);
@@ -230,7 +241,7 @@ class MarcasDeVisita {
                 }
             }
             for (EquipoEntity equipo : equiposDeLaMarca(estacion, conjunto, elemento, r.equipoId(), r.subsistemaId(),
-                    r.parte(), disciplina, estricto)) {
+                    r.parte(), disciplina, estricto, anteriores)) {
                 Marca m = new Marca(conjunto, elemento, null, equipo, false, null, false, List.of(),
                         estado(r.estado(), disciplina), true);
                 // Lo escribió en «Otro»: se trabajó, aunque el mismo elemento venga también solo calificado.
@@ -286,7 +297,7 @@ class MarcasDeVisita {
     }
 
     /**
-     * Los elementos del conjunto que se le preguntan a los equipos de la marca (V74): los propios más los componentes
+     * Los elementos del conjunto que se le preguntan a los equipos de la marca (V74, paraEquipo): los propios o los componentes
      * del tipo de cada uno (en una línea, los del motor y los de la bomba), sin repetir. Sin equipos, los propios.
      */
     private List<ElementoDeConjuntoResponse> elementosQueSePiden(ConjuntoEntity conjunto, List<Marca> suyas) {
@@ -297,7 +308,8 @@ class MarcasDeVisita {
         List<ElementoDeConjuntoResponse> delConjunto = catalogoElementos
                 .elementosPorConjunto(List.of(conjunto.getId()), true).getOrDefault(conjunto.getId(), List.of());
         Map<Long, ElementoDeConjuntoResponse> union = new LinkedHashMap<>();
-        equipos.forEach(eq -> CatalogoElementos.paraEquipo(delConjunto, eq).forEach(e -> union.putIfAbsent(e.id(), e)));
+        equipos.forEach(eq -> CatalogoElementos.paraEquipo(delConjunto, Boolean.TRUE.equals(conjunto.getEsPar()), eq)
+                .forEach(e -> union.putIfAbsent(e.id(), e)));
         return new ArrayList<>(union.values());
     }
 
@@ -345,7 +357,8 @@ class MarcasDeVisita {
      * BOMBA), lo que es de los dos va solo a ese; lo propio del otro equipo, que solo se califica, va al suyo. Fuera de un par, un solo equipo (o ninguno).
      */
     private List<EquipoEntity> equiposDeLaMarca(EstacionEntity estacion, ConjuntoEntity conjunto, ElementoEntity elemento,
-            Long equipoId, Long subsistemaId, String parte, DisciplinaEntity disciplina, boolean estricto) {
+            Long equipoId, Long subsistemaId, String parte, DisciplinaEntity disciplina, boolean estricto,
+            List<EjecucionElementoEntity> anteriores) {
         if (conjunto != null && Boolean.TRUE.equals(conjunto.getEsPar()) && (subsistemaId != null || !estricto)) {
             // Las filas de un tipo (V74) llevan el destino del rol del tipo; la del elemento propio, el suyo.
             String destino = conjuntoElementoRepository.paraEquipo(conjunto.getId(), elemento.getId(), null)
@@ -353,10 +366,38 @@ class MarcasDeVisita {
             if (esDeLosDos(destino)) {
                 destino = destinoPedido(parte);
             }
-            return catalogoEquipos.paraPar(estacion, conjunto, equipoId, subsistemaId, destino, disciplina, estricto);
+            List<EquipoEntity> equipos = catalogoEquipos.paraPar(estacion, conjunto, equipoId, subsistemaId, destino, disciplina, estricto);
+            if (equipos.size() < 2) {
+                return equipos;
+            }
+            // Lo de los dos que el tipo de uno ya trae con su nombre va solo al otro; lo que la visita ya tenía se queda.
+            List<EquipoEntity> loLlevan = catalogoElementos.losQueLoLlevan(conjunto, elemento, equipos);
+            return equipos.stream().filter(e -> loLlevan.contains(e) || anteriores.stream().anyMatch(a ->
+                    a.getEquipo() != null && a.getEquipo().getId().equals(e.getId())
+                            && a.getElemento().getId().equals(elemento.getId())
+                            && a.getConjunto() != null && a.getConjunto().getId().equals(conjunto.getId()))).toList();
         }
         return java.util.Collections.singletonList(
                 catalogoEquipos.paraMarca(estacion, conjunto, equipoId, disciplina, estricto));
+    }
+
+    /**
+     * A qué componente del tipo de cada equipo corresponde lo escrito en «Otro»; vacío si no es de ninguno. En un par con
+     * «Los dos» tiene que serlo de los dos: si no, sigue el camino de siempre.
+     */
+    private Map<EquipoEntity, ElementoEntity> componentesDelTipo(EstacionEntity estacion, ConjuntoEntity conjunto, String texto,
+            ElementoOtroRequest r, DisciplinaEntity disciplina) {
+        if (conjunto == null) {
+            return Map.of();
+        }
+        String destino = destinoPedido(r.destino() != null ? r.destino() : r.parte());
+        List<EquipoEntity> equipos = Boolean.TRUE.equals(conjunto.getEsPar())
+                ? catalogoEquipos.paraPar(estacion, conjunto, r.equipoId(), r.subsistemaId(), destino, disciplina, false)
+                : java.util.Collections.singletonList(catalogoEquipos.paraMarca(estacion, conjunto, r.equipoId(), disciplina, false));
+        Map<EquipoEntity, ElementoEntity> encontrados = new java.util.IdentityHashMap<>();
+        equipos.stream().filter(Objects::nonNull).forEach(e -> catalogoElementos.componenteDelTipo(conjunto, e, texto)
+                .ifPresent(c -> encontrados.put(e, c)));
+        return encontrados.size() == equipos.size() ? encontrados : Map.of();
     }
 
     /** MOTOR, BOMBA o AMBOS; cualquier otra cosa (o nada) = AMBOS. */

@@ -156,7 +156,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                                         r.vidaUtilMeses(), r.vidaUtilHoras()))
                                 .toList(),
                         c.medidas().stream().map(m -> new TipoEquipoRequest.Medida(m.disciplina(), m.nombre(), m.tipo(),
-                                m.unidad(), m.minimo(), m.maximo(), m.entero(), m.opciones(), m.grupo())).toList()))
+                                m.unidad(), m.minimo(), m.maximo(), m.entero(), m.opciones(), m.grupo())).toList(), c.saleEnF18()))
                 .toList();
         TipoEquipoEntity copia = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).rol(original.getRol()).build());
         aplicarListas(copia, new TipoEquipoRequest(nombre, componentes, null, original.getRol(), null));
@@ -308,6 +308,12 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         if (!fila.getDisciplinas().isEmpty() && fila.getDescripcion().length() > LARGO_ELEMENTO) {
             throw error("«" + fila.getDescripcion().substring(0, 40) + "…»: el nombre de un componente que aparece en "
                     + "las visitas va con hasta " + LARGO_ELEMENTO + " letras");
+        }
+        if (c.saleEnF18() != null) {
+            fila.setSaleEnF18(c.saleEnF18());
+        }
+        if (!Boolean.TRUE.equals(fila.getSaleEnF18()) && fila.getDisciplinas().isEmpty()) {
+            throw error("«" + fila.getDescripcion() + "» no sale en el F18 ni en ninguna disciplina: márcale una de las dos cosas");
         }
         if (c.pideDetalle() != null) {
             fila.setPideDetalle(c.pideDetalle());
@@ -463,7 +469,8 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return new TipoEquipoResponse.Componente(c.getId(), c.getCodigo(), c.getDescripcion(), c.getCantidad(),
                 c.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
                 c.getPideDetalle(), c.getPasoPropio(), c.getVidaUtilMeses(), c.getVidaUtilHoras(), repuestos, medidas,
-                !repuestos.isEmpty() || c.getVidaUtilMeses() != null || c.getVidaUtilHoras() != null);
+                !repuestos.isEmpty() || c.getVidaUtilMeses() != null || c.getVidaUtilHoras() != null,
+                c.getSaleEnF18());
     }
 
     /** «Cada 5000 horas» o «Cada 6 meses» con la vida útil del repuesto; si no tiene repuesto, la escrita. */
