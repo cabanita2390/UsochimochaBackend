@@ -58,7 +58,7 @@ class FuelPerformanceServiceTest {
     @Test
     void loReintegradoNoCuentaComoConsumo() {
         RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
-                .id(1L).machineId(10L).horometroKm(new BigDecimal("100")).build();
+                .id(1L).machineId(10L).horometroKm(new BigDecimal("100")).esFull(true).build();
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(2L).machineId(10L).horometroKm(new BigDecimal("150"))
                 .cantidadGalones(new BigDecimal("40")).esFull(true).fuelTypeId(3L)
@@ -89,7 +89,7 @@ class FuelPerformanceServiceTest {
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0)))
                 .build();
         RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
-                .id(1L).machineId(10L).horometroKm(new BigDecimal("100")).build();
+                .id(1L).machineId(10L).horometroKm(new BigDecimal("100")).esFull(true).build();
 
         when(refuelingRecordsRepository.findByMachineIdIsNotNullAndFechaRegistroBetween(any(), any()))
                 .thenReturn(List.of(actual));
@@ -129,11 +129,11 @@ class FuelPerformanceServiceTest {
         // en Tanqueo y Distribución.
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(4L).vehicleId(5).horometroKm(new BigDecimal("47680"))
-                .cantidadGalones(new BigDecimal("17")).esFull(false).fuelTypeId(2L)
+                .cantidadGalones(new BigDecimal("17")).esFull(true).fuelTypeId(2L)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 21, 10, 0)))
                 .build();
         RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
-                .id(3L).vehicleId(5).horometroKm(new BigDecimal("47498")).build();
+                .id(3L).vehicleId(5).horometroKm(new BigDecimal("47498")).esFull(true).build();
 
         when(refuelingRecordsRepository.findByVehicleIdIsNotNullAndFechaRegistroBetween(any(), any()))
                 .thenReturn(List.of(actual));
@@ -152,7 +152,7 @@ class FuelPerformanceServiceTest {
         assertEquals(1, resultado.size());
         FuelPerformanceResponse fila = resultado.get(0);
         assertEquals("ABC123 — Toyota", fila.identificacionActivo());
-        assertFalse(fila.esFull());
+        assertTrue(fila.esFull());
         assertEquals(2L, fila.fuelTypeId());
     }
 
@@ -160,11 +160,11 @@ class FuelPerformanceServiceTest {
     void maquinaAGasConTanqueoPrevioYConfig_CalculaProyectadoConUnidadHoraPorM3() {
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(2L).machineId(11L).horometroKm(new BigDecimal("150"))
-                .cantidadGalones(new BigDecimal("30"))
+                .cantidadGalones(new BigDecimal("30")).esFull(true)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0)))
                 .build();
         RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
-                .id(1L).machineId(11L).horometroKm(new BigDecimal("100")).build();
+                .id(1L).machineId(11L).horometroKm(new BigDecimal("100")).esFull(true).build();
 
         when(refuelingRecordsRepository.findByMachineIdIsNotNullAndFechaRegistroBetween(any(), any()))
                 .thenReturn(List.of(actual));
@@ -188,7 +188,7 @@ class FuelPerformanceServiceTest {
     void maquinaSinTanqueoPrevio_QuedaExcluidaDelReporte() {
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(2L).machineId(10L).horometroKm(new BigDecimal("150"))
-                .cantidadGalones(new BigDecimal("40"))
+                .cantidadGalones(new BigDecimal("40")).esFull(true)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0)))
                 .build();
         when(refuelingRecordsRepository.findByMachineIdIsNotNullAndFechaRegistroBetween(any(), any()))
@@ -213,11 +213,11 @@ class FuelPerformanceServiceTest {
         // "parecida" salga la diferencia con el proyectado.
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(2L).machineId(10L).horometroKm(new BigDecimal("90"))
-                .cantidadGalones(new BigDecimal("40"))
+                .cantidadGalones(new BigDecimal("40")).esFull(true)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0)))
                 .build();
         RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
-                .id(1L).machineId(10L).horometroKm(new BigDecimal("150")).build();
+                .id(1L).machineId(10L).horometroKm(new BigDecimal("150")).esFull(true).build();
 
         when(refuelingRecordsRepository.findByMachineIdIsNotNullAndFechaRegistroBetween(any(), any()))
                 .thenReturn(List.of(actual));
@@ -242,7 +242,7 @@ class FuelPerformanceServiceTest {
         // cuando falta config por completo.
         RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
                 .id(2L).machineId(10L).horometroKm(new BigDecimal("150"))
-                .cantidadGalones(new BigDecimal("40"))
+                .cantidadGalones(new BigDecimal("40")).esFull(true)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0)))
                 .build();
 
@@ -271,7 +271,7 @@ class FuelPerformanceServiceTest {
     private RefuelingRecordsEntity tanqueoMaquina(long id, long machineId, String horometro, String galones, LocalDateTime fecha) {
         return RefuelingRecordsEntity.builder()
                 .id(id).machineId(machineId).horometroKm(new BigDecimal(horometro))
-                .cantidadGalones(new BigDecimal(galones)).fechaRegistro(Timestamp.valueOf(fecha))
+                .cantidadGalones(new BigDecimal(galones)).esFull(true).fechaRegistro(Timestamp.valueOf(fecha))
                 .build();
     }
 
@@ -370,6 +370,30 @@ class FuelPerformanceServiceTest {
         assertEquals(0, new BigDecimal("10").compareTo(filas.get(0).ejecutado()));
         assertEquals(0, new BigDecimal("10").compareTo(filas.get(0).galonesReal()));
         assertFalse(filas.get(0).alerta());
+    }
+
+    private RefuelingRecordsEntity aMedias(int dia, String lectura, String cantidad) {
+        RefuelingRecordsEntity t = dia(dia, lectura, cantidad);
+        t.setEsFull(false);
+        return t;
+    }
+
+    @Test
+    void seMideDeTanqueLlenoATanqueLleno_LoTanqueadoAMediasSeSumaAlSiguienteLleno() {
+        List<FuelPerformanceResponse> filas = rendimiento("HORA_POR_GALON",
+                aMedias(1, "90", "3"), dia(2, "100", "10"), aMedias(3, "110", "2"), aMedias(4, "120", "3"), dia(5, "130", "25"));
+
+        assertEquals(1, filas.size());
+        assertEquals(5L, filas.get(0).refuelingId());
+        assertEquals(0, new BigDecimal("100").compareTo(filas.get(0).horometroAnterior()));
+        assertEquals(0, new BigDecimal("30").compareTo(filas.get(0).ejecutado()));
+        assertEquals(0, new BigDecimal("30").compareTo(filas.get(0).galonesReal()));
+        assertFalse(filas.get(0).alerta());
+    }
+
+    @Test
+    void sinTanquesLlenosNoHayMedicion() {
+        assertTrue(rendimiento("HORA_POR_GALON", aMedias(1, "100", "10"), aMedias(2, "110", "20")).isEmpty());
     }
 
     @Test

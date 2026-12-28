@@ -270,7 +270,7 @@ class ReportesClasicosTest {
                 + " | HORAS/KILOMETRAJE ULTIMO TANQUEO MES | CONSUMO COMBUSTIBLE | RECORRIDO MES | CONSUMO * HORA/GALON";
         assertEquals("rendimiento_mensual.xlsx", a.nombre());
         assertEquals(Map.of(
-                "2026-03", List.of("MARZO 2026", titulos, "Tractor 1 | 1,50 H/Gl | #100.0 | #163.0 | #20.0 | #63.0 | #3.15"),
+                "2026-03", List.of("MARZO 2026", titulos, "Tractor 1 | 1,50 H/Gl | #100.0 | #163.0 | #10.0 | #63.0 | #6.3"),
                 "2026-04", List.of("ABRIL 2026", titulos, "Tractor 1 | 1,50 H/Gl | - | - | #0.0 | - | #0.0")), leer(a.contenido()));
     }
 

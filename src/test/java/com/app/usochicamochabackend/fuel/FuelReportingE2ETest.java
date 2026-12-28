@@ -174,13 +174,13 @@ class FuelReportingE2ETest {
 
         RefuelingRecordRequest primerTanqueo = new RefuelingRecordRequest(
                 null, maquina.getId(), "ALMACEN", "DISTRITO", fuelTypeId, new BigDecimal("10"), new BigDecimal("100"),
-                false, null, null, null, null, java.time.LocalDateTime.now().minusDays(5));
+                true, null, null, null, null, java.time.LocalDateTime.now().minusDays(5));
         registrarCompra(new BigDecimal("50"), new BigDecimal("10000"));
         registerRefuelingRecordUseCase.registrar(primerTanqueo, null, 2L);
 
         RefuelingRecordRequest segundoTanqueo = new RefuelingRecordRequest(
                 null, maquina.getId(), "ALMACEN", "DISTRITO", fuelTypeId, new BigDecimal("25"), new BigDecimal("150"),
-                false, null, null, null, null);
+                true, null, null, null, null);
         registerRefuelingRecordUseCase.registrar(segundoTanqueo, null, 2L);
 
         // El primer tanqueo no tiene línea base (no hay uno anterior) -> excluido.

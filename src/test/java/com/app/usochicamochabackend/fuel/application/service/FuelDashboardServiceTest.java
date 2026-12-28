@@ -59,6 +59,21 @@ class FuelDashboardServiceTest {
     @BeforeEach
     void stubRendimientoVacioPorDefecto() {
         lenient().when(getFuelPerformanceUseCase.obtenerRendimiento(any(), any(), any())).thenReturn(List.of());
+        lenient().when(fuelMonthlyDiscountRepository.sumMontoSolapado(any(), any())).thenReturn(BigDecimal.ZERO);
+    }
+
+    @Test
+    void tendencia_RestaElDescuentoMensualDelNetoYNoDelBruto() {
+        when(fuelPurchaseRepository.findByFechaCompraBetweenOrderByFechaCompraDesc(any(), any()))
+                .thenReturn(List.of(compraEnMes(YearMonth.of(2026, 7), new BigDecimal("500000"))));
+        when(refuelingRecordsRepository.findByFechaRegistroBetween(any(), any())).thenReturn(List.of());
+        when(fuelMonthlyDiscountRepository.sumMontoSolapado(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31)))
+                .thenReturn(new BigDecimal("20000"));
+
+        FuelTrendResponse julio = fuelDashboardService.obtenerTendencia(1, LocalDate.of(2026, 7, 15)).get(0);
+
+        assertEquals(0, new BigDecimal("500000").compareTo(julio.gastoBruto()));
+        assertEquals(0, new BigDecimal("480000").compareTo(julio.gastoNeto()));
     }
 
     @Test

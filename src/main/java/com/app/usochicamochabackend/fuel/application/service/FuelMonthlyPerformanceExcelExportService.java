@@ -167,14 +167,23 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
                     .sorted(Comparator.comparing(RefuelingRecordsEntity::getFechaRegistro))
                     .toList();
 
-            BigDecimal consumo = delActivo.stream()
+            // El primer tanqueo con lectura es el punto de partida: su combustible (y el de antes) se gastó
+            // en lo recorrido antes de esa lectura, no en el recorrido del mes. Sin lecturas, suma todo.
+            int desde = 0;
+            for (int i = 0; i < delActivo.size() && desde == 0; i++) {
+                BigDecimal lectura = delActivo.get(i).getHorometroKm();
+                if (lectura != null && lectura.signum() > 0) {
+                    desde = i + 1;
+                }
+            }
+            BigDecimal consumo = delActivo.stream().skip(desde)
                     .filter(t -> t.getCantidadGalones() != null)
                     .map(t -> t.getCantidadGalones().subtract(reintegros.getOrDefault(t.getId(), BigDecimal.ZERO)))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
             // Un horómetro/km en 0 se trata como "sin lectura registrada" (tanqueo
             // cargado solo por el consumo, sin anotar la lectura real) — no cuenta
-            // para primero/último ni para el recorrido, pero el consumo sí suma.
+            // para primero/último ni para el recorrido, pero su consumo sí suma.
             List<BigDecimal> lecturas = delActivo.stream()
                     .map(RefuelingRecordsEntity::getHorometroKm)
                     .filter(h -> h != null && h.signum() > 0)

@@ -110,8 +110,10 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
     /**
      * Recorre TODO el historial cronológico del activo (no solo el rango filtrado —
      * el aprendizaje debe mirar toda su vida) calculando la desviación relativa de
-     * cada tanqueo consecutivo, y devuelve una fila de respuesta solo para los que
-     * están en {@code idsCandidatos}. Para cada uno, la alerta se decide con las
+     * cada tramo, y devuelve una fila de respuesta solo para los que están en
+     * {@code idsCandidatos}. Un tramo va de tanque lleno a tanque lleno (decisión de
+     * David, 28/12/2026): solo ahí lo tanqueado es igual a lo gastado. Los tanqueos a
+     * medias no tienen fila; su combustible se suma al siguiente tanque lleno. Para cada uno, la alerta se decide con las
      * desviaciones de tanqueos ESTRICTAMENTE ANTERIORES en el tiempo (nunca datos
      * futuros), así la alerta que se le mostró al usuario en su momento sigue
      * siendo reproducible sin importar qué pase después.
@@ -146,7 +148,7 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
         List<Double> desviacionesPrevias = new ArrayList<>();
         Set<Long> tiposEnM3 = fuelUnidades.tiposEnM3();
         RefuelingRecordsEntity anterior = null;
-        BigDecimal consumidoSinLectura = BigDecimal.ZERO;
+        BigDecimal consumidoSinMedir = BigDecimal.ZERO;
         boolean anteriorRetrocedio = false;
 
         for (RefuelingRecordsEntity tanqueo : historial) {
@@ -154,21 +156,21 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
             // puede repartir entre los dos, así que la serie vuelve a empezar después.
             if (!FuelUnidades.comparable(tanqueo.getFuelTypeId(), config.get().getUnidadConsumo(), tiposEnM3)) {
                 anterior = null;
-                consumidoSinLectura = BigDecimal.ZERO;
+                consumidoSinMedir = BigDecimal.ZERO;
                 anteriorRetrocedio = false;
                 continue;
             }
             // Horómetro/km en 0 = sin lectura (igual que en el Excel mensual). Tomarlo como real daba
             // un recorrido de -45.000 km y otro de +45.000. Su combustible sí se gastó: se suma al
-            // siguiente tanqueo con lectura.
-            if (tanqueo.getHorometroKm().signum() <= 0) {
+            // siguiente tanque lleno con lectura. Lo mismo con un tanqueo que no llenó el tanque.
+            if (tanqueo.getHorometroKm().signum() <= 0 || !Boolean.TRUE.equals(tanqueo.getEsFull())) {
                 if (anterior != null) {
-                    consumidoSinLectura = consumidoSinLectura.add(consumidoEn(tanqueo, reintegros));
+                    consumidoSinMedir = consumidoSinMedir.add(consumidoEn(tanqueo, reintegros));
                 }
                 continue;
             }
             if (anterior == null) {
-                anterior = tanqueo; // primer tanqueo de la serie: sin línea base, no se proyecta
+                anterior = tanqueo; // primer tanque lleno de la serie: sin línea base, no se proyecta
                 continue;
             }
 
@@ -176,8 +178,8 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
             BigDecimal horometroActual = tanqueo.getHorometroKm();
             BigDecimal ejecutado = horometroActual.subtract(horometroAnterior);
             BigDecimal proyectado = FuelConsumptionProjectionUtil.proyectar(ejecutado, consumoEstandar);
-            BigDecimal consumido = consumidoEn(tanqueo, reintegros).add(consumidoSinLectura);
-            consumidoSinLectura = BigDecimal.ZERO;
+            BigDecimal consumido = consumidoEn(tanqueo, reintegros).add(consumidoSinMedir);
+            consumidoSinMedir = BigDecimal.ZERO;
             BigDecimal diferencia = consumido.subtract(proyectado);
             // Un horómetro/km que retrocede (dato mal digitado o corregido hacia atrás)
             // siempre se marca como alerta de forma explícita, sin pasar por ningún
