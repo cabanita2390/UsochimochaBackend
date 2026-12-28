@@ -20,7 +20,10 @@ public record ElementoMarcadoResponse(
         @Schema(description = "Pregunta 21: es un componente crítico (V59)") Boolean critico,
         @Schema(description = "Lo medido en el elemento (D13), en el orden de la medida") List<MedidaValorResponse> medidas,
         @Schema(description = "BUENO, REGULAR o MALO (V61); null si no se reportó", example = "REGULAR") String estado,
-        @Schema(description = "false = solo se calificó cómo está, no se trabajó en él (V68)") Boolean intervenido
+        @Schema(description = "false = solo se calificó cómo está, no se trabajó en él (V68)") Boolean intervenido,
+        @Schema(description = "Línea del equipo; null si no tiene") Long subsistemaId,
+        @Schema(description = "El conjunto es un par motor-bomba: lo medido en los dos (la alineación) se muestra una sola "
+                + "vez, como «Motor 1 y Bomba 1»") Boolean esPar
 ) {
     public static ElementoMarcadoResponse fromEntity(EjecucionElementoEntity m) {
         return new ElementoMarcadoResponse(m.getElemento().getId(), m.getElemento().getNombre(),
@@ -33,6 +36,8 @@ public record ElementoMarcadoResponse(
                 Boolean.TRUE.equals(m.getCritico()),
                 com.app.usochicamochabackend.substation.application.service.FormatoMedidas.ordenadas(m.getMedidas()).stream()
                         .map(MedidaValorResponse::fromEntity).toList(),
-                m.getEstado(), !Boolean.FALSE.equals(m.getIntervenido()));
+                m.getEstado(), !Boolean.FALSE.equals(m.getIntervenido()),
+                m.getEquipo() != null && m.getEquipo().getSubsistema() != null ? m.getEquipo().getSubsistema().getId() : null,
+                m.getConjunto() != null && Boolean.TRUE.equals(m.getConjunto().getEsPar()));
     }
 }
