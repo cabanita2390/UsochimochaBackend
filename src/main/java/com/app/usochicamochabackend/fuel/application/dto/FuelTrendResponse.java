@@ -8,5 +8,7 @@ public record FuelTrendResponse(
     LocalDate mes,
     BigDecimal gastoBruto,
     BigDecimal gastoNeto,
-    BigDecimal galonesTotal
+    BigDecimal galonesTotal,
+    // Aparte: el gas se mide en m³ y no se puede sumar con los galones.
+    BigDecimal m3Total
 ) {}

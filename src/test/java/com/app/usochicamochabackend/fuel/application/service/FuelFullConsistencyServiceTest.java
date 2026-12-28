@@ -32,13 +32,16 @@ class FuelFullConsistencyServiceTest {
     @Mock
     private AssetFuelConfigRepository assetFuelConfigRepository;
 
+    @Mock
+    private FuelUnidades fuelUnidades;
+
     private FuelFullConsistencyService fuelFullConsistencyService;
 
     private final Timestamp fecha = Timestamp.valueOf(LocalDateTime.of(2026, 8, 5, 10, 0));
 
     @BeforeEach
     void setUp() {
-        fuelFullConsistencyService = new FuelFullConsistencyService(refuelingRecordsRepository, assetFuelConfigRepository);
+        fuelFullConsistencyService = new FuelFullConsistencyService(refuelingRecordsRepository, assetFuelConfigRepository, fuelUnidades);
         ReflectionTestUtils.setField(fuelFullConsistencyService, "tolerancia", new BigDecimal("0.15"));
     }
 
@@ -54,7 +57,7 @@ class FuelFullConsistencyServiceTest {
 
         // 182 km recorridos / 11 km-por-gal = ~16.5 gal proyectados; tanqueó 17 -> consistente.
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("17"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("17"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
     }
@@ -68,7 +71,7 @@ class FuelFullConsistencyServiceTest {
         // Mismos 182 km -> ~16.5 gal proyectados, pero dijo que llenó con solo 5 gal:
         // o no llenó de verdad, o el consumo real fue mucho menor al estándar.
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertTrue(resultado);
     }
@@ -76,7 +79,7 @@ class FuelFullConsistencyServiceTest {
     @Test
     void esFullFalso_DevuelveFalseSinConsultarNingunRepositorio() {
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, false, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, false, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
         verifyNoInteractions(refuelingRecordsRepository, assetFuelConfigRepository);
@@ -85,7 +88,7 @@ class FuelFullConsistencyServiceTest {
     @Test
     void esFullNulo_DevuelveFalseSinConsultarNingunRepositorio() {
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, null, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, null, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
         verifyNoInteractions(refuelingRecordsRepository, assetFuelConfigRepository);
@@ -96,7 +99,7 @@ class FuelFullConsistencyServiceTest {
         when(refuelingRecordsRepository.findAnteriorPorVehicleId(5, fecha)).thenReturn(Optional.empty());
 
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
         verifyNoInteractions(assetFuelConfigRepository);
@@ -108,7 +111,7 @@ class FuelFullConsistencyServiceTest {
         when(assetFuelConfigRepository.findByVehicleId(5)).thenReturn(Optional.empty());
 
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
     }
@@ -120,7 +123,7 @@ class FuelFullConsistencyServiceTest {
                 AssetFuelConfigEntity.builder().vehicleId(5).consumoEstandar(BigDecimal.ZERO).unidadConsumo("KM_POR_GALON").build()));
 
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
     }
@@ -134,7 +137,7 @@ class FuelFullConsistencyServiceTest {
                 AssetFuelConfigEntity.builder().vehicleId(5).consumoEstandar(new BigDecimal("11")).unidadConsumo("KM_POR_GALON").build()));
 
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L);
 
         assertFalse(resultado);
     }
@@ -148,7 +151,7 @@ class FuelFullConsistencyServiceTest {
 
         // 50 horas / 2 horas-por-galón = 25 gal proyectados; tanqueó 40 -> excede lo proyectado, no es "insuficiente".
         boolean resultado = fuelFullConsistencyService.fullInconsistente(
-                null, 10L, true, new BigDecimal("40"), new BigDecimal("150"), fecha, null);
+                null, 10L, true, new BigDecimal("40"), new BigDecimal("150"), fecha, null, 1L);
 
         assertFalse(resultado);
     }
@@ -163,7 +166,7 @@ class FuelFullConsistencyServiceTest {
                 AssetFuelConfigEntity.builder().vehicleId(5).consumoEstandar(new BigDecimal("11")).unidadConsumo("KM_POR_GALON").build()));
 
         BigDecimal esperado = fuelFullConsistencyService.cantidadEsperadaParaLleno(
-                5, null, true, new BigDecimal("47680"), fecha, null);
+                5, null, true, new BigDecimal("47680"), fecha, null, 1L);
 
         // 182 km / 11 km-por-gal = 16.545...
         assertEquals(0, new BigDecimal("16.545").compareTo(esperado));
@@ -177,7 +180,7 @@ class FuelFullConsistencyServiceTest {
 
         // 680 km / 11 = 61.8 gal proyectados, pero el tanque solo admite 50 -> se acota a 50.
         BigDecimal esperado = fuelFullConsistencyService.cantidadEsperadaParaLleno(
-                5, null, true, new BigDecimal("47680"), fecha, new BigDecimal("50"));
+                5, null, true, new BigDecimal("47680"), fecha, new BigDecimal("50"), 1L);
 
         assertEquals(0, new BigDecimal("50").compareTo(esperado));
     }
@@ -185,8 +188,30 @@ class FuelFullConsistencyServiceTest {
     @Test
     void cantidadEsperadaParaLleno_EsFullFalso_DevuelveNullSinConsultarNada() {
         assertNull(fuelFullConsistencyService.cantidadEsperadaParaLleno(
-                5, null, false, new BigDecimal("47680"), fecha, null));
+                5, null, false, new BigDecimal("47680"), fecha, null, 1L));
 
         verifyNoInteractions(refuelingRecordsRepository, assetFuelConfigRepository);
+    }
+
+    @Test
+    void sinLecturaEnElAnteriorOEnElPropio_NoSePuedeEsperarUnaCantidad() {
+        assertNull(fuelFullConsistencyService.cantidadEsperadaParaLleno(5, null, true, BigDecimal.ZERO, fecha, null, 1L));
+
+        when(refuelingRecordsRepository.findAnteriorPorVehicleId(5, fecha))
+                .thenReturn(Optional.of(anteriorVehiculo(BigDecimal.ZERO)));
+        assertFalse(fuelFullConsistencyService.fullInconsistente(
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, new BigDecimal("15"), 1L));
+    }
+
+    @Test
+    void tanqueoEnGalonesDeUnActivoConfiguradoEnM3_NoSeCompara() {
+        when(fuelUnidades.tiposEnM3()).thenReturn(java.util.Set.of(4L));
+        when(refuelingRecordsRepository.findAnteriorPorVehicleId(5, fecha))
+                .thenReturn(Optional.of(anteriorVehiculo(new BigDecimal("47000"))));
+        when(assetFuelConfigRepository.findByVehicleId(5)).thenReturn(Optional.of(
+                AssetFuelConfigEntity.builder().vehicleId(5).consumoEstandar(new BigDecimal("11")).unidadConsumo("KM_POR_M3").build()));
+
+        assertFalse(fuelFullConsistencyService.fullInconsistente(
+                5, null, true, new BigDecimal("5"), new BigDecimal("47680"), fecha, null, 1L));
     }
 }

@@ -265,20 +265,20 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
         boolean cantidadFueraDeRango = assetFuelCapacityService.cantidadFueraDeRangoTipico(
                 entity.getVehicleId(), entity.getMachineId(), entity.getCantidadGalones());
         boolean precioFueraDeRango = fuelPriceAnomalyService.precioFueraDeRango(
-                entity.getFuelTypeId(), entity.getPrecioUnitario(), entity.getId());
+                entity.getFuelTypeId(), entity.getPrecioUnitario(), entity.getId(), entity.getFechaRegistro());
         BigDecimal cantidadReintegrada = sumaReintegros(entity.getId());
         BigDecimal capacidadConfiguradaGal = assetFuelCapacityService.capacidadConfigurada(
                 entity.getVehicleId(), entity.getMachineId());
         BigDecimal cantidadMaximaTipica = assetFuelCapacityService.maximoTipico(
                 entity.getVehicleId(), entity.getMachineId());
         BigDecimal precioPromedioReciente = fuelPriceAnomalyService.promedioReciente(
-                entity.getFuelTypeId(), entity.getId());
+                entity.getFuelTypeId(), entity.getId(), entity.getFechaRegistro());
         boolean fullInconsistente = fuelFullConsistencyService.fullInconsistente(
                 entity.getVehicleId(), entity.getMachineId(), entity.getEsFull(), entity.getCantidadGalones(),
-                entity.getHorometroKm(), entity.getFechaRegistro(), capacidadConfiguradaGal);
+                entity.getHorometroKm(), entity.getFechaRegistro(), capacidadConfiguradaGal, entity.getFuelTypeId());
         BigDecimal cantidadEsperadaLlenoGal = fuelFullConsistencyService.cantidadEsperadaParaLleno(
                 entity.getVehicleId(), entity.getMachineId(), entity.getEsFull(), entity.getHorometroKm(),
-                entity.getFechaRegistro(), capacidadConfiguradaGal);
+                entity.getFechaRegistro(), capacidadConfiguradaGal, entity.getFuelTypeId());
         // Resolver nombre del activo (vehículo/máquina/moto) para auditoría
         String assetName = entity.getVehicleId() != null ?
                 vehicleRepository.findById(entity.getVehicleId())

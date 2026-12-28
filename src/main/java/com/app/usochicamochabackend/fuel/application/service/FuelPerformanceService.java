@@ -47,6 +47,7 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
     private final VehicleRepository vehicleRepository;
     private final MachineRepository machineRepository;
     private final FuelReintegrationsRepository fuelReintegrationsRepository;
+    private final FuelUnidades fuelUnidades;
 
     @Value("${app.fuel.rendimiento-desviacion-tolerancia-porcentaje:0.08}")
     private BigDecimal toleranciaFija;
@@ -138,9 +139,29 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
 
         List<FuelPerformanceResponse> filas = new ArrayList<>();
         List<Double> desviacionesPrevias = new ArrayList<>();
+        Set<Long> tiposEnM3 = fuelUnidades.tiposEnM3();
         RefuelingRecordsEntity anterior = null;
+        BigDecimal consumidoSinLectura = BigDecimal.ZERO;
+        boolean anteriorRetrocedio = false;
 
         for (RefuelingRecordsEntity tanqueo : historial) {
+            // Otro combustible en otra unidad (gas en m³ frente a galones): ese recorrido no se
+            // puede repartir entre los dos, así que la serie vuelve a empezar después.
+            if (!FuelUnidades.comparable(tanqueo.getFuelTypeId(), config.get().getUnidadConsumo(), tiposEnM3)) {
+                anterior = null;
+                consumidoSinLectura = BigDecimal.ZERO;
+                anteriorRetrocedio = false;
+                continue;
+            }
+            // Horómetro/km en 0 = sin lectura (igual que en el Excel mensual). Tomarlo como real daba
+            // un recorrido de -45.000 km y otro de +45.000. Su combustible sí se gastó: se suma al
+            // siguiente tanqueo con lectura.
+            if (tanqueo.getHorometroKm().signum() <= 0) {
+                if (anterior != null) {
+                    consumidoSinLectura = consumidoSinLectura.add(consumidoEn(tanqueo, reintegros));
+                }
+                continue;
+            }
             if (anterior == null) {
                 anterior = tanqueo; // primer tanqueo de la serie: sin línea base, no se proyecta
                 continue;
@@ -150,8 +171,8 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
             BigDecimal horometroActual = tanqueo.getHorometroKm();
             BigDecimal ejecutado = horometroActual.subtract(horometroAnterior);
             BigDecimal proyectado = FuelConsumptionProjectionUtil.proyectar(ejecutado, consumoEstandar);
-            BigDecimal consumido = tanqueo.getCantidadGalones()
-                    .subtract(reintegros.getOrDefault(tanqueo.getId(), BigDecimal.ZERO));
+            BigDecimal consumido = consumidoEn(tanqueo, reintegros).add(consumidoSinLectura);
+            consumidoSinLectura = BigDecimal.ZERO;
             BigDecimal diferencia = consumido.subtract(proyectado);
             // Un horómetro/km que retrocede (dato mal digitado o corregido hacia atrás)
             // siempre se marca como alerta de forma explícita, sin pasar por ningún
@@ -196,12 +217,20 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
                         identificacionActivo, tanqueo.getEsFull()));
             }
 
-            if (desviacionRelativa != null) {
+            // Una lectura que retrocede es un error de digitación y daña también el recorrido
+            // siguiente: ninguno de los dos sirve para aprender lo normal del activo.
+            if (desviacionRelativa != null && !horometroRetrocedio && !anteriorRetrocedio) {
                 desviacionesPrevias.add(desviacionRelativa);
             }
+            anteriorRetrocedio = horometroRetrocedio;
             anterior = tanqueo;
         }
         return filas;
+    }
+
+    /** Lo tanqueado menos lo que se devolvió. */
+    private static BigDecimal consumidoEn(RefuelingRecordsEntity tanqueo, Map<Long, BigDecimal> reintegros) {
+        return tanqueo.getCantidadGalones().subtract(reintegros.getOrDefault(tanqueo.getId(), BigDecimal.ZERO));
     }
 
     private double promedio(List<Double> valores) {

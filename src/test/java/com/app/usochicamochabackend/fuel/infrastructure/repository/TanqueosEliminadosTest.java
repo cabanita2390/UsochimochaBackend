@@ -49,7 +49,10 @@ class TanqueosEliminadosTest {
         vale("20", (BigDecimal) tanqueos.sumCantidadPorTipoBetween(INICIO, FIN).get(0)[1]);
         vale("3000", (BigDecimal) tanqueos.sumTotalCalculadoBombaPorTipoBetween(INICIO, FIN).get(0)[1]);
         vale("20", (BigDecimal) tanqueos.sumCantidadBombaPorTipoBetween(INICIO, FIN).get(0)[1]);
-        vale("150", tanqueos.avgPrecioUnitarioBombaRecienteByFuelType(1L, INICIO, null));
+        vale("150", tanqueos.avgPrecioUnitarioBombaRecienteByFuelType(1L, INICIO, FIN, null));
+        // El del día 3 no cuenta para un tanqueo del día 2.
+        vale("100", tanqueos.avgPrecioUnitarioBombaRecienteByFuelType(1L, INICIO, Timestamp.valueOf("2026-12-02 08:00:00"), null));
+        vale("20", (BigDecimal) tanqueos.sumCantidadBombaConCostoPorTipoBetween(INICIO, FIN).get(0)[1]);
         assertEquals(2, tanqueos.countByDiscrepanciaValorTrueAndFechaRegistroBetween(INICIO, FIN));
         assertEquals(2, tanqueos.findByFechaRegistroBetween(INICIO, FIN).size());
         assertEquals(2, tanqueos.findByAreaCostoAndFechaRegistroBetween("DISTRITO", INICIO, FIN).size());

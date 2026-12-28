@@ -37,6 +37,7 @@ class FuelDistributionServiceTest {
         RefuelingRecordsEntity bomba = RefuelingRecordsEntity.builder()
                 .id(1L).lugar("BOMBA").areaCosto("DISTRITO").fuelTypeId(1L)
                 .cantidadGalones(new BigDecimal("20")).precioUnitario(new BigDecimal("10000"))
+                .descuento(new BigDecimal("5000")).totalCalculado(new BigDecimal("195000"))
                 .esFull(true).discrepanciaValor(false)
                 .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 10, 8, 0)))
                 .build();
@@ -54,11 +55,11 @@ class FuelDistributionServiceTest {
                 "DISTRITO", LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
 
         assertEquals(0, new BigDecimal("50").compareTo(response.totalGalonesDespachados()));
-        assertEquals(0, new BigDecimal("200000").compareTo(response.totalCostoDespachado()));
+        assertEquals(0, new BigDecimal("195000").compareTo(response.totalCostoDespachado()));
 
         FuelDistributionResponse.Fila filaBomba = response.filas().stream().filter(f -> f.refuelingId() == 1L).findFirst().orElseThrow();
         FuelDistributionResponse.Fila filaAlmacen = response.filas().stream().filter(f -> f.refuelingId() == 2L).findFirst().orElseThrow();
-        assertEquals(0, new BigDecimal("200000").compareTo(filaBomba.valorDespachado()));
+        assertEquals(0, new BigDecimal("195000").compareTo(filaBomba.valorDespachado()));
         assertNull(filaAlmacen.valorDespachado());
 
         // Full/Precio/Discr./Área/Lugar ahora viajan por fila (necesarios para la

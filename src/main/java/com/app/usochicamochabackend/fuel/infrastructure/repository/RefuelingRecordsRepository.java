@@ -47,6 +47,12 @@ public interface RefuelingRecordsRepository extends JpaRepository<RefuelingRecor
             + "WHERE r.lugar = 'BOMBA' AND r.fechaRegistro BETWEEN :inicio AND :fin AND r.status = true GROUP BY r.fuelTypeId")
     List<Object[]> sumCantidadBombaPorTipoBetween(@Param("inicio") Timestamp inicio, @Param("fin") Timestamp fin);
 
+    // Solo la cantidad que tiene costo: la del precio por unidad del tablero.
+    @Query("SELECT r.fuelTypeId, COALESCE(SUM(r.cantidadGalones), 0) FROM RefuelingRecordsEntity r "
+            + "WHERE r.lugar = 'BOMBA' AND r.totalCalculado IS NOT NULL AND r.fechaRegistro BETWEEN :inicio AND :fin "
+            + "AND r.status = true GROUP BY r.fuelTypeId")
+    List<Object[]> sumCantidadBombaConCostoPorTipoBetween(@Param("inicio") Timestamp inicio, @Param("fin") Timestamp fin);
+
     // Las salidas de la conciliación de almacén (Task 11) deben separarse por área de costo,
     // mismo motivo que sumCantidadPorAreaYTipoBetween en FuelPurchaseRepository.
     @Query("SELECT r.areaCosto, r.fuelTypeId, COALESCE(SUM(r.cantidadGalones), 0) FROM RefuelingRecordsEntity r "
@@ -109,8 +115,8 @@ public interface RefuelingRecordsRepository extends JpaRepository<RefuelingRecor
     // FuelPriceAnomalyService. excludeId excluye el propio registro al editar (si no,
     // un precio ya guardado se compara contra un promedio que lo incluye a él mismo).
     @Query("SELECT AVG(r.precioUnitario) FROM RefuelingRecordsEntity r WHERE r.lugar = 'BOMBA' AND r.status = true "
-            + "AND r.fuelTypeId = :fuelTypeId AND r.fechaRegistro >= :desde AND r.precioUnitario IS NOT NULL "
+            + "AND r.fuelTypeId = :fuelTypeId AND r.fechaRegistro BETWEEN :desde AND :hasta AND r.precioUnitario IS NOT NULL "
             + "AND (:excludeId IS NULL OR r.id <> :excludeId)")
     BigDecimal avgPrecioUnitarioBombaRecienteByFuelType(@Param("fuelTypeId") Long fuelTypeId,
-            @Param("desde") Timestamp desde, @Param("excludeId") Long excludeId);
+            @Param("desde") Timestamp desde, @Param("hasta") Timestamp hasta, @Param("excludeId") Long excludeId);
 }

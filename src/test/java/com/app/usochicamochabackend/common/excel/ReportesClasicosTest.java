@@ -262,7 +262,8 @@ class ReportesClasicosTest {
                         .fechaRegistro(Timestamp.valueOf(F.plusDays(9))).build()));
 
         MotorReportes.Archivo a = MotorReportes.generar(
-                new FuelMonthlyPerformanceExcelExportService(tanqueos, configs, mock(VehicleRepository.class), maquinas),
+                new FuelMonthlyPerformanceExcelExportService(tanqueos, configs, mock(VehicleRepository.class), maquinas,
+                        mock(com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository.class)),
                 PeticionReporte.de(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 4, 30), Map.of(), "ana"));
 
         String titulos = "MAQUINARIA//VEHICULO | CONSUMO ESTANDAR | HORAS/KILOMETRAJE PRIMER TANQUEO MES"

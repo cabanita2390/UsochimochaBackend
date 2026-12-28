@@ -8,6 +8,8 @@ import com.app.usochicamochabackend.common.excel.reporte.ReporteExcel;
 import com.app.usochicamochabackend.fuel.infrastructure.entity.AssetFuelConfigEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.AssetFuelConfigRepository;
+import com.app.usochicamochabackend.fuel.infrastructure.entity.FuelReintegrationsEntity;
+import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
@@ -30,7 +32,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -67,6 +68,7 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
     private final AssetFuelConfigRepository assetFuelConfigRepository;
     private final VehicleRepository vehicleRepository;
     private final MachineRepository machineRepository;
+    private final FuelReintegrationsRepository fuelReintegrationsRepository;
 
     private record InfoActivo(String tipo, String nombre) {}
 
@@ -117,6 +119,12 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
                         .thenComparing(c -> infoPorClave.get(clave(c.getVehicleId(), c.getMachineId())).nombre()))
                 .toList();
 
+        // Lo que se devolvió no se consumió (igual que en la pantalla de Rendimiento).
+        Map<Long, BigDecimal> reintegros = fuelReintegrationsRepository
+                .findByRefuelingIdIn(tanqueos.stream().map(RefuelingRecordsEntity::getId).toList()).stream()
+                .collect(Collectors.toMap(FuelReintegrationsEntity::getRefuelingId,
+                        FuelReintegrationsEntity::getCantidadReintegrada, BigDecimal::add));
+
         Map<YearMonth, List<RefuelingRecordsEntity>> tanqueosPorMes = tanqueos.stream()
                 .collect(Collectors.groupingBy(t -> YearMonth.from(t.getFechaRegistro().toLocalDateTime())));
 
@@ -132,7 +140,7 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
         YearMonth mesFin = YearMonth.from(fin);
         for (YearMonth mes = mesInicio; !mes.isAfter(mesFin); mes = mes.plusMonths(1)) {
             List<FilaActivoMes> filas = calcularFilasDelMes(tanqueosPorMes.getOrDefault(mes, List.of()),
-                    configsOrdenados, infoPorClave);
+                    configsOrdenados, infoPorClave, reintegros);
             libro.hojaClasica(mes.format(MES_SHEET_FORMATTER))
                     .titulo(mes.format(MES_TITULO_FORMATTER).toUpperCase(), cols.size())
                     .tabla(cols, filas)
@@ -147,7 +155,8 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
     }
 
     private List<FilaActivoMes> calcularFilasDelMes(List<RefuelingRecordsEntity> tanqueosDelMes,
-            List<AssetFuelConfigEntity> configsOrdenados, Map<String, InfoActivo> infoPorClave) {
+            List<AssetFuelConfigEntity> configsOrdenados, Map<String, InfoActivo> infoPorClave,
+            Map<Long, BigDecimal> reintegros) {
         Map<String, List<RefuelingRecordsEntity>> porActivo = tanqueosDelMes.stream()
                 .collect(Collectors.groupingBy(t -> clave(t.getVehicleId(), t.getMachineId())));
 
@@ -158,8 +167,9 @@ public class FuelMonthlyPerformanceExcelExportService implements ReporteExcel {
                     .sorted(Comparator.comparing(RefuelingRecordsEntity::getFechaRegistro))
                     .toList();
 
-            BigDecimal consumo = delActivo.stream().map(RefuelingRecordsEntity::getCantidadGalones)
-                    .filter(Objects::nonNull)
+            BigDecimal consumo = delActivo.stream()
+                    .filter(t -> t.getCantidadGalones() != null)
+                    .map(t -> t.getCantidadGalones().subtract(reintegros.getOrDefault(t.getId(), BigDecimal.ZERO)))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
             // Un horómetro/km en 0 se trata como "sin lectura registrada" (tanqueo
