@@ -174,7 +174,7 @@ class FuelReportingE2ETest {
 
         RefuelingRecordRequest primerTanqueo = new RefuelingRecordRequest(
                 null, maquina.getId(), "ALMACEN", "DISTRITO", fuelTypeId, new BigDecimal("10"), new BigDecimal("100"),
-                false, null, null, null, null);
+                false, null, null, null, null, java.time.LocalDateTime.now().minusDays(5));
         registrarCompra(new BigDecimal("50"), new BigDecimal("10000"));
         registerRefuelingRecordUseCase.registrar(primerTanqueo, null, 2L);
 

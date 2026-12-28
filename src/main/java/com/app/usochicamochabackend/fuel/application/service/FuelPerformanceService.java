@@ -56,6 +56,11 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
     @Value("${app.fuel.rendimiento-desviacion-tolerancia-maxima-porcentaje:0.13}")
     private BigDecimal toleranciaMaximaAprendida;
 
+    // Mínimo para alertar: a un activo muy parejo, su propio rango lo marcaba por diferencias
+    // que no importan (decisión de David, 28/12/2026).
+    @Value("${app.fuel.rendimiento-desviacion-minima-porcentaje:0.04}")
+    private BigDecimal desviacionMinima;
+
     // Cuántas desviaciones estándar del propio historial del activo se toleran antes
     // de marcar alerta, una vez hay suficiente historial para calcularlas (ver
     // MINIMO_DESVIACIONES_PREVIAS_PARA_APRENDER).
@@ -204,7 +209,8 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
                     // no depende del historial de nadie — nunca se deja pasar una desviación
                     // mayor a este porcentaje, sin importar qué tan aprendido esté el activo.
                     boolean superaTechoAbsoluto = Math.abs(desviacionRelativa) > toleranciaMaximaAprendida.doubleValue();
-                    alerta = fueraDeSuPropioRango || superaTechoAbsoluto;
+                    boolean alcanzaElMinimo = Math.abs(desviacionRelativa) >= desviacionMinima.doubleValue();
+                    alerta = superaTechoAbsoluto || (fueraDeSuPropioRango && alcanzaElMinimo);
                 } else {
                     alerta = diferencia.abs().compareTo(proyectado.abs().multiply(toleranciaFija)) > 0;
                 }

@@ -52,6 +52,7 @@ class FuelPerformanceServiceTest {
         ReflectionTestUtils.setField(fuelPerformanceService, "toleranciaFija", new BigDecimal("0.15"));
         ReflectionTestUtils.setField(fuelPerformanceService, "multiplicadorAprendido", 1.5);
         ReflectionTestUtils.setField(fuelPerformanceService, "toleranciaMaximaAprendida", new BigDecimal("0.13"));
+        ReflectionTestUtils.setField(fuelPerformanceService, "desviacionMinima", new BigDecimal("0.04"));
     }
 
     @Test
@@ -397,5 +398,14 @@ class FuelPerformanceServiceTest {
 
         assertEquals(List.of(false, true, true, false), filas.stream().map(FuelPerformanceResponse::alerta).toList());
         assertFalse(filas.get(3).usaRangoAprendido());
+    }
+
+    @Test
+    void activoMuyParejo_PorDebajoDelCuatroPorCientoNoAlerta() {
+        // Previas 0 % y 1 %: su propio rango es de ±1 %. Un 3 % se sale de ahí pero no llega al mínimo; un 6 % sí.
+        assertFalse(rendimiento("HORA_POR_GALON", dia(1, "100", "10"), dia(2, "110", "10"),
+                dia(3, "120", "10.1"), dia(4, "130", "10.3")).get(2).alerta());
+        assertTrue(rendimiento("HORA_POR_GALON", dia(1, "100", "10"), dia(2, "110", "10"),
+                dia(3, "120", "10.1"), dia(4, "130", "10.6")).get(2).alerta());
     }
 }

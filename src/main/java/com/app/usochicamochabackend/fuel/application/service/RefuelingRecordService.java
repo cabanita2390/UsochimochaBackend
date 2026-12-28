@@ -30,6 +30,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -46,6 +48,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
     private final LecturaHorometroMaquina lecturaHorometroMaquina;
     private final LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
     private final RecalculoAlertasPreventivas recalculoAlertas;
+    private final LecturaTanqueoValidator lecturaTanqueoValidator;
     private final AssetFuelCapacityService assetFuelCapacityService;
     private final FuelPriceAnomalyService fuelPriceAnomalyService;
     private final FuelFullConsistencyService fuelFullConsistencyService;
@@ -58,6 +61,9 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
     @Transactional
     public RefuelingRecordResponse registrar(RefuelingRecordRequest request, MultipartFile factura, Long responsableId) {
         validar(request);
+        LocalDateTime fecha = request.fecha() != null ? request.fecha() : LocalDateTime.now();
+        lecturaTanqueoValidator.validar(null, request.vehicleId(), request.machineId(), request.fuelTypeId(),
+                request.horometroKm(), fecha, request.confirmarLectura());
         boolean tieneVehiculo = request.vehicleId() != null;
         boolean esBomba = request.lugar().equals(LUGAR_BOMBA);
 
@@ -97,7 +103,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 // Fecha real del tanqueo, opcional: si no viene, se usa el momento del
                 // registro (comportamiento anterior). Permite registrar tanqueos tarde
                 // sin perder el histórico real (ver actualizar()).
-                .fechaRegistro(Timestamp.valueOf(request.fecha() != null ? request.fecha() : LocalDateTime.now()))
+                .fechaRegistro(Timestamp.valueOf(fecha))
                 .status(true)
                 .build();
         entity = refuelingRecordsRepository.save(entity);
@@ -128,6 +134,11 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tanqueo no encontrado."));
 
         validar(request);
+        if (cambiaLaLectura(entity, request)) {
+            lecturaTanqueoValidator.validar(id, request.vehicleId(), request.machineId(), request.fuelTypeId(),
+                    request.horometroKm(), request.fecha() != null ? request.fecha() : entity.getFechaRegistro().toLocalDateTime(),
+                    request.confirmarLectura());
+        }
 
         boolean esBomba = LUGAR_BOMBA.equals(request.lugar());
 
@@ -193,6 +204,17 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
         devolverLectura(entity.getVehicleId(), entity.getMachineId(), entity.getHorometroKm());
 
         auditar("Se eliminó el tanqueo id=" + id);
+    }
+
+    /**
+     * Corregir solo el precio o la factura de un tanqueo viejo no obliga a arreglar su lectura. La fecha se
+     * compara por minuto: el formulario no maneja segundos.
+     */
+    private static boolean cambiaLaLectura(RefuelingRecordsEntity e, RefuelingRecordRequest r) {
+        return e.getHorometroKm() == null || e.getHorometroKm().compareTo(r.horometroKm()) != 0
+                || !Objects.equals(e.getVehicleId(), r.vehicleId()) || !Objects.equals(e.getMachineId(), r.machineId())
+                || (r.fecha() != null && (e.getFechaRegistro() == null || !r.fecha().truncatedTo(ChronoUnit.MINUTES)
+                        .equals(e.getFechaRegistro().toLocalDateTime().truncatedTo(ChronoUnit.MINUTES))));
     }
 
     private void validar(RefuelingRecordRequest request) {

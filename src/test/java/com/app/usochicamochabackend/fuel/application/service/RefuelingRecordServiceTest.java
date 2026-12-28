@@ -59,6 +59,9 @@ class RefuelingRecordServiceTest {
     private RecalculoAlertasPreventivas recalculoAlertas;
 
     @Mock
+    private LecturaTanqueoValidator lecturaTanqueoValidator;
+
+    @Mock
     private AssetFuelCapacityService assetFuelCapacityService;
 
     @Mock
@@ -78,7 +81,7 @@ class RefuelingRecordServiceTest {
     void setUp() {
         refuelingRecordService = new RefuelingRecordService(
                 refuelingRecordsRepository, fuelDocumentStorageService, saveActionUseCase,
-                vehicleRepository, machineRepository, lecturaHorometroMaquina, lecturaKilometrajeVehiculo, recalculoAlertas, assetFuelCapacityService, fuelPriceAnomalyService,
+                vehicleRepository, machineRepository, lecturaHorometroMaquina, lecturaKilometrajeVehiculo, recalculoAlertas, lecturaTanqueoValidator, assetFuelCapacityService, fuelPriceAnomalyService,
                 fuelFullConsistencyService, fuelReintegrationsRepository);
         ReflectionTestUtils.setField(refuelingRecordService, "tolerancia", new BigDecimal("0.01"));
     }
@@ -399,6 +402,7 @@ class RefuelingRecordServiceTest {
         RefuelingRecordsEntity existente = RefuelingRecordsEntity.builder()
                 .id(5L).vehicleId(3).lugar("ALMACEN").areaCosto("DISTRITO").fuelTypeId(1L)
                 .cantidadGalones(new BigDecimal("30")).horometroKm(new BigDecimal("500")).status(true)
+                .fechaRegistro(java.sql.Timestamp.valueOf("2026-12-01 08:00:00"))
                 .build();
         when(refuelingRecordsRepository.findByIdAndStatus(5L, true)).thenReturn(Optional.of(existente));
         stubSaveAsignandoId();
@@ -412,6 +416,25 @@ class RefuelingRecordServiceTest {
         refuelingRecordService.actualizar(5L, request, null);
 
         verify(vehicleRepository).save(argThat(v -> v.getKilometrajeActual() == 650));
+    }
+
+    @Test
+    void actualizarSinTocarLaLectura_NoLaVuelveAValidar_YConOtraLecturaSi() {
+        java.time.LocalDateTime fecha = java.time.LocalDateTime.of(2026, 12, 1, 8, 30, 15);
+        RefuelingRecordsEntity existente = RefuelingRecordsEntity.builder()
+                .id(8L).machineId(10L).lugar("ALMACEN").areaCosto("DISTRITO").fuelTypeId(1L)
+                .cantidadGalones(new BigDecimal("30")).horometroKm(new BigDecimal("500.00"))
+                .fechaRegistro(java.sql.Timestamp.valueOf(fecha)).status(true).build();
+        when(refuelingRecordsRepository.findByIdAndStatus(8L, true)).thenReturn(Optional.of(existente));
+        when(refuelingRecordsRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        refuelingRecordService.actualizar(8L, new RefuelingRecordRequest(null, 10L, "ALMACEN", "DISTRITO", 1L,
+                new BigDecimal("35"), new BigDecimal("500"), false, null, null, null, null, fecha.withSecond(0)), null);
+        verifyNoInteractions(lecturaTanqueoValidator);
+
+        refuelingRecordService.actualizar(8L, new RefuelingRecordRequest(null, 10L, "ALMACEN", "DISTRITO", 1L,
+                new BigDecimal("35"), new BigDecimal("510"), false, null, null, null, null, fecha, true), null);
+        verify(lecturaTanqueoValidator).validar(8L, null, 10L, 1L, new BigDecimal("510"), fecha, true);
     }
 
     // ---- eliminar() ----
