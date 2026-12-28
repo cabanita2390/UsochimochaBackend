@@ -58,6 +58,24 @@ public class ProgramacionEntity {
     @JoinColumn(name = "creada_por")
     private UserEntity creadaPor;
 
+    /** Semana del mes en que se hace, 1..4 (V76); null = sin semana. Solo organiza: el plazo y el avance son del mes. */
+    private Integer semana;
+
+    /** Sobre una PUBLICADA con {@link #cambioSemana}: la semana que tendrá al publicar (null = quedará sin semana). */
+    @Column(name = "semana_nueva")
+    private Integer semanaNueva;
+
+    /** Hay un cambio de semana sin publicar; el móvil sigue viendo {@link #semana}. */
+    @Column(name = "cambio_semana", nullable = false)
+    @Builder.Default
+    private Boolean cambioSemana = false;
+
+    /** Deja la semana como está publicada. */
+    public void olvidarCambioDeSemana() {
+        semanaNueva = null;
+        cambioSemana = false;
+    }
+
     public static final String BORRADOR = "BORRADOR";
     public static final String PUBLICADA = "PUBLICADA";
     public static final String RETIRADA = "RETIRADA";

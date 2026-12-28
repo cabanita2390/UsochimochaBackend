@@ -17,6 +17,9 @@ public record CronogramaResponse(
         @Schema(description = "Mes actual 1-12 (servidor, hora de Colombia). Los meses anteriores del año actual están cerrados", example = "9") Integer mesActual,
         @Schema(description = "Última publicación vigente del año (no revertida); null si el año nunca se publicó") UltimaPublicacion ultimaPublicacion,
         @Schema(description = "Cambios pendientes de publicar (de todas las disciplinas)") Borrador borrador,
+        @Schema(description = "Solicitud del supervisor que espera respuesta; null si no hay (V76)") SolicitudPublicacionResponse solicitudPendiente,
+        @Schema(description = "Última solicitud respondida si fue rechazada y nadie ha publicado después; null si no (V76)") SolicitudPublicacionResponse ultimaRechazada,
+        @Schema(description = "true si el usuario debe pedir aprobación para publicar: no es administrador y el año ya está publicado (V76)") Boolean necesitaAprobacion,
         @Schema(description = "true si hay una publicación que se puede deshacer y el borrador está vacío") Boolean puedeDeshacer,
         @Schema(description = "Citas vigentes del año (filtradas por disciplina si se pidió)") List<Cita> citas
 ) {
@@ -33,7 +36,8 @@ public record CronogramaResponse(
 
     public record Borrador(
             @Schema(description = "Citas nuevas en borrador", example = "1") Integer altas,
-            @Schema(description = "Citas publicadas marcadas para quitar", example = "0") Integer bajas
+            @Schema(description = "Citas publicadas marcadas para quitar", example = "0") Integer bajas,
+            @Schema(description = "Citas publicadas que cambian de semana (V76)", example = "0") Integer semanas
     ) {
     }
 
@@ -46,7 +50,10 @@ public record CronogramaResponse(
             @Schema(description = "BORRADOR o PUBLICADA", example = "BORRADOR") String estado,
             @Schema(description = "Publicada que se quitará al publicar (se muestra tachada)") Boolean pendienteRetiro,
             @Schema(description = "Tiene al menos una ejecución registrada") Boolean tieneEjecucion,
-            @Schema(description = "Fecha de la primera ejecución; null si no tiene") LocalDate fechaEjecucion
+            @Schema(description = "Fecha de la primera ejecución; null si no tiene") LocalDate fechaEjecucion,
+            @Schema(description = "Semana del mes 1-4 con los cambios del borrador; null = sin semana (V76)", example = "2") Integer semana,
+            @Schema(description = "Cambia de semana al publicar (V76)") Boolean cambioSemana,
+            @Schema(description = "La semana publicada, si cambia") Integer semanaPublicada
     ) {
     }
 }

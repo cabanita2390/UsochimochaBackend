@@ -16,7 +16,9 @@ public record PublicacionResponse(
         Boolean inicial,
         Boolean revertida,
         @Schema(description = "Quién la deshizo; null si sigue vigente") String revertidaPor,
-        LocalDateTime revertidaEn
+        LocalDateTime revertidaEn,
+        @Schema(description = "Citas que cambiaron de semana (V76)") Integer semanas,
+        @Schema(description = "Por qué se hizo (V76)") String comentario
 ) {
     public static final String CARGA_INICIAL = "Carga inicial";
 
@@ -26,6 +28,6 @@ public record PublicacionResponse(
                 p.getInicial() || p.getUsuario() == null ? CARGA_INICIAL : p.getUsuario().getFullName(),
                 p.getAltas(), p.getBajas(), p.getInicial(), p.getRevertida(),
                 p.getRevertidaPor() != null ? p.getRevertidaPor().getFullName() : null,
-                p.getRevertidaEn());
+                p.getRevertidaEn(), p.getSemanas(), p.getComentario());
     }
 }

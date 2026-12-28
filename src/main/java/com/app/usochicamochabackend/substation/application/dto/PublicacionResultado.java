@@ -9,6 +9,7 @@ public record PublicacionResultado(
         @Schema(description = "Publicación creada (publicar) o revertida (deshacer)", example = "5") Long publicacionId,
         @Schema(example = "5") Integer altas,
         @Schema(example = "1") Integer bajas,
+        @Schema(description = "Citas que cambiaron de semana (V76)", example = "0") Integer semanas,
         List<NoAplicada> noAplicadas
 ) {
 
