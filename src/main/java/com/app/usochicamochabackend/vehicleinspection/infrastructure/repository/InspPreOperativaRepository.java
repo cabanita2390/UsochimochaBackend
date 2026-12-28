@@ -17,6 +17,10 @@ public interface InspPreOperativaRepository extends JpaRepository<InspPreOperati
     @Query("SELECT i FROM InspPreOperativaEntity i WHERE i.idVehiculo = :vehicleId ORDER BY i.fechaRegistro DESC LIMIT 1")
     Optional<InspPreOperativaEntity> findLatestByVehicleId(@Param("vehicleId") Integer vehicleId);
 
+    @Query("SELECT i FROM InspPreOperativaEntity i WHERE i.idVehiculo = :vehicleId AND i.kilometrajeReportado > 0 "
+            + "ORDER BY i.fechaRegistro DESC, i.idInspeccion DESC LIMIT 1")
+    Optional<InspPreOperativaEntity> findUltimaConKilometraje(@Param("vehicleId") Integer vehicleId);
+
     interface UltimaInspeccion {
         Integer getIdVehiculo();
         java.time.LocalDateTime getFecha();

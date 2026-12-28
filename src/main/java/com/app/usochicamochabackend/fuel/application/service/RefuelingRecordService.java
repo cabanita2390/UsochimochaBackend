@@ -10,6 +10,9 @@ import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsE
 import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
+import com.app.usochicamochabackend.notifications.application.RecalculoAlertasPreventivas;
+import com.app.usochicamochabackend.update.application.service.LecturaHorometroMaquina;
+import com.app.usochicamochabackend.update.application.service.LecturaKilometrajeVehiculo;
 import com.app.usochicamochabackend.vehicle.infrastructure.repository.VehicleRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,6 +43,9 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
     private final SaveActionUseCase saveActionUseCase;
     private final VehicleRepository vehicleRepository;
     private final MachineRepository machineRepository;
+    private final LecturaHorometroMaquina lecturaHorometroMaquina;
+    private final LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
+    private final RecalculoAlertasPreventivas recalculoAlertas;
     private final AssetFuelCapacityService assetFuelCapacityService;
     private final FuelPriceAnomalyService fuelPriceAnomalyService;
     private final FuelFullConsistencyService fuelFullConsistencyService;
@@ -135,6 +141,9 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             discrepanciaValor = calculo.discrepanciaValor();
         }
 
+        Integer vehiculoAnterior = entity.getVehicleId();
+        Long maquinaAnterior = entity.getMachineId();
+        BigDecimal lecturaAnterior = entity.getHorometroKm();
         entity.setVehicleId(request.vehicleId());
         entity.setMachineId(request.machineId());
         entity.setLugar(request.lugar());
@@ -166,6 +175,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             }
         }
 
+        devolverLectura(vehiculoAnterior, maquinaAnterior, lecturaAnterior);
         actualizarLecturaActual(entity.getVehicleId(), entity.getMachineId(), entity.getHorometroKm());
 
         auditar("Se editó el tanqueo id=" + id);
@@ -180,6 +190,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
 
         entity.setStatus(false);
         refuelingRecordsRepository.save(entity);
+        devolverLectura(entity.getVehicleId(), entity.getMachineId(), entity.getHorometroKm());
 
         auditar("Se eliminó el tanqueo id=" + id);
     }
@@ -199,6 +210,12 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "areaCosto, fuelTypeId, cantidadGalones y horometroKm son obligatorios.");
         }
+        if (request.cantidadGalones().signum() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad debe ser mayor a 0.");
+        }
+        if (request.horometroKm().signum() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El horómetro o kilometraje no puede ser negativo.");
+        }
     }
 
     private record TotalYDiscrepancia(BigDecimal totalCalculado, boolean discrepanciaValor) {}
@@ -217,11 +234,11 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
         return new TotalYDiscrepancia(totalCalculado, discrepancia);
     }
 
-    // Mismo patrón que VehicleOilChangeService: el horómetro/km del tanqueo pasa a
-    // ser la lectura "actual" del vehículo/máquina (la que usa Inventario, alertas,
-    // etc.) solo si es mayor a la que ya tenía — nunca la hace retroceder.
+    // El horómetro/km del tanqueo pasa a ser la lectura "actual" del activo (Inventario,
+    // Consolidado y alertas de aceite) solo si es mayor a la que ya tenía. En una máquina
+    // la lectura sale de sus registros (LecturaHorometroMaquina).
     private void actualizarLecturaActual(Integer vehicleId, Long machineId, BigDecimal horometroKm) {
-        int nuevaLectura = horometroKm.setScale(0, RoundingMode.HALF_UP).intValue();
+        int nuevaLectura = redondear(horometroKm);
         if (vehicleId != null) {
             vehicleRepository.findById(vehicleId).ifPresent(vehicle -> {
                 int actual = vehicle.getKilometrajeActual() != null ? vehicle.getKilometrajeActual() : 0;
@@ -232,14 +249,23 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 }
             });
         } else {
-            machineRepository.findById(machineId).ifPresent(machine -> {
-                int actual = machine.getHorometroActual() != null ? machine.getHorometroActual() : 0;
-                if (nuevaLectura > actual) {
-                    machine.setHorometroActual(nuevaLectura);
-                    machineRepository.save(machine);
-                }
-            });
+            lecturaHorometroMaquina.refrescar(machineId);
         }
+        recalculoAlertas.solicitar();
+    }
+
+    /** Tanqueo corregido, eliminado o pasado a otro activo: el anterior no se queda con esa lectura. */
+    private void devolverLectura(Integer vehicleId, Long machineId, BigDecimal lectura) {
+        if (vehicleId != null) {
+            lecturaKilometrajeVehiculo.devolverSiLaFijo(vehicleId, redondear(lectura));
+        } else {
+            lecturaHorometroMaquina.refrescar(machineId);
+        }
+        recalculoAlertas.solicitar();
+    }
+
+    private static int redondear(BigDecimal lectura) {
+        return lectura == null ? 0 : lectura.setScale(0, RoundingMode.HALF_UP).intValue();
     }
 
     private void auditar(String mensajeBase) {

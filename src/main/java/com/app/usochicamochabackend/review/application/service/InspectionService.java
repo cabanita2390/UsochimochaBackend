@@ -3,6 +3,7 @@ package com.app.usochicamochabackend.review.application.service;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
+import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
@@ -59,6 +60,7 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     private final ApplicationEventPublisher eventPublisher;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
     private final RecalculoAlertasPreventivas recalculoAlertas;
+    private final com.app.usochicamochabackend.update.application.service.LecturaHorometroMaquina lecturaHorometroMaquina;
     private final PresionLlantasInspeccionUseCase presionLlantasUseCase;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
@@ -142,6 +144,7 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
 
         // El horómetro de esta inspección es la fuente principal de las alertas de cambio de aceite
         // de maquinaria: se recalculan en segundo plano, sin demorar la respuesta al móvil.
+        lecturaHorometroMaquina.refrescar(machine.getId());
         recalculoAlertas.solicitar();
 
         try {
@@ -167,6 +170,12 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
     public Optional<InspectionFormResponse> registradaConUuid(String uuid) {
         return uuid == null ? Optional.empty() : inspectionRepository.findByUUID(uuid).map(this::respuestaDe);
+    }
+
+    private static final java.time.format.DateTimeFormatter FECHA = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private static String horas(Double valor) {
+        return java.math.BigDecimal.valueOf(valor).stripTrailingZeros().toPlainString() + " h";
     }
 
     private String aJson(InspectionFormResponse respuesta) {
@@ -370,12 +379,30 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         return inspectionRepository.findAllWithMachineAndUser();
     }
 
+    /**
+     * Corrige el horómetro en la última inspección que lo trae. Si el valor vigente viene de un cambio de
+     * aceite o de un tanqueo más alto, cambiar la inspección no serviría de nada: se dice cuál corregir.
+     */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void updateHourMeter(Long machineId, Double newHourMeter) {
-        InspectionEntity last = inspectionRepository.getLastInspection(machineId);
-        if (last == null) throw new ResourceNotFoundException("No inspection found for machine " + machineId);
+        if (newHourMeter == null || newHourMeter <= 0) {
+            throw new BadRequestException("El horómetro debe ser un valor mayor a 0.");
+        }
+        var otra = lecturaHorometroMaquina.ultimaSinInspeccion(machineId);
+        if (otra != null && otra.horometro() > newHourMeter) {
+            throw new BadRequestException("No se puede dejar en " + horas(newHourMeter) + ": " + otra.origen().texto()
+                    + (otra.fecha() != null ? " (" + FECHA.format(otra.fecha()) + ")" : "") + " registró "
+                    + horas(otra.horometro()) + ". Si ese valor es el errado, corríjalo en ese registro.");
+        }
+        InspectionEntity last = inspectionRepository.getLastInspectionConHorometro(machineId);
+        if (last == null) last = inspectionRepository.getLastInspection(machineId);
+        if (last == null) {
+            throw new ResourceNotFoundException("La máquina no tiene inspecciones para corregir el horómetro.");
+        }
         last.setHourMeter(newHourMeter);
-        inspectionRepository.save(last);
+        inspectionRepository.saveAndFlush(last);
+        lecturaHorometroMaquina.refrescar(machineId);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " corrigió el horómetro de la máquina " + last.getMachine().getName() + " a " + newHourMeter);

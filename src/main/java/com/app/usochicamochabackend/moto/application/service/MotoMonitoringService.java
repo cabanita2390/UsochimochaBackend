@@ -146,7 +146,8 @@ public class MotoMonitoringService implements MotoMonitoringUseCase {
         if (oilStatus == null) return null;
 
         // Cálculo unificado de alerta usando OilChangeAlertCalculator
-        long distanceSinceChange = moto.getKilometrajeActual() - oilStatus.kmCambio();
+        int kmActual = moto.getKilometrajeActual() != null ? moto.getKilometrajeActual() : 0;
+        long distanceSinceChange = kmActual - oilStatus.kmCambio();
         AlertStatus alertStatus = OilChangeAlertCalculator.calculateAlert(
             distanceSinceChange,
             oilStatus.intervalKm().longValue()

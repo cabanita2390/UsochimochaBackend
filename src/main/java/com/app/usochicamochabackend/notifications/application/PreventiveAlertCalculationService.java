@@ -192,7 +192,7 @@ public class PreventiveAlertCalculationService {
             try {
                 // Obtener último cambio de aceite usando VehicleOilChangeRepository
                 var lastChange = vehicleOilChangeRepository
-                    .findFirstByVehicleIdVehiculoAndStatusOrderByDateStampDesc(vehicle.getIdVehiculo(), true);
+                    .findFirstByVehicleIdVehiculoAndStatusOrderByDateStampDescIdDesc(vehicle.getIdVehiculo(), true);
 
                 String assetType = "VEHICULO";
                 if (vehicle.getTipoVehiculo() != null &&

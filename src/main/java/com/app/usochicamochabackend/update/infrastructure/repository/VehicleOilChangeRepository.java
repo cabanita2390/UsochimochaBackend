@@ -12,9 +12,9 @@ import java.util.Optional;
 @Repository
 public interface VehicleOilChangeRepository extends JpaRepository<VehicleOilChangeEntity, Long> {
 
-    Optional<VehicleOilChangeEntity> findFirstByVehicleIdVehiculoAndStatusOrderByDateStampDesc(Integer vehicleId, Boolean status);
+    Optional<VehicleOilChangeEntity> findFirstByVehicleIdVehiculoAndStatusOrderByDateStampDescIdDesc(Integer vehicleId, Boolean status);
 
-    @Query("SELECT v FROM VehicleOilChangeEntity v WHERE v.vehicle.placa = :placa AND v.status = true ORDER BY v.dateStamp DESC")
+    @Query("SELECT v FROM VehicleOilChangeEntity v WHERE v.vehicle.placa = :placa AND v.status = true ORDER BY v.dateStamp DESC, v.id DESC")
     List<VehicleOilChangeEntity> findAllByPlacaOrderByDateStampDesc(@Param("placa") String placa);
 
     /**

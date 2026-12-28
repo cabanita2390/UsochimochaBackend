@@ -50,6 +50,8 @@ class OilChangeServiceTest {
     @Mock private BrandRepository brandRepository;
     @Mock private InspectionRepository inspectionRepository;
     @Mock private OilChangeRepository oilChangeRepository;
+    @Mock private com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository refuelingRecordsRepository;
+    @Mock private com.app.usochicamochabackend.fuel.infrastructure.repository.AssetFuelConfigRepository assetFuelConfigRepository;
     @Mock private SaveActionUseCase saveActionUseCase;
     @Mock private NotificationService notificationService;
     @Mock private PreventiveAlertCalculationService preventiveAlertCalculationService;
@@ -60,7 +62,8 @@ class OilChangeServiceTest {
     void setUp() {
         oilChangeService = new OilChangeService(
                 machineRepository, brandRepository,
-                new LecturaHorometroMaquina(inspectionRepository, oilChangeRepository),
+                new LecturaHorometroMaquina(inspectionRepository, oilChangeRepository, refuelingRecordsRepository,
+                        assetFuelConfigRepository, machineRepository),
                 oilChangeRepository, saveActionUseCase, notificationService,
                 preventiveAlertCalculationService, new OilChangeValidationService());
 
@@ -93,6 +96,7 @@ class OilChangeServiceTest {
     void motor_ConHorometroMenorAlActual_NoDecrementaElHorometroDeLaMaquina() {
         MachineEntity machine = maquina(500);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
+        when(inspectionRepository.getLastInspectionConHorometro(1L)).thenReturn(InspectionEntity.builder().hourMeter(500.0).build());
 
         oilChangeService.performMotorOilChange(requestMotor(300.0));
 
@@ -104,6 +108,7 @@ class OilChangeServiceTest {
     void motor_ConHorometroMayorAlActual_ActualizaElHorometroDeLaMaquina() {
         MachineEntity machine = maquina(500);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
+        when(oilChangeRepository.getLastMotorOilChangeByMachineId(1L)).thenReturn(cambio(OilType.MOTOR, 650.0, LocalDateTime.now()));
 
         oilChangeService.performMotorOilChange(requestMotor(650.0));
 
@@ -113,15 +118,11 @@ class OilChangeServiceTest {
 
     @Test
     void motor_ConHorometroMenorAUnaInspeccionPosterior_YaNoSeBloquea() {
-        // Antes del fix: performMotorOilChange consultaba inspectionRepository.getLastInspection(...)
-        // y lanzaba BadRequestException si currentHourMeter era menor a esa inspección — el
-        // bloqueo real que impedía registrar tarde. Ahora ni siquiera debería consultarla.
+        // Registrar tarde (horómetro menor al de una inspección posterior) no se rechaza.
         MachineEntity machine = maquina(1000);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
 
         assertDoesNotThrow(() -> oilChangeService.performMotorOilChange(requestMotor(700.0)));
-
-        verify(inspectionRepository, never()).getLastInspection(any());
     }
 
     @Test
@@ -143,6 +144,7 @@ class OilChangeServiceTest {
     void hidraulico_ConHorometroMenorAlActual_NoDecrementaElHorometroDeLaMaquina() {
         MachineEntity machine = maquina(500);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
+        when(inspectionRepository.getLastInspectionConHorometro(1L)).thenReturn(InspectionEntity.builder().hourMeter(500.0).build());
 
         oilChangeService.performChangeHydraulicOil(requestHidraulico(300.0));
 
@@ -154,6 +156,7 @@ class OilChangeServiceTest {
     void hidraulico_ConHorometroMayorAlActual_ActualizaElHorometroDeLaMaquina() {
         MachineEntity machine = maquina(500);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
+        when(oilChangeRepository.getLastHydraulicOilChangeByMachineId(1L)).thenReturn(cambio(OilType.HYDRAULIC, 650.0, LocalDateTime.now()));
 
         oilChangeService.performChangeHydraulicOil(requestHidraulico(650.0));
 
@@ -167,8 +170,6 @@ class OilChangeServiceTest {
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
 
         assertDoesNotThrow(() -> oilChangeService.performChangeHydraulicOil(requestHidraulico(700.0)));
-
-        verify(inspectionRepository, never()).getLastInspection(any());
     }
 
     @Test
@@ -216,6 +217,8 @@ class OilChangeServiceTest {
                 .id(10L).machine(machine).quantity(3.0).hourMeter(400.0).averageHoursChange(250).status(true)
                 .build();
         when(oilChangeRepository.findByIdAndStatus(10L, true)).thenReturn(Optional.of(entity));
+        when(oilChangeRepository.getLastMotorOilChangeByMachineId(1L)).thenReturn(entity);
+        when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
 
         oilChangeService.actualizarCambioAceite(10L, requestMotor(700.0));
 
@@ -244,7 +247,7 @@ class OilChangeServiceTest {
     }
 
     @Test
-    void eliminarCambioAceite_MarcaStatusFalseYNoTocaElHorometroDeLaMaquina() {
+    void eliminarCambioAceite_SinMasRegistros_ConservaElHorometroDeLaMaquina() {
         MachineEntity machine = maquina(500);
         var entity = com.app.usochicamochabackend.update.infrastructure.entity.OilChangeEntity.builder()
                 .id(10L).machine(machine).status(true).build();
@@ -312,7 +315,7 @@ class OilChangeServiceTest {
         LocalDateTime fechaInspeccion = LocalDateTime.now().minusDays(10);
         LocalDateTime fechaCambio = LocalDateTime.now().minusDays(2);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
-        when(inspectionRepository.getLastInspection(1L)).thenReturn(
+        when(inspectionRepository.getLastInspectionConHorometro(1L)).thenReturn(
                 InspectionEntity.builder().hourMeter(1500.0).dateStamp(fechaInspeccion).build());
         when(oilChangeRepository.getLastMotorOilChangeByMachineId(1L)).thenReturn(cambio(OilType.MOTOR, 1600.0, fechaCambio));
 
@@ -329,7 +332,7 @@ class OilChangeServiceTest {
         MachineEntity machine = maquina(1500);
         LocalDateTime fechaInspeccion = LocalDateTime.now().minusDays(1);
         when(machineRepository.findById(1L)).thenReturn(Optional.of(machine));
-        when(inspectionRepository.getLastInspection(1L)).thenReturn(
+        when(inspectionRepository.getLastInspectionConHorometro(1L)).thenReturn(
                 InspectionEntity.builder().hourMeter(1500.0).dateStamp(fechaInspeccion).build());
         when(oilChangeRepository.getLastMotorOilChangeByMachineId(1L))
                 .thenReturn(cambio(OilType.MOTOR, 1400.0, LocalDateTime.now().minusDays(8)));

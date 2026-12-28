@@ -6,8 +6,10 @@ import com.app.usochicamochabackend.fuel.application.dto.RefuelingRecordResponse
 import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
-import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
+import com.app.usochicamochabackend.notifications.application.RecalculoAlertasPreventivas;
+import com.app.usochicamochabackend.update.application.service.LecturaHorometroMaquina;
+import com.app.usochicamochabackend.update.application.service.LecturaKilometrajeVehiculo;
 import com.app.usochicamochabackend.vehicle.infrastructure.entity.VehicleEntity;
 import com.app.usochicamochabackend.vehicle.infrastructure.repository.VehicleRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +50,15 @@ class RefuelingRecordServiceTest {
     private MachineRepository machineRepository;
 
     @Mock
+    private LecturaHorometroMaquina lecturaHorometroMaquina;
+
+    @Mock
+    private LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
+
+    @Mock
+    private RecalculoAlertasPreventivas recalculoAlertas;
+
+    @Mock
     private AssetFuelCapacityService assetFuelCapacityService;
 
     @Mock
@@ -67,7 +78,7 @@ class RefuelingRecordServiceTest {
     void setUp() {
         refuelingRecordService = new RefuelingRecordService(
                 refuelingRecordsRepository, fuelDocumentStorageService, saveActionUseCase,
-                vehicleRepository, machineRepository, assetFuelCapacityService, fuelPriceAnomalyService,
+                vehicleRepository, machineRepository, lecturaHorometroMaquina, lecturaKilometrajeVehiculo, recalculoAlertas, assetFuelCapacityService, fuelPriceAnomalyService,
                 fuelFullConsistencyService, fuelReintegrationsRepository);
         ReflectionTestUtils.setField(refuelingRecordService, "tolerancia", new BigDecimal("0.01"));
     }
@@ -172,31 +183,27 @@ class RefuelingRecordServiceTest {
     }
 
     @Test
-    void tanqueoMaquinaConHorometroMayorAlActual_ActualizaHorometroDeLaMaquina() {
+    void tanqueoMaquina_VuelveASacarElHorometroDeSusRegistros() {
         stubSaveAsignandoId();
-        MachineEntity machine = MachineEntity.builder().id(10L).horometroActual(100).build();
-        when(machineRepository.findById(10L)).thenReturn(java.util.Optional.of(machine));
-        RefuelingRecordRequest request = new RefuelingRecordRequest(
+
+        refuelingRecordService.registrar(new RefuelingRecordRequest(
                 null, 10L, "ALMACEN", "DISTRITO", 1L, new BigDecimal("30"), new BigDecimal("150"),
-                false, null, null, null, null);
+                false, null, null, null, null), null, 7L);
 
-        refuelingRecordService.registrar(request, null, 7L);
-
-        verify(machineRepository).save(argThat(m -> m.getHorometroActual() == 150));
+        verify(lecturaHorometroMaquina).refrescar(10L);
+        verify(recalculoAlertas).solicitar();
     }
 
     @Test
-    void tanqueoMaquinaConHorometroMenorOIgualAlActual_NoActualiza() {
-        stubSaveAsignandoId();
-        MachineEntity machine = MachineEntity.builder().id(10L).horometroActual(200).build();
-        when(machineRepository.findById(10L)).thenReturn(java.util.Optional.of(machine));
-        RefuelingRecordRequest request = new RefuelingRecordRequest(
-                null, 10L, "ALMACEN", "DISTRITO", 1L, new BigDecimal("30"), new BigDecimal("150"),
-                false, null, null, null, null);
-
-        refuelingRecordService.registrar(request, null, 7L);
-
-        verify(machineRepository, never()).save(any());
+    void cantidadEnCeroOLecturaNegativa_Lanza400() {
+        for (String[] par : new String[][]{{"0", "150"}, {"-3", "150"}, {"30", "-1"}}) {
+            RefuelingRecordRequest request = new RefuelingRecordRequest(null, 10L, "ALMACEN", "DISTRITO", 1L,
+                    new BigDecimal(par[0]), new BigDecimal(par[1]), false, null, null, null, null);
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> refuelingRecordService.registrar(request, null, 7L));
+            assertEquals(400, ex.getStatusCode().value());
+        }
+        verify(refuelingRecordsRepository, never()).save(any());
     }
 
     @Test
@@ -410,16 +417,17 @@ class RefuelingRecordServiceTest {
     // ---- eliminar() ----
 
     @Test
-    void eliminarTanqueo_SoloMarcaInactivo() {
+    void eliminarTanqueo_MarcaInactivoYDevuelveLaLectura() {
         RefuelingRecordsEntity existente = RefuelingRecordsEntity.builder()
                 .id(6L).vehicleId(3).lugar("BOMBA").areaCosto("DISTRITO").fuelTypeId(1L)
-                .cantidadGalones(new BigDecimal("30")).status(true)
+                .cantidadGalones(new BigDecimal("30")).horometroKm(new BigDecimal("553000")).status(true)
                 .build();
         when(refuelingRecordsRepository.findByIdAndStatus(6L, true)).thenReturn(Optional.of(existente));
 
         refuelingRecordService.eliminar(6L);
 
         verify(refuelingRecordsRepository).save(argThat(e -> Boolean.FALSE.equals(e.getStatus())));
+        verify(lecturaKilometrajeVehiculo).devolverSiLaFijo(3, 553000);
         verify(saveActionUseCase).save(anyString());
     }
 

@@ -20,6 +20,14 @@ public interface InspectionRepository extends JpaRepository<InspectionEntity, Lo
     )
     InspectionEntity getLastInspection(@Param("machineId") Long machineId);
 
+    /** La última que sí trae horómetro: un imprevisto se puede reportar sin él (vacío o 0). */
+    @Query(
+            value = "SELECT * FROM inspections WHERE machine_id = :machineId AND hour_meter > 0 "
+                    + "ORDER BY date_stamp DESC, id DESC LIMIT 1",
+            nativeQuery = true
+    )
+    InspectionEntity getLastInspectionConHorometro(@Param("machineId") Long machineId);
+
     List<InspectionEntity> findByMachineIdAndUserIdAndDateStampAfter(Long machineId, Long userId, LocalDateTime dateStamp);
 
     Optional<InspectionEntity> findByUUID(String uuid);

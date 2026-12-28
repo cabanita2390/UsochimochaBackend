@@ -67,6 +67,15 @@ public interface RefuelingRecordsRepository extends JpaRepository<RefuelingRecor
             + "AND r.status = true AND r.fechaRegistro < :antesDe ORDER BY r.fechaRegistro DESC LIMIT 1")
     Optional<RefuelingRecordsEntity> findAnteriorPorMachineId(@Param("machineId") Long machineId, @Param("antesDe") Timestamp antesDe);
 
+    // Último tanqueo que sí trae lectura (0 = sin lectura): horómetro o kilometraje vigente del activo.
+    @Query("SELECT r FROM RefuelingRecordsEntity r WHERE r.vehicleId = :vehicleId AND r.status = true "
+            + "AND r.horometroKm > 0 ORDER BY r.fechaRegistro DESC, r.id DESC LIMIT 1")
+    Optional<RefuelingRecordsEntity> findUltimoConLecturaPorVehicleId(@Param("vehicleId") Integer vehicleId);
+
+    @Query("SELECT r FROM RefuelingRecordsEntity r WHERE r.machineId = :machineId AND r.status = true "
+            + "AND r.horometroKm > 0 ORDER BY r.fechaRegistro DESC, r.id DESC LIMIT 1")
+    Optional<RefuelingRecordsEntity> findUltimoConLecturaPorMachineId(@Param("machineId") Long machineId);
+
     // Historial cronológico completo de un activo (no acotado por rango de fechas) —
     // usado por FuelPerformanceService para "aprender" la tolerancia de alerta a
     // partir del propio historial del activo, en vez de un % fijo igual para todos.
