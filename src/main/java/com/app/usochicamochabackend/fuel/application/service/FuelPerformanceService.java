@@ -3,8 +3,10 @@ package com.app.usochicamochabackend.fuel.application.service;
 import com.app.usochicamochabackend.fuel.application.dto.FuelPerformanceResponse;
 import com.app.usochicamochabackend.fuel.application.port.GetFuelPerformanceUseCase;
 import com.app.usochicamochabackend.fuel.infrastructure.entity.AssetFuelConfigEntity;
+import com.app.usochicamochabackend.fuel.infrastructure.entity.FuelReintegrationsEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.AssetFuelConfigRepository;
+import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
@@ -44,6 +46,7 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
     private final AssetFuelConfigRepository assetFuelConfigRepository;
     private final VehicleRepository vehicleRepository;
     private final MachineRepository machineRepository;
+    private final FuelReintegrationsRepository fuelReintegrationsRepository;
 
     @Value("${app.fuel.rendimiento-desviacion-tolerancia-porcentaje:0.08}")
     private BigDecimal toleranciaFija;
@@ -127,6 +130,12 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
                 ? refuelingRecordsRepository.findByMachineIdOrderByFechaRegistroAsc((Long) activoId)
                 : refuelingRecordsRepository.findByVehicleIdOrderByFechaRegistroAsc((Integer) activoId);
 
+        // Lo que se devolvió no se consumió: se descuenta de lo tanqueado.
+        Map<Long, BigDecimal> reintegros = fuelReintegrationsRepository
+                .findByRefuelingIdIn(historial.stream().map(RefuelingRecordsEntity::getId).toList()).stream()
+                .collect(Collectors.toMap(FuelReintegrationsEntity::getRefuelingId,
+                        FuelReintegrationsEntity::getCantidadReintegrada, BigDecimal::add));
+
         List<FuelPerformanceResponse> filas = new ArrayList<>();
         List<Double> desviacionesPrevias = new ArrayList<>();
         RefuelingRecordsEntity anterior = null;
@@ -141,7 +150,9 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
             BigDecimal horometroActual = tanqueo.getHorometroKm();
             BigDecimal ejecutado = horometroActual.subtract(horometroAnterior);
             BigDecimal proyectado = FuelConsumptionProjectionUtil.proyectar(ejecutado, consumoEstandar);
-            BigDecimal diferencia = tanqueo.getCantidadGalones().subtract(proyectado);
+            BigDecimal consumido = tanqueo.getCantidadGalones()
+                    .subtract(reintegros.getOrDefault(tanqueo.getId(), BigDecimal.ZERO));
+            BigDecimal diferencia = consumido.subtract(proyectado);
             // Un horómetro/km que retrocede (dato mal digitado o corregido hacia atrás)
             // siempre se marca como alerta de forma explícita, sin pasar por ningún
             // umbral estadístico.
@@ -181,7 +192,7 @@ public class FuelPerformanceService implements GetFuelPerformanceUseCase {
                         tanqueo.getId(), tanqueo.getVehicleId(), tanqueo.getMachineId(), tanqueo.getFuelTypeId(),
                         tanqueo.getFechaRegistro().toLocalDateTime(),
                         horometroAnterior, horometroActual, ejecutado, consumoEstandar,
-                        proyectado, tanqueo.getCantidadGalones(), diferencia, alerta, usaRangoAprendido,
+                        proyectado, consumido, diferencia, alerta, usaRangoAprendido,
                         identificacionActivo, tanqueo.getEsFull()));
             }
 

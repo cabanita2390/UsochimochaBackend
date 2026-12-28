@@ -4,6 +4,8 @@ import com.app.usochicamochabackend.fuel.application.dto.FuelPerformanceResponse
 import com.app.usochicamochabackend.fuel.infrastructure.entity.AssetFuelConfigEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsEntity;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.AssetFuelConfigRepository;
+import com.app.usochicamochabackend.fuel.infrastructure.entity.FuelReintegrationsEntity;
+import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
@@ -38,15 +40,42 @@ class FuelPerformanceServiceTest {
     @Mock private AssetFuelConfigRepository assetFuelConfigRepository;
     @Mock private VehicleRepository vehicleRepository;
     @Mock private MachineRepository machineRepository;
+    @Mock private FuelReintegrationsRepository fuelReintegrationsRepository;
 
     private FuelPerformanceService fuelPerformanceService;
 
     @BeforeEach
     void setUp() {
-        fuelPerformanceService = new FuelPerformanceService(refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository);
+        fuelPerformanceService = new FuelPerformanceService(refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository, fuelReintegrationsRepository);
         ReflectionTestUtils.setField(fuelPerformanceService, "toleranciaFija", new BigDecimal("0.15"));
         ReflectionTestUtils.setField(fuelPerformanceService, "multiplicadorAprendido", 1.5);
         ReflectionTestUtils.setField(fuelPerformanceService, "toleranciaMaximaAprendida", new BigDecimal("0.13"));
+    }
+
+    @Test
+    void loReintegradoNoCuentaComoConsumo() {
+        RefuelingRecordsEntity anterior = RefuelingRecordsEntity.builder()
+                .id(1L).machineId(10L).horometroKm(new BigDecimal("100")).build();
+        RefuelingRecordsEntity actual = RefuelingRecordsEntity.builder()
+                .id(2L).machineId(10L).horometroKm(new BigDecimal("150"))
+                .cantidadGalones(new BigDecimal("40")).esFull(true).fuelTypeId(3L)
+                .fechaRegistro(Timestamp.valueOf(LocalDateTime.of(2026, 7, 15, 10, 0))).build();
+        when(refuelingRecordsRepository.findByMachineIdIsNotNullAndFechaRegistroBetween(any(), any()))
+                .thenReturn(List.of(actual));
+        when(refuelingRecordsRepository.findByMachineIdOrderByFechaRegistroAsc(10L)).thenReturn(List.of(anterior, actual));
+        when(assetFuelConfigRepository.findByMachineId(10L)).thenReturn(Optional.of(
+                AssetFuelConfigEntity.builder().machineId(10L).consumoEstandar(new BigDecimal("2")).unidadConsumo("HORA_POR_GALON").build()));
+        when(fuelReintegrationsRepository.findByRefuelingIdIn(List.of(1L, 2L))).thenReturn(List.of(
+                FuelReintegrationsEntity.builder().refuelingId(2L).cantidadReintegrada(new BigDecimal("10")).build(),
+                FuelReintegrationsEntity.builder().refuelingId(2L).cantidadReintegrada(new BigDecimal("5")).build()));
+
+        FuelPerformanceResponse fila = fuelPerformanceService.obtenerRendimiento(
+                "MAQUINARIA", LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31)).get(0);
+
+        // 40 tanqueados - 15 devueltos = 25, justo lo que piden 50 horas a 2 h/gal.
+        assertEquals(0, new BigDecimal("25").compareTo(fila.galonesReal()));
+        assertEquals(0, fila.diferencia().signum());
+        assertFalse(fila.alerta());
     }
 
     @Test

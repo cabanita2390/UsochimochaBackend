@@ -99,6 +99,22 @@ class RefuelingRecordServiceTest {
     }
 
     @Test
+    void tanqueoBombaConSoloPrecioOSoloTotal_SumaEnElGasto() {
+        stubSaveAsignandoId();
+        RefuelingRecordResponse soloPrecio = refuelingRecordService.registrar(new RefuelingRecordRequest(
+                null, 10L, "BOMBA", "DISTRITO", 1L, new BigDecimal("10"), new BigDecimal("500"),
+                false, new BigDecimal("15000"), new BigDecimal("2000"), null, "Terpel"), null, 7L);
+        assertEquals(0, new BigDecimal("148000").compareTo(soloPrecio.totalCalculado()));
+        assertFalse(soloPrecio.discrepanciaValor());
+
+        RefuelingRecordResponse soloTotal = refuelingRecordService.registrar(new RefuelingRecordRequest(
+                null, 10L, "BOMBA", "DISTRITO", 1L, new BigDecimal("10"), new BigDecimal("500"),
+                false, null, null, new BigDecimal("150000"), "Terpel"), null, 7L);
+        assertEquals(0, new BigDecimal("150000").compareTo(soloTotal.totalCalculado()));
+        assertFalse(soloTotal.discrepanciaValor());
+    }
+
+    @Test
     void vehicleIdYMachineIdAmbosPresentes_Lanza400AntesDeTocarBD() {
         RefuelingRecordRequest request = new RefuelingRecordRequest(
                 3, 10L, "ALMACEN", "DISTRITO", 1L, new BigDecimal("30"), new BigDecimal("500"),

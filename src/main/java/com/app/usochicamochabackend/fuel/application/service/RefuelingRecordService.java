@@ -58,11 +58,11 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
         BigDecimal totalCalculado = null;
         Boolean discrepanciaValor = false;
 
-        if (esBomba && request.precioUnitario() != null && request.totalIngresado() != null) {
+        if (esBomba) {
             // Precio unitario y total pagado son opcionales (a los operarios no les
             // interesa tanto el costo por tanqueo individual — llega un informe
-            // mensual aparte; el foco real está en Rendimiento). Si no vienen, el
-            // tanqueo se registra igual, solo sin totalCalculado/discrepancia.
+            // mensual aparte; el foco real está en Rendimiento). Sin ninguno
+            // de los dos, el tanqueo se registra igual, solo sin totalCalculado/discrepancia.
             TotalYDiscrepancia calculo = calcularTotalYDiscrepancia(
                     request.cantidadGalones(), request.precioUnitario(), request.descuento(), request.totalIngresado());
             totalCalculado = calculo.totalCalculado();
@@ -127,7 +127,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
 
         BigDecimal totalCalculado = null;
         Boolean discrepanciaValor = false;
-        if (esBomba && request.precioUnitario() != null && request.totalIngresado() != null) {
+        if (esBomba) {
             // Precio unitario y total pagado son opcionales (ver nota en registrar()).
             TotalYDiscrepancia calculo = calcularTotalYDiscrepancia(
                     request.cantidadGalones(), request.precioUnitario(), request.descuento(), request.totalIngresado());
@@ -205,9 +205,14 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
 
     private TotalYDiscrepancia calcularTotalYDiscrepancia(BigDecimal cantidad, BigDecimal precioUnitario,
                                                             BigDecimal descuento, BigDecimal totalIngresado) {
+        // Con el precio basta para saber cuánto costó; con solo el total pagado, ese es el costo.
+        // Antes hacían falta los dos y el tanqueo no sumaba en el gasto.
+        if (precioUnitario == null) {
+            return new TotalYDiscrepancia(totalIngresado, false);
+        }
         BigDecimal desc = descuento != null ? descuento : BigDecimal.ZERO;
         BigDecimal totalCalculado = cantidad.multiply(precioUnitario).subtract(desc);
-        boolean discrepancia = totalCalculado.subtract(totalIngresado).abs()
+        boolean discrepancia = totalIngresado != null && totalCalculado.subtract(totalIngresado).abs()
                 .compareTo(totalCalculado.multiply(tolerancia)) > 0;
         return new TotalYDiscrepancia(totalCalculado, discrepancia);
     }
