@@ -24,6 +24,12 @@ public interface InspectionRepository extends JpaRepository<InspectionEntity, Lo
 
     Optional<InspectionEntity> findByUUID(String uuid);
 
+    /** Última inspección de cada máquina activa; si dos tienen la misma fecha, vienen ambas, primero la más nueva. */
+    @Query("SELECT i FROM InspectionEntity i JOIN FETCH i.machine m LEFT JOIN FETCH i.user WHERE m.status = true "
+            + "AND i.dateStamp = (SELECT MAX(o.dateStamp) FROM InspectionEntity o WHERE o.machine = i.machine) "
+            + "ORDER BY i.id DESC")
+    List<InspectionEntity> findUltimasPorMaquinaActiva();
+
     @Query("SELECT i FROM InspectionEntity i JOIN FETCH i.machine JOIN FETCH i.user")
     List<InspectionEntity> findAllWithMachineAndUser();
 }

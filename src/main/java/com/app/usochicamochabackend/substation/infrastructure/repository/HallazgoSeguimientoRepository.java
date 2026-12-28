@@ -16,6 +16,14 @@ public interface HallazgoSeguimientoRepository extends JpaRepository<HallazgoSeg
 
     List<HallazgoSeguimientoEntity> findByEjecucion_IdIn(Collection<Long> ejecucionIds);
 
+    /** Hallazgos que nadie atiende todavía (sin orden de trabajo ni corrección), el más antiguo primero. */
+    @Query("""
+        SELECT h FROM HallazgoSeguimientoEntity h JOIN FETCH h.ejecucion e JOIN FETCH e.estacion est
+        WHERE h.status = true AND h.estado = 'ABIERTO' AND est.status = true
+        ORDER BY e.fecha, e.id
+        """)
+    List<HallazgoSeguimientoEntity> sinAtender();
+
     /** Hallazgos ABIERTO o EN_PROCESO por estación (todos los años). Columnas: estacionId, cantidad. */
     @Query("""
         SELECT h.ejecucion.estacion.id, COUNT(h)

@@ -51,6 +51,9 @@ class OrderControllerTest {
     private GetAllVehicleOrdersUseCase getAllVehicleOrdersUseCase;
 
     @MockBean
+    private GetPendientesOrdenUseCase getPendientesOrdenUseCase;
+
+    @MockBean
     private JwtUtils jwtUtils;
 
     private OrderResponse buildOrderResponse() {

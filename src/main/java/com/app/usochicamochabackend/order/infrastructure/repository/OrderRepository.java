@@ -13,6 +13,15 @@ import java.util.List;
 @Repository
 public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     List<OrderEntity> getAllByInspectionId(Long inspectionId);
+
+    /** Las que no se han ejecutado (estado distinto del que recibe). */
+    @Query("SELECT o FROM OrderEntity o WHERE o.status IS NULL OR o.status <> :estado")
+    List<OrderEntity> findAllConEstadoDistinto(@Param("estado") String estado);
+
+    List<OrderEntity> findAllByInspection_IdIn(java.util.Collection<Long> ids);
+
+    @Query("SELECT o FROM OrderEntity o WHERE o.vehicleInspection.idInspeccion IN :ids")
+    List<OrderEntity> findAllByVehicleInspectionIds(@Param("ids") java.util.Collection<Long> ids);
     Page<OrderEntity> findAllByInspectionIsNotNull(Pageable pageable);
 
     @Query("SELECT o FROM OrderEntity o WHERE o.vehicleInspection.idInspeccion = :vehicleInspectionId")

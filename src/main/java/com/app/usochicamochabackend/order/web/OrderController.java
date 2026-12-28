@@ -19,6 +19,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/v1/order")
 @RequiredArgsConstructor
@@ -30,6 +32,7 @@ public class OrderController {
     private final AssignVehicleOrderUseCase assignVehicleOrderUseCase;
     private final GetAllOrdersByVehicleInspectionIdUseCase getAllOrdersByVehicleInspectionIdUseCase;
     private final GetAllVehicleOrdersUseCase getAllVehicleOrdersUseCase;
+    private final GetPendientesOrdenUseCase getPendientesOrdenUseCase;
 
     @Operation(
             summary = "Assign a new order",
@@ -54,6 +57,15 @@ public class OrderController {
             @RequestBody AssignOrderRequest assignOrderRequest) {
 
         return ResponseEntity.status(201).body(assignOrderUseCase.assignOrder(assignOrderRequest));
+    }
+
+    @Operation(summary = "Lo que está pendiente de orden de trabajo, de todo el sistema",
+            description = "ADMIN y SUPERVISOR_OPERATIVO. Una fila por cada área en mal estado o regular de la última "
+                    + "inspección de cada máquina, vehículo y moto activos, si no tiene ya una orden, y por cada hallazgo "
+                    + "de estación sin atender. Lo malo primero.")
+    @GetMapping("/pendientes")
+    public ResponseEntity<List<PendienteOrdenResponse>> pendientes() {
+        return ResponseEntity.ok(getPendientesOrdenUseCase.pendientes());
     }
 
     @GetMapping("/all")
