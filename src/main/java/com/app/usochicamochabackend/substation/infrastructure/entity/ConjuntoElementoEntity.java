@@ -94,6 +94,13 @@ public class ConjuntoElementoEntity {
     @EqualsAndHashCode.Exclude
     private TipoEquipoEntity tipoEquipo;
 
+    /** Pieza solo de este equipo (V78): la ve únicamente él y se edita en su página. null = del conjunto o de un tipo. */
+    @ManyToOne
+    @JoinColumn(name = "equipo_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private EquipoEntity equipo;
+
     /** El componente que proyecta esta fila (V74); null en los elementos propios. */
     @ManyToOne
     @JoinColumn(name = "tipo_componente_id")
@@ -111,8 +118,18 @@ public class ConjuntoElementoEntity {
     @Column(nullable = false)
     private Boolean status = true;
 
-    /** ¿Es un elemento propio del conjunto (no viene de un tipo de equipo)? */
+    /** ¿Es un elemento propio del conjunto (no viene de un tipo de equipo ni es la pieza de un solo equipo)? */
     public boolean esPropio() {
-        return tipoEquipo == null;
+        return tipoEquipo == null && equipo == null;
+    }
+
+    /** ¿Viene de ese tipo de equipo? */
+    public boolean esDelTipo(Long tipoId) {
+        return tipoId != null && tipoEquipo != null && tipoId.equals(tipoEquipo.getId());
+    }
+
+    /** ¿Es una pieza solo de ese equipo (V78)? */
+    public boolean esSoloDe(Long equipoId) {
+        return equipoId != null && equipo != null && equipoId.equals(equipo.getId());
     }
 }

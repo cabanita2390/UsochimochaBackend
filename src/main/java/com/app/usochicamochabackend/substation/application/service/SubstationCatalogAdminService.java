@@ -325,12 +325,13 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
     @Override
     @Transactional(readOnly = true)
     public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas) {
-        return listarConjuntos(disciplina, incluirInactivas, false);
+        return listarConjuntos(disciplina, incluirInactivas, false, false);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas, boolean conTipos) {
+    public List<ItemCatalogoResponse> listarConjuntos(String disciplina, boolean incluirInactivas, boolean conTipos,
+            boolean conPiezas) {
         List<ConjuntoEntity> conjuntos;
         if (incluirInactivas) {
             conjuntos = disciplina == null
@@ -342,7 +343,7 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
                     : conjuntoRepository.findByDisciplina_CodigoAndStatusTrueOrderByNombreAsc(disciplina);
         }
         Map<Long, List<ElementoDeConjuntoResponse>> elementos =
-                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList(), conTipos);
+                catalogoElementos.elementosPorConjunto(conjuntos.stream().map(ConjuntoEntity::getId).toList(), conTipos, conPiezas);
         return conjuntos.stream()
                 .map(c -> ItemCatalogoResponse.fromEntity(c, conjuntoRepository.enUso(c.getId()),
                         elementos.getOrDefault(c.getId(), List.of())))
@@ -443,8 +444,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
             }
         }
         // V74: los tipos que ya se ven aquí (el par cambia nombres y destinos) y el tipo por defecto, antes y después.
+        List<ConjuntoElementoEntity> filas = conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id);
         java.util.List<com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity> tipos =
-                new java.util.ArrayList<>(conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(id).stream()
+                new java.util.ArrayList<>(filas.stream()
                         .map(ConjuntoElementoEntity::getTipoEquipo).filter(java.util.Objects::nonNull).toList());
         tipos.add(conjunto.getTipoEquipo());
         tipos.add(conjunto.getTipoEquipoBomba());
@@ -462,6 +464,9 @@ public class SubstationCatalogAdminService implements SubstationCatalogAdminUseC
         subirVersion(conjunto);
         ConjuntoEntity guardado = conjuntoRepository.saveAndFlush(conjunto);
         plantillaTipos.sincronizar(tipos);
+        // Y las piezas de un solo equipo (V78) que se ven aquí.
+        filas.stream().map(ConjuntoElementoEntity::getEquipo).filter(java.util.Objects::nonNull).distinct()
+                .forEach(plantillaTipos::sincronizarPiezas);
 
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el conjunto " + nombre
                 + " (" + disciplina.getCodigo() + ")");

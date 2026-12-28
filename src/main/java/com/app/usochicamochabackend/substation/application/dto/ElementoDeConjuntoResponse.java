@@ -26,8 +26,24 @@ public record ElementoDeConjuntoResponse(
         @Schema(description = "V74: viene del componente de este tipo de equipo y solo lo ven los equipos de ese tipo; "
                 + "null = elemento propio del conjunto (lo ven todos)", example = "3") Long tipoEquipoId,
         @Schema(description = "V74: el componente del tipo (para las excepciones del equipo, componentesQuitados)")
-        Long tipoComponenteId
+        Long tipoComponenteId,
+        @Schema(description = "V78: pieza solo de este equipo; ningún otro la ve. null = del conjunto o de un tipo",
+                example = "31") Long equipoId
 ) {
+    /** ¿Es propio del conjunto: ni de un tipo (V74) ni de un solo equipo (V78)? */
+    public boolean delConjunto() {
+        return tipoEquipoId == null && equipoId == null;
+    }
+
+    /** Sin equipo dueño (anterior a V78). */
+    public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
+            List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaResponse> medidas,
+            String destino, Boolean pasoPropio, Long listaRepuestosId, String listaRepuestosNombre, Boolean piezaUnica,
+            Long tipoEquipoId, Long tipoComponenteId) {
+        this(id, nombre, pideDetalle, provisional, repuestos, vidaUtilMeses, vidaUtilHoras, medidas, destino, pasoPropio,
+                listaRepuestosId, listaRepuestosNombre, piezaUnica, tipoEquipoId, tipoComponenteId, null);
+    }
+
     /** Sin tipo de equipo (anterior a V74): un elemento propio del conjunto. */
     public ElementoDeConjuntoResponse(Long id, String nombre, Boolean pideDetalle, Boolean provisional,
             List<RepuestoResponse> repuestos, Integer vidaUtilMeses, Integer vidaUtilHoras, List<MedidaResponse> medidas,
@@ -81,6 +97,7 @@ public record ElementoDeConjuntoResponse(
                 ce.getListaRepuestos() != null ? ce.getListaRepuestos().getNombre() : null,
                 Boolean.TRUE.equals(ce.getPiezaUnica()),
                 ce.getTipoEquipo() != null ? ce.getTipoEquipo().getId() : null,
-                ce.getTipoComponente() != null ? ce.getTipoComponente().getId() : null);
+                ce.getTipoComponente() != null ? ce.getTipoComponente().getId() : null,
+                ce.getEquipo() != null ? ce.getEquipo().getId() : null);
     }
 }

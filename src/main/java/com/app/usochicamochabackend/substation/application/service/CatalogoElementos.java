@@ -41,17 +41,26 @@ public class CatalogoElementos {
 
     /**
      * Como {@link #elementosPorConjunto(Collection)}; con {@code conTipos} también las filas de los componentes de los
-     * tipos de equipo (V74), cada una con su tipoEquipoId: el celular nuevo muestra a cada equipo las propias o las
-     * de su tipo ({@link #paraEquipo}).
+     * tipos de equipo (V74), cada una con su tipoEquipoId, y las piezas de un solo equipo (V78), con su equipoId: a cada
+     * equipo le tocan las propias o las de su tipo, más las suyas ({@link #paraEquipo}).
      */
     public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds, boolean conTipos) {
+        return elementosPorConjunto(conjuntoIds, conTipos, conTipos);
+    }
+
+    /**
+     * {@code conPiezas} = también las piezas de un solo equipo (V78). Solo se le mandan a quien las pide: un celular
+     * anterior las tomaría por elementos del conjunto y se las preguntaría a todos los equipos.
+     */
+    public Map<Long, List<ElementoDeConjuntoResponse>> elementosPorConjunto(Collection<Long> conjuntoIds, boolean conTipos,
+            boolean conPiezas) {
         if (conjuntoIds.isEmpty()) {
             return Map.of();
         }
         List<ConjuntoElementoEntity> vigentes = conjuntoElementoRepository.findByConjunto_IdInOrderByOrdenAscIdAsc(conjuntoIds)
                 .stream()
                 .filter(ce -> ce.getStatus() && ce.getElemento().getStatus())
-                .filter(ce -> conTipos || ce.esPropio())
+                .filter(ce -> ce.getEquipo() != null ? conPiezas : conTipos || ce.esPropio())
                 .toList();
         List<Long> ids = vigentes.stream().map(ConjuntoElementoEntity::getId).toList();
         Map<Long, List<RepuestoResponse>> repuestos = catalogoRepuestos.vigentesPorConjuntoElemento(vigentes);
@@ -75,6 +84,8 @@ public class CatalogoElementos {
      *   <li>Si su tipo tiene componentes en el conjunto, manda el tipo: sus componentes (menos los que el equipo no
      *   tiene) y, del conjunto, solo lo que es de la línea ({@link #propioValePara}).</li>
      *   <li>Sin equipo, sin tipo, o con un tipo sin componentes en ese conjunto: los elementos propios.</li>
+     *   <li>Siempre, además, sus piezas propias (V78), sin que eso cambie de dónde sale lo demás. Si el tipo o el
+     *   conjunto traen después una con el mismo nombre, queda la del equipo.</li>
      * </ul>
      * El celular calcula lo mismo sin señal (PlantillaCaptura.kt): un cambio aquí va también allá.
      */
@@ -89,10 +100,20 @@ public class CatalogoElementos {
         Long tipoId = tipoDe(equipo);
         java.util.Set<Long> quitados = equipo != null ? equipo.getComponentesQuitados() : java.util.Set.of();
         return delConjunto.stream()
-                .filter(e -> e.tipoEquipoId() == null
-                        ? propioValePara(e, delConjunto, esPar, equipo)
-                        : e.tipoEquipoId().equals(tipoId) && !quitados.contains(e.tipoComponenteId()))
+                .filter(e -> e.equipoId() != null ? esSoloDe(e, equipo)
+                        : e.tipoEquipoId() == null ? propioValePara(e, delConjunto, esPar, equipo)
+                        : e.tipoEquipoId().equals(tipoId) && !quitados.contains(e.tipoComponenteId())
+                                && !laTieneSuya(e.nombre(), delConjunto, equipo))
                 .toList();
+    }
+
+    private static boolean esSoloDe(ElementoDeConjuntoResponse e, EquipoEntity equipo) {
+        return equipo != null && e.equipoId() != null && e.equipoId().equals(equipo.getId());
+    }
+
+    /** ¿Tiene el equipo una pieza propia (V78) con ese nombre? */
+    private static boolean laTieneSuya(String nombre, List<ElementoDeConjuntoResponse> delConjunto, EquipoEntity equipo) {
+        return delConjunto.stream().anyMatch(e -> esSoloDe(e, equipo) && claveSinRol(e.nombre()).equals(claveSinRol(nombre)));
     }
 
     /**
@@ -111,6 +132,9 @@ public class CatalogoElementos {
         if (esPar && equipo != null && equipo.esDelPar() && !deLosDos && !propio.destino().equals(equipo.getRolPar())) {
             return false;
         }
+        if (laTieneSuya(propio.nombre(), delConjunto, equipo)) {
+            return false;
+        }
         Long tipoId = tipoDe(equipo);
         List<ElementoDeConjuntoResponse> delTipo = tipoId == null ? List.of()
                 : delConjunto.stream().filter(e -> tipoId.equals(e.tipoEquipoId())).toList();
@@ -127,13 +151,10 @@ public class CatalogoElementos {
      * (celular con el catálogo de antes), todos: lo marcado no se pierde.
      */
     List<EquipoEntity> losQueLoLlevan(ConjuntoEntity conjunto, ElementoEntity elemento, List<EquipoEntity> equipos) {
-        if (equipos.stream().allMatch(e -> tipoDe(e) == null)) {
-            return equipos;
-        }
         List<ElementoDeConjuntoResponse> filas = conjuntoElementoRepository
                 .findByConjunto_IdOrderByOrdenAscIdAsc(conjunto.getId()).stream()
                 .filter(ce -> Boolean.TRUE.equals(ce.getStatus())).map(ElementoDeConjuntoResponse::fromEntity).toList();
-        return filas.stream().filter(f -> f.tipoEquipoId() == null && f.id().equals(elemento.getId())).findFirst()
+        return filas.stream().filter(f -> f.delConjunto() && f.id().equals(elemento.getId())).findFirst()
                 .map(f -> equipos.stream()
                         .filter(e -> propioValePara(f, filas, Boolean.TRUE.equals(conjunto.getEsPar()), e)).toList())
                 .filter(l -> !l.isEmpty())
@@ -150,18 +171,18 @@ public class CatalogoElementos {
     }
 
     /**
-     * El componente del tipo del equipo que se llama así en ese conjunto (con o sin «del motor»), si lo tiene: lo que un
-     * operario escribe en «Otro» y su tipo ya trae no se agrega otra vez al conjunto.
+     * El componente del tipo del equipo, o su pieza propia (V78), que se llama así en ese conjunto (con o sin «del
+     * motor»), si lo tiene: lo que un operario escribe en «Otro» y el equipo ya trae no se agrega otra vez al conjunto.
      */
     public java.util.Optional<ElementoEntity> componenteDelTipo(ConjuntoEntity conjunto, EquipoEntity equipo, String texto) {
         Long tipoId = tipoDe(equipo);
-        if (conjunto == null || tipoId == null) {
+        if (conjunto == null || equipo == null) {
             return java.util.Optional.empty();
         }
         String clave = claveSinRol(SubstationCatalogAdminService.normalizarNombre(texto));
         return conjuntoElementoRepository.findByConjunto_IdOrderByOrdenAscIdAsc(conjunto.getId()).stream()
-                .filter(ce -> Boolean.TRUE.equals(ce.getStatus()) && !ce.esPropio() && tipoId.equals(ce.getTipoEquipo().getId()))
-                .filter(ce -> !equipo.getComponentesQuitados().contains(ce.getTipoComponente().getId()))
+                .filter(ce -> Boolean.TRUE.equals(ce.getStatus()) && (ce.esSoloDe(equipo.getId()) || ce.esDelTipo(tipoId)
+                        && !equipo.getComponentesQuitados().contains(ce.getTipoComponente().getId())))
                 .map(ConjuntoElementoEntity::getElemento)
                 .filter(e -> claveSinRol(e.getNombre()).equals(clave))
                 .findFirst();

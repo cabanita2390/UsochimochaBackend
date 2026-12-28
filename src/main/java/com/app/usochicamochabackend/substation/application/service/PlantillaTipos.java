@@ -14,6 +14,7 @@ import com.app.usochicamochabackend.substation.infrastructure.repository.Conjunt
 import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.TipoEquipoComponenteRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -42,9 +43,12 @@ public class PlantillaTipos {
 
     /** Las filas de los tipos van después de los elementos propios del conjunto. */
     static final int ORDEN_BASE = 1000;
+    /** Y las piezas solo de un equipo (V78), después de las de su tipo. */
+    static final int ORDEN_PIEZAS = 5000;
     private static final int LARGO_ELEMENTO = 200;
 
     private final ConjuntoElementoRepository conjuntoElementoRepository;
+    private final TipoEquipoComponenteRepository componenteRepository;
     private final ConjuntoRepository conjuntoRepository;
     private final EquipoRepository equipoRepository;
     private final ElementoRepository elementoRepository;
@@ -68,42 +72,69 @@ public class PlantillaTipos {
         if (tipo == null || tipo.getId() == null) {
             return 0;
         }
-        List<ConjuntoElementoEntity> actuales = conjuntoElementoRepository.findByTipoEquipo_Id(tipo.getId());
+        return proyectar(new Duenio(tipo, null, tipo.getRol()), conjuntoElementoRepository.findByTipoEquipo_Id(tipo.getId()),
+                Boolean.TRUE.equals(tipo.getStatus()) ? conjuntosDe(tipo) : Set.of(), tipo.getComponentes());
+    }
+
+    /**
+     * Las piezas solo de ese equipo (V78) en sus conjuntos vigentes, con las mismas reglas que las de un tipo. Se llama
+     * al guardar una pieza y al cambiar los conjuntos, el papel en la línea o el estado del equipo.
+     */
+    public int sincronizarPiezas(EquipoEntity equipo) {
+        if (equipo == null || equipo.getId() == null) {
+            return 0;
+        }
+        List<TipoEquipoComponenteEntity> piezas = componenteRepository.findByEquipo_IdOrderByOrdenAscIdAsc(equipo.getId());
+        if (piezas.isEmpty()) {
+            return 0;
+        }
+        Set<ConjuntoEntity> conjuntos = new java.util.TreeSet<>(Comparator.comparing(ConjuntoEntity::getId));
+        if (Boolean.TRUE.equals(equipo.getStatus())) {
+            equipo.conjuntosVigentes().stream().filter(c -> Boolean.TRUE.equals(c.getStatus())).forEach(conjuntos::add);
+        }
+        return proyectar(new Duenio(null, equipo, equipo.getRolPar()), conjuntoElementoRepository.findByEquipo_Id(equipo.getId()),
+                conjuntos, piezas);
+    }
+
+    /** De quién son las filas: un tipo (V74) o un solo equipo (V78); {@code rol} = su papel en un par. */
+    private record Duenio(TipoEquipoEntity tipo, EquipoEntity equipo, String rol) {
+    }
+
+    private int proyectar(Duenio duenio, List<ConjuntoElementoEntity> actuales, Set<ConjuntoEntity> conjuntos,
+            List<TipoEquipoComponenteEntity> todos) {
         Map<String, ConjuntoElementoEntity> porClave = new LinkedHashMap<>();
         actuales.forEach(x -> porClave.put(clave(x.getConjunto(), x.getElemento()), x));
         Set<String> hechas = new HashSet<>();
         int recalculados = 0;
-        if (Boolean.TRUE.equals(tipo.getStatus())) {
-            for (ConjuntoEntity conjunto : conjuntosDe(tipo)) {
-                DisciplinaEntity disciplina = conjunto.getDisciplina();
-                List<TipoEquipoComponenteEntity> componentes = tipo.getComponentes().stream()
-                        .filter(c -> Boolean.TRUE.equals(c.getStatus()) && c.apareceEn(disciplina.getId()))
-                        .sorted(Comparator.comparing(TipoEquipoComponenteEntity::getOrden)
-                                .thenComparing(TipoEquipoComponenteEntity::getId, Comparator.nullsLast(Comparator.naturalOrder())))
-                        .toList();
-                for (TipoEquipoComponenteEntity componente : componentes) {
-                    ElementoEntity elemento = elementoVigente(disciplina, nombreEnConjunto(componente, conjunto, tipo));
-                    String clave = clave(conjunto, elemento);
-                    if (!hechas.add(clave)) {
-                        continue; // dos componentes con el mismo nombre en el tipo: cuenta el primero
-                    }
-                    ConjuntoElementoEntity ce = porClave.getOrDefault(clave, ConjuntoElementoEntity.builder()
-                            .conjunto(conjunto).elemento(elemento).tipoEquipo(tipo).build());
-                    ce.setTipoComponente(componente);
-                    ce.setOrden(ORDEN_BASE + componente.getOrden());
-                    ce.setPideDetalle(Boolean.TRUE.equals(componente.getPideDetalle()));
-                    ce.setPasoPropio(Boolean.TRUE.equals(componente.getPasoPropio()));
-                    ce.setDestino(destinoEn(conjunto, tipo));
-                    ce.setPiezaUnica(false);
-                    ce.setListaRepuestos(componente.getListaRepuestos());
-                    ce.setProvisional(false);
-                    ce.setStatus(true);
-                    ConjuntoElementoEntity guardado = conjuntoElementoRepository.save(ce);
-                    porClave.put(clave, guardado);
-                    recalculados += catalogoRepuestos.guardarVidaCompleto(guardado, componente.getVidaUtilMeses(),
-                            componente.getVidaUtilHoras());
-                    catalogoMedidas.guardarMedidas(guardado, medidasEn(componente, disciplina));
+        for (ConjuntoEntity conjunto : conjuntos) {
+            DisciplinaEntity disciplina = conjunto.getDisciplina();
+            List<TipoEquipoComponenteEntity> componentes = todos.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.getStatus()) && c.apareceEn(disciplina.getId()))
+                    .sorted(Comparator.comparing(TipoEquipoComponenteEntity::getOrden)
+                            .thenComparing(TipoEquipoComponenteEntity::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .toList();
+            for (TipoEquipoComponenteEntity componente : componentes) {
+                ElementoEntity elemento = elementoVigente(disciplina, nombreEnConjunto(componente, conjunto, duenio.rol()));
+                String clave = clave(conjunto, elemento);
+                if (!hechas.add(clave)) {
+                    continue; // dos componentes con el mismo nombre en el tipo: cuenta el primero
                 }
+                ConjuntoElementoEntity ce = porClave.getOrDefault(clave, ConjuntoElementoEntity.builder()
+                        .conjunto(conjunto).elemento(elemento).tipoEquipo(duenio.tipo()).equipo(duenio.equipo()).build());
+                ce.setTipoComponente(componente);
+                ce.setOrden((duenio.equipo() != null ? ORDEN_PIEZAS : ORDEN_BASE) + componente.getOrden());
+                ce.setPideDetalle(Boolean.TRUE.equals(componente.getPideDetalle()));
+                ce.setPasoPropio(Boolean.TRUE.equals(componente.getPasoPropio()));
+                ce.setDestino(destinoEn(conjunto, duenio.rol()));
+                ce.setPiezaUnica(false);
+                ce.setListaRepuestos(componente.getListaRepuestos());
+                ce.setProvisional(false);
+                ce.setStatus(true);
+                ConjuntoElementoEntity guardado = conjuntoElementoRepository.save(ce);
+                porClave.put(clave, guardado);
+                recalculados += catalogoRepuestos.guardarVidaCompleto(guardado, componente.getVidaUtilMeses(),
+                        componente.getVidaUtilHoras());
+                catalogoMedidas.guardarMedidas(guardado, medidasEn(componente, disciplina));
             }
         }
         porClave.forEach((clave, x) -> {
@@ -146,12 +177,12 @@ public class PlantillaTipos {
 
     /**
      * El nombre del elemento en ese conjunto. En un conjunto por par se le agrega «del motor» o «de la bomba» según el
-     * rol del tipo («Rodamientos» del motor y de la bomba son elementos distintos de la línea, como ya se llamaban);
+     * rol del tipo o el papel del equipo («Rodamientos» del motor y de la bomba son elementos distintos de la línea, como ya se llamaban);
      * si ya lo dice, se deja.
      */
-    static String nombreEnConjunto(TipoEquipoComponenteEntity componente, ConjuntoEntity conjunto, TipoEquipoEntity tipo) {
+    static String nombreEnConjunto(TipoEquipoComponenteEntity componente, ConjuntoEntity conjunto, String rol) {
         String nombre = SubstationCatalogAdminService.normalizarNombre(componente.getDescripcion());
-        String sufijo = Boolean.TRUE.equals(conjunto.getEsPar()) ? sufijoDelRol(tipo.getRol()) : null;
+        String sufijo = Boolean.TRUE.equals(conjunto.getEsPar()) ? sufijoDelRol(rol) : null;
         if (sufijo != null && !ClaveNombre.de(nombre).endsWith(ClaveNombre.de(sufijo))) {
             nombre = nombre + " " + sufijo;
         }
@@ -169,14 +200,14 @@ public class PlantillaTipos {
     }
 
     /** En un par, lo del tipo va al equipo de su rol (motor o bomba); fuera del par no hay destino. */
-    private static String destinoEn(ConjuntoEntity conjunto, TipoEquipoEntity tipo) {
+    private static String destinoEn(ConjuntoEntity conjunto, String rol) {
         if (!Boolean.TRUE.equals(conjunto.getEsPar())) {
             return null;
         }
-        if (EquipoEntity.ROL_MOTOR.equals(tipo.getRol())) {
+        if (EquipoEntity.ROL_MOTOR.equals(rol)) {
             return ConjuntoElementoEntity.DESTINO_MOTOR;
         }
-        if (EquipoEntity.ROL_BOMBA.equals(tipo.getRol())) {
+        if (EquipoEntity.ROL_BOMBA.equals(rol)) {
             return ConjuntoElementoEntity.DESTINO_BOMBA;
         }
         return null;

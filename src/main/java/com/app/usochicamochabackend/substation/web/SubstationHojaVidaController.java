@@ -11,9 +11,12 @@ import com.app.usochicamochabackend.substation.application.dto.HojaVidaVisitaRes
 import com.app.usochicamochabackend.substation.application.dto.RepuestoResponse;
 import com.app.usochicamochabackend.substation.application.dto.SubsistemaRequest;
 import com.app.usochicamochabackend.substation.application.dto.SubsistemaResponse;
+import com.app.usochicamochabackend.substation.application.dto.TipoEquipoRequest;
+import com.app.usochicamochabackend.substation.application.dto.TipoEquipoResponse;
 import com.app.usochicamochabackend.substation.application.dto.UnirRepuestoRequest;
 import com.app.usochicamochabackend.substation.application.port.SubstationEquiposUseCase;
 import com.app.usochicamochabackend.substation.application.port.SubstationHojaVidaUseCase;
+import com.app.usochicamochabackend.substation.application.port.SubstationPiezasEquipoUseCase;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,6 +26,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,6 +55,7 @@ public class SubstationHojaVidaController {
 
     private final SubstationEquiposUseCase equiposUseCase;
     private final SubstationHojaVidaUseCase hojaVidaUseCase;
+    private final SubstationPiezasEquipoUseCase piezasUseCase;
 
     @GetMapping("/equipos")
     @Operation(summary = "Equipos activos de una disciplina",
@@ -83,6 +88,36 @@ public class SubstationHojaVidaController {
     public ResponseEntity<EquipoResponse> cambiarEstadoEquipo(@PathVariable Long id, @RequestBody @Valid CambioEstadoRequest request,
             Authentication authentication) {
         return ResponseEntity.ok(equiposUseCase.cambiarEstadoEquipo(id, request.activa(), usuario(authentication)));
+    }
+
+    @GetMapping("/equipos/{id}/piezas")
+    @Operation(summary = "Piezas solo de este equipo", description = "Las que tiene además de las de su tipo (V78).")
+    public ResponseEntity<List<TipoEquipoResponse.Componente>> piezasDeEquipo(@PathVariable Long id) {
+        return ResponseEntity.ok(piezasUseCase.deEquipo(id));
+    }
+
+    @PostMapping("/equipos/{id}/piezas")
+    @Operation(summary = "Agregar una pieza solo a este equipo",
+            description = "Sale en su visita, su hoja de vida y su F18; ningún otro equipo la ve y sigue recibiendo los cambios de "
+                    + "su tipo. 409 si el equipo ya tiene una pieza con ese nombre.")
+    public ResponseEntity<TipoEquipoResponse.Componente> crearPieza(@PathVariable Long id,
+            @RequestBody @Valid TipoEquipoRequest.Componente request, Authentication authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(piezasUseCase.crear(id, request, usuario(authentication)));
+    }
+
+    @PutMapping("/equipos/{id}/piezas/{piezaId}")
+    @Operation(summary = "Editar una pieza solo de este equipo", description = "Los datos en null se dejan como estaban.")
+    public ResponseEntity<TipoEquipoResponse.Componente> actualizarPieza(@PathVariable Long id, @PathVariable Long piezaId,
+            @RequestBody @Valid TipoEquipoRequest.Componente request, Authentication authentication) {
+        return ResponseEntity.ok(piezasUseCase.actualizar(id, piezaId, request, usuario(authentication)));
+    }
+
+    @DeleteMapping("/equipos/{id}/piezas/{piezaId}")
+    @Operation(summary = "Quitar una pieza solo de este equipo",
+            description = "Deja de preguntarse. Nunca se borra: las visitas que la registraron la siguen mostrando.")
+    public ResponseEntity<Void> quitarPieza(@PathVariable Long id, @PathVariable Long piezaId, Authentication authentication) {
+        piezasUseCase.quitar(id, piezaId, usuario(authentication));
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/subsistemas")

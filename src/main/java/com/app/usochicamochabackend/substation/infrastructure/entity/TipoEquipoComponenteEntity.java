@@ -8,7 +8,10 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 
-/** Un componente de un tipo de equipo: una fila de «Componentes» del F18 (código, descripción, cantidad). */
+/**
+ * Un componente de un tipo de equipo: una fila de «Componentes» del F18 (código, descripción, cantidad). Desde V78 puede
+ * ser de un solo equipo («+ Pieza solo de este equipo») en vez de un tipo: exactamente uno de los dos.
+ */
 @Data
 @Entity
 @Builder
@@ -22,10 +25,17 @@ public class TipoEquipoComponenteEntity {
     private Long id;
 
     @ManyToOne
-    @JoinColumn(name = "tipo_equipo_id", nullable = false)
+    @JoinColumn(name = "tipo_equipo_id")
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private TipoEquipoEntity tipoEquipo;
+
+    /** El único equipo que la tiene (V78); null = es de un tipo. */
+    @ManyToOne
+    @JoinColumn(name = "equipo_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private EquipoEntity equipo;
 
     @Column(length = 40)
     private String codigo;

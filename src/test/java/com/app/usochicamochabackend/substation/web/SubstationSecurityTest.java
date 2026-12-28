@@ -203,6 +203,15 @@ class SubstationSecurityTest {
             "PATCH,  /api/v1/substation/listas-repuestos/1/estado,  ADMIN,                true",
             "PATCH,  /api/v1/substation/listas-repuestos/1/estado,  OPERARIO,             false",
             // Tipos de equipo (V61): la web los lee; los edita solo ADMIN
+            // Piezas de un solo equipo (V78)
+            "GET,    /api/v1/substation/equipos/1/piezas,                SUPERVISOR_OPERATIVO, true",
+            "GET,    /api/v1/substation/equipos/1/piezas,                OPERARIO,             false",
+            "POST,   /api/v1/substation/equipos/1/piezas,                ADMIN,                true",
+            "POST,   /api/v1/substation/equipos/1/piezas,                SUPERVISOR_OPERATIVO, false",
+            "PUT,    /api/v1/substation/equipos/1/piezas/2,              SUPERVISOR_OPERATIVO, false",
+            "DELETE, /api/v1/substation/equipos/1/piezas/2,              ADMIN,                true",
+            "DELETE, /api/v1/substation/equipos/1/piezas/2,              SUPERVISOR_OPERATIVO, false",
+            "DELETE, /api/v1/substation/equipos/1/piezas/2,              OPERARIO,             false",
             "GET,    /api/v1/substation/tipos-equipo,               SUPERVISOR_OPERATIVO, true",
             "GET,    /api/v1/substation/tipos-equipo,               OPERARIO,             false",
             "POST,   /api/v1/substation/tipos-equipo,               ADMIN,                true",

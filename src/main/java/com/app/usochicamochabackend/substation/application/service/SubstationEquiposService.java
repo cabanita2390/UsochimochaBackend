@@ -85,6 +85,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         EquipoEntity guardado = equipoRepository.saveAndFlush(equipo);
         // V74: sus componentes van a sus conjuntos de ahora; el tipo anterior se recoge de donde ya no tiene equipos.
         plantillaTipos.sincronizar(java.util.Arrays.asList(tipoAntes, guardado.getTipoEquipo()));
+        plantillaTipos.sincronizarPiezas(guardado);
         saveActionUseCase.save("El usuario " + usuario.username() + " ha editado el equipo " + guardado.getNombre()
                 + " en la estación " + guardado.getEstacion().getNombre());
         return respuesta(guardado);
@@ -112,6 +113,7 @@ public class SubstationEquiposService implements SubstationEquiposUseCase {
         equipo.setActualizadoEn(calendario.ahora());
         EquipoEntity guardado = equipoRepository.saveAndFlush(equipo);
         plantillaTipos.sincronizar(java.util.Arrays.asList(guardado.getTipoEquipo()));
+        plantillaTipos.sincronizarPiezas(guardado);
         saveActionUseCase.save("El usuario " + usuario.username() + (activo ? " ha reactivado" : " ha dado de baja")
                 + " el equipo " + guardado.getNombre() + " en la estación " + guardado.getEstacion().getNombre());
         return respuesta(guardado);
