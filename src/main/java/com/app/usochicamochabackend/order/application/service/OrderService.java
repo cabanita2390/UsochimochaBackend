@@ -24,6 +24,7 @@ import com.app.usochicamochabackend.vehicleinspection.infrastructure.repository.
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -91,7 +92,26 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
 
     @Override
     public Page<OrderWithMachineDTO> getAllOrders(Pageable pageable) {
-        Page<OrderEntity> orders = orderRepository.findAllByInspectionIsNotNull(pageable);
+        return getAllOrders(pageable, null);
+    }
+
+    @Override
+    public List<ConteoOrdenesResponse> conteos() {
+        Pageable una = PageRequest.of(0, 1);
+        return List.of(
+                new ConteoOrdenesResponse("MAQUINARIA", orderRepository.deMaquinaria(false, una).getTotalElements(),
+                        orderRepository.deMaquinaria(true, una).getTotalElements()),
+                new ConteoOrdenesResponse("VEHICULO", orderRepository.deVehiculos(false, false, una).getTotalElements(),
+                        orderRepository.deVehiculos(false, true, una).getTotalElements()),
+                new ConteoOrdenesResponse("MOTO", orderRepository.deVehiculos(true, false, una).getTotalElements(),
+                        orderRepository.deVehiculos(true, true, una).getTotalElements()));
+    }
+
+    @Override
+    public Page<OrderWithMachineDTO> getAllOrders(Pageable pageable, Boolean ejecutada) {
+        Page<OrderEntity> orders = ejecutada == null
+                ? orderRepository.findAllByInspectionIsNotNull(pageable)
+                : orderRepository.deMaquinaria(ejecutada, pageable);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() +
@@ -186,7 +206,15 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
         } else {
             orders = orderRepository.findAllByVehicleInspectionIsNotNullAndTipoVehiculoNot("MOTOCICLETA", pageable);
         }
+        return respuesta(orders);
+    }
 
+    @Override
+    public Page<OrderWithVehicleDTO> getAllVehicleOrders(Pageable pageable, boolean soloMotos, boolean ejecutada) {
+        return respuesta(orderRepository.deVehiculos(soloMotos, ejecutada, pageable));
+    }
+
+    private Page<OrderWithVehicleDTO> respuesta(Page<OrderEntity> orders) {
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() +
                 " ha consultado todas las órdenes de vehículos");

@@ -40,4 +40,15 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             "AND (o.vehicleInspection.vehiculo.tipoVehiculo.nombreTipo IS NULL " +
             "     OR LOWER(o.vehicleInspection.vehiculo.tipoVehiculo.nombreTipo) <> LOWER(:tipo))")
     Page<OrderEntity> findAllByVehicleInspectionIsNotNullAndTipoVehiculoNot(@Param("tipo") String tipo, Pageable pageable);
+
+    /** Lo mismo que muestra la lista como completada; «Done» es de órdenes antiguas. */
+    String EJECUTADA = "(CASE WHEN LOWER(COALESCE(o.status, '')) IN ('completada', 'done') THEN TRUE ELSE FALSE END) = :ejecutada";
+
+    @Query("SELECT o FROM OrderEntity o WHERE o.inspection IS NOT NULL AND " + EJECUTADA)
+    Page<OrderEntity> deMaquinaria(@Param("ejecutada") boolean ejecutada, Pageable pageable);
+
+    /** De motos o de los demás vehículos (incluye los que no tienen tipo). */
+    @Query("SELECT o FROM OrderEntity o JOIN o.vehicleInspection vi LEFT JOIN vi.vehiculo v LEFT JOIN v.tipoVehiculo t WHERE "
+            + "(CASE WHEN LOWER(COALESCE(t.nombreTipo, '')) = 'motocicleta' THEN TRUE ELSE FALSE END) = :motos AND " + EJECUTADA)
+    Page<OrderEntity> deVehiculos(@Param("motos") boolean motos, @Param("ejecutada") boolean ejecutada, Pageable pageable);
 }

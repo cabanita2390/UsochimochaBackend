@@ -45,4 +45,17 @@ class PendientesOrdenPermisosTest {
                         new UserPrincipal(5L, "x"), null, List.of(new SimpleGrantedAuthority("ROLE_" + rol))))))
                 .andExpect(status().is(esperado));
     }
+
+    @ParameterizedTest
+    @CsvSource({"ejecutada=false,false", "ejecutada=true,true"})
+    void laListaSePuedePedirSoloConLasQueFaltan(String filtro, boolean ejecutada) throws Exception {
+        var admin = authentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(5L, "x"), null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        mockMvc.perform(get("/api/v1/order/all?" + filtro).with(admin)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/order/vehicle/all?soloMotos=true&" + filtro).with(admin)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/order/conteos").with(admin)).andExpect(status().isOk());
+        org.mockito.Mockito.verify(getAllOrdersUseCase).getAllOrders(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(ejecutada));
+        org.mockito.Mockito.verify(getAllVehicleOrdersUseCase).getAllVehicleOrders(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(ejecutada));
+    }
 }

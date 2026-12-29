@@ -71,10 +71,18 @@ public class OrderController {
     @GetMapping("/all")
     public ResponseEntity<Page<OrderWithMachineDTO>> getAllOrders(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @Parameter(description = "true = completadas, false = por ejecutar; sin él, todas") @RequestParam(required = false) Boolean ejecutada
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
-        return ResponseEntity.ok(getAllOrdersUseCase.getAllOrders(pageable));
+        return ResponseEntity.ok(ejecutada == null ? getAllOrdersUseCase.getAllOrders(pageable)
+                : getAllOrdersUseCase.getAllOrders(pageable, ejecutada));
+    }
+
+    @Operation(summary = "Cuántas órdenes de flota hay por ejecutar y completadas, por módulo")
+    @GetMapping("/conteos")
+    public ResponseEntity<List<ConteoOrdenesResponse>> conteos() {
+        return ResponseEntity.ok(getAllOrdersUseCase.conteos());
     }
 
     @Operation(summary = "Create vehicle order", description = "Creates a work order linked to a vehicle pre-operative inspection.")
@@ -100,8 +108,12 @@ public class OrderController {
     public ResponseEntity<Page<OrderWithVehicleDTO>> getAllVehicleOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) Boolean soloMotos) {
+            @RequestParam(required = false) Boolean soloMotos,
+            @Parameter(description = "true = completadas, false = por ejecutar; solo junto con soloMotos") @RequestParam(required = false) Boolean ejecutada) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        if (soloMotos != null && ejecutada != null) {
+            return ResponseEntity.ok(getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable, soloMotos, ejecutada));
+        }
         Page<OrderWithVehicleDTO> orders = soloMotos == null
                 ? getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable)
                 : getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable, soloMotos);

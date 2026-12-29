@@ -3,8 +3,10 @@ package com.app.usochicamochabackend.order.application.service;
 import com.app.usochicamochabackend.catalog.infrastructure.entity.TipoVehiculoEntity;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.order.application.dto.PendienteOrdenResponse;
+import com.app.usochicamochabackend.order.application.port.GetAllOrdersUseCase;
 import com.app.usochicamochabackend.order.application.port.GetPendientesOrdenUseCase;
 import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
+import com.app.usochicamochabackend.order.infrastructure.repository.OrderRepository;
 import com.app.usochicamochabackend.review.infrastructure.entity.InspectionEntity;
 import com.app.usochicamochabackend.vehicle.infrastructure.entity.VehicleEntity;
 import com.app.usochicamochabackend.vehicleinspection.infrastructure.entity.InspDetalleDocumentosEntity;
@@ -29,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class PendientesOrdenServiceIntegrationTest {
 
     @Autowired private GetPendientesOrdenUseCase servicio;
+    @Autowired private OrderRepository ordenes;
+    @Autowired private GetAllOrdersUseCase listado;
     @Autowired private EntityManager em;
 
     private <T> T guardar(T entidad) {
@@ -67,6 +71,29 @@ class PendientesOrdenServiceIntegrationTest {
 
         inspeccion(m, 3, "Malo", "Regular");
         assertEquals(List.of("Retro: Sistema Frenos", "Retro: Nivel Aceite"), areas());
+    }
+
+    @Test
+    void lasOrdenesSeFiltranPorEjecutadas_yCadaModuloTieneSuConteo() {
+        var antes = listado.conteos();
+        InspectionEntity i = inspeccion(guardar(MachineEntity.builder().name("Retro").status(true).build()), 1, "Malo", "Malo");
+        orden(i, null, "Frenos", "Pending");
+        orden(i, null, "Aceite", null);
+        orden(i, null, "Luces", "Completada");
+        orden(i, null, "Vieja", "Done");
+        TipoVehiculoEntity moto = guardar(TipoVehiculoEntity.builder().nombreTipo("Motocicleta").build());
+        VehicleEntity m = guardar(VehicleEntity.builder().placa("MOT01X").idTipoVehiculo(moto.getId()).build());
+        VehicleEntity sinTipo = guardar(VehicleEntity.builder().placa("SIN001").build());
+        orden(null, guardar(InspPreOperativaEntity.builder().idVehiculo(m.getIdVehiculo()).vehiculo(m).kilometrajeReportado(1).loginUser("operario").fechaRegistro(LocalDateTime.of(2026, 12, 5, 7, 0)).build()), "Frenos", "Pending");
+        orden(null, guardar(InspPreOperativaEntity.builder().idVehiculo(sinTipo.getIdVehiculo()).vehiculo(sinTipo).kilometrajeReportado(1).loginUser("operario").fechaRegistro(LocalDateTime.of(2026, 12, 5, 7, 0)).build()), "Frenos", "Completada");
+        em.flush();
+
+        var ahora = listado.conteos();
+        assertEquals(List.of("MAQUINARIA 2 2", "VEHICULO 0 1", "MOTO 1 0"), java.util.stream.IntStream.range(0, 3)
+                .mapToObj(n -> ahora.get(n).modulo() + " " + (ahora.get(n).porEjecutar() - antes.get(n).porEjecutar())
+                        + " " + (ahora.get(n).completadas() - antes.get(n).completadas())).toList());
+        assertTrue(ordenes.deMaquinaria(true, org.springframework.data.domain.PageRequest.of(0, 50)).stream()
+                .allMatch(o -> List.of("Completada", "Done").contains(o.getStatus())));
     }
 
     @Test
