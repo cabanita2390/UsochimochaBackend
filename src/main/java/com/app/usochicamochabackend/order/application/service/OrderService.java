@@ -79,7 +79,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
 
         saveActionUseCase.save("El usuario " + assignerUser.getUsername() +
                 " ha asignado una orden de trabajo a la inspección realizada a la maquina " + inspectionEntity.getMachine().getName() + " el dia " + orderEntity.getInspection().getDateStamp());
-
+        notificationService.notifyDataUpdate("orders-updated");
 
         return OrderMapper.toDto(orderEntity);
     }
@@ -165,6 +165,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
         saveActionUseCase.save("El usuario " + assignerUser.getUsername() +
                 " ha asignado una orden de trabajo a la inspección del vehículo " + placa +
                 " del día " + vehicleInspection.getFechaRegistro());
+        notificationService.notifyDataUpdate("orders-updated");
 
         return OrderMapper.toVehicleOrderDTO(order);
     }

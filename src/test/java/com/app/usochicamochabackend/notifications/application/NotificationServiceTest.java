@@ -8,6 +8,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.mockito.Mockito.*;
 
@@ -64,5 +66,27 @@ class NotificationServiceTest {
         notificationService.notifyUser(null, "Alerta");
         notificationService.notifyUser("admin", null);
         verifyNoInteractions(webSocketHandler);
+    }
+
+    @Test
+    @DisplayName("notifyDataUpdate: dentro de una transacción avisa solo después del commit")
+    void notifyDataUpdate_EsperaAlCommit() {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            notificationService.notifyDataUpdate("orders-updated");
+            verifyNoInteractions(webSocketHandler);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(webSocketHandler).broadcastDataUpdate("orders-updated");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("notifyDataUpdate: un fallo del broker no tumba lo que ya se guardó")
+    void notifyDataUpdate_FalloDelBroker() {
+        doThrow(new IllegalStateException("broker caído")).when(webSocketHandler).broadcastDataUpdate(anyString());
+        notificationService.notifyDataUpdate("orders-updated");
+        verify(webSocketHandler).broadcastDataUpdate("orders-updated");
     }
 }

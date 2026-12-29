@@ -46,7 +46,6 @@ public class PendientesOrdenService implements GetPendientesOrdenUseCase {
 
     static final String MALO = "MALO";
     static final String REGULAR = "REGULAR";
-    private static final String COMPLETADA = "Completada";
     private static final ZoneId ZONA = ZoneId.of("America/Bogota");
 
     private final InspectionRepository inspectionRepository;
@@ -64,7 +63,7 @@ public class PendientesOrdenService implements GetPendientesOrdenUseCase {
     @Override
     @Transactional(readOnly = true)
     public List<PendienteOrdenResponse> pendientes() {
-        List<OrderEntity> sinEjecutar = orderRepository.findAllConEstadoDistinto(COMPLETADA);
+        List<OrderEntity> sinEjecutar = orderRepository.segunEjecutada(false);
         return Stream.of(maquinas(sinEjecutar), vehiculos(sinEjecutar), estaciones())
                 .flatMap(List::stream)
                 .sorted(Comparator.comparing((PendienteOrdenResponse p) -> MALO.equals(p.nivel()) ? 0 : 1)

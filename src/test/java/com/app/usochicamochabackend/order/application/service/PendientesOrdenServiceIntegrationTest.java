@@ -115,6 +115,14 @@ class PendientesOrdenServiceIntegrationTest {
     }
 
     @Test
+    void unaOrdenAntiguaDoneCuentaComoEjecutada_yNoEscondeElArea() {
+        MachineEntity m = guardar(MachineEntity.builder().name("Retro").status(true).build());
+        orden(inspeccion(m, 1, "Malo", "Óptimo"), null, "Sistema Frenos", "Done");
+        inspeccion(m, 2, "Malo", "Óptimo");
+        assertEquals(List.of("Retro: Sistema Frenos"), areas());
+    }
+
+    @Test
     void vehiculosYMotosSalenCadaUnoEnSuModulo() {
         InspPreOperativaEntity carro = vehiculo("ABC123", "CAMIONETA");
         InspPreOperativaEntity moto = vehiculo("XYZ98", "MOTOCICLETA");

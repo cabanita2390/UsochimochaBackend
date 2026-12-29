@@ -14,9 +14,9 @@ import java.util.List;
 public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     List<OrderEntity> getAllByInspectionId(Long inspectionId);
 
-    /** Las que no se han ejecutado (estado distinto del que recibe). */
-    @Query("SELECT o FROM OrderEntity o WHERE o.status IS NULL OR o.status <> :estado")
-    List<OrderEntity> findAllConEstadoDistinto(@Param("estado") String estado);
+    /** Las órdenes de flota ejecutadas o las que faltan, con la misma regla de las listas ({@link #EJECUTADA}). */
+    @Query("SELECT o FROM OrderEntity o WHERE " + EJECUTADA)
+    List<OrderEntity> segunEjecutada(@Param("ejecutada") boolean ejecutada);
 
     List<OrderEntity> findAllByInspection_IdIn(java.util.Collection<Long> ids);
 

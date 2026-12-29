@@ -46,6 +46,9 @@ class ResultServiceTest {
     @Mock
     private SaveActionUseCase saveActionUseCase;
 
+    @Mock
+    private com.app.usochicamochabackend.notifications.application.NotificationService notificationService;
+
     @InjectMocks
     private ResultService resultService;
 
@@ -95,6 +98,7 @@ class ResultServiceTest {
 
         ExecuteAnOrderRequest request = new ExecuteAnOrderRequest(2L, 1, 30, "Trabajo completado", null, null);
         resultService.execute(request);
+        verify(notificationService).notifyDataUpdate("orders-updated");
 
         assertEquals("Completada", order.getStatus());
         verify(resultRepository).save(any(ResultEntity.class));

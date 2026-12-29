@@ -113,6 +113,7 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         InspectionFormResponse inspectionResponse = InspectionMapper.toDto(
                 saved, presionLlantasUseCase.resumen(presiones), presiones);
 
+        notificationService.notifyDataUpdate("inspections-updated");
         if (Boolean.TRUE.equals(saved.getUnexpected())) {
             // JSON (la web lee machine.name y machine.model); antes iba el toString() del record. Se envía
             // después de guardar: si la transacción falla, la web no avisa de una inspección que no existe.
