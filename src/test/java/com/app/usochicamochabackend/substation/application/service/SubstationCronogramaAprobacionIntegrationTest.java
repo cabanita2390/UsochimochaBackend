@@ -167,6 +167,8 @@ class SubstationCronogramaAprobacionIntegrationTest {
         PublicacionResponse ultima = cronograma.historialPublicaciones(anio).get(0);
         assertEquals("Surba quedó por fuera", ultima.comentario());
         SolicitudPublicacionResponse s = cronograma.historialSolicitudes(anio).get(0);
+        // El historial de la web une la publicación con la solicitud para decir quién la pidió y quién la aprobó.
+        assertEquals(cronograma.historialPublicaciones(anio).get(0).id(), s.publicacionId());
         assertEquals("APROBADA", s.estado());
         assertEquals("De acuerdo", s.respuesta());
         assertEquals("Nombre jefe", s.respondidaPor());

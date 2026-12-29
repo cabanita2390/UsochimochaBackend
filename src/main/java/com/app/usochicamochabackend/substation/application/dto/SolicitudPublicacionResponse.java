@@ -19,12 +19,14 @@ public record SolicitudPublicacionResponse(
         @Schema(description = "PENDIENTE, APROBADA, RECHAZADA o RETIRADA") String estado,
         @Schema(description = "Lo que contestó el administrador") String respuesta,
         String respondidaPor,
-        LocalDateTime respondidaEn
+        LocalDateTime respondidaEn,
+        @Schema(description = "La publicación que salió al aprobarla; null si no se aprobó") Long publicacionId
 ) {
     public static SolicitudPublicacionResponse fromEntity(SolicitudPublicacionEntity s) {
         return new SolicitudPublicacionResponse(s.getId(), s.getAnio(),
                 s.getSolicitadaPor().getFullName(), s.getSolicitadaPor().getId(), s.getSolicitadaEn(),
                 s.getComentario(), s.getAltas(), s.getBajas(), s.getSemanas(), s.getEstado(), s.getRespuesta(),
-                s.getRespondidaPor() == null ? null : s.getRespondidaPor().getFullName(), s.getRespondidaEn());
+                s.getRespondidaPor() == null ? null : s.getRespondidaPor().getFullName(), s.getRespondidaEn(),
+                s.getPublicacion() == null ? null : s.getPublicacion().getId());
     }
 }
