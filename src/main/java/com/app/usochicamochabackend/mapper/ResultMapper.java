@@ -96,7 +96,12 @@ public class ResultMapper {
 
         OrderResponse order = OrderMapper.toDto(entity.getOrder());
 
+        // Máquina: el horómetro de su inspección. Vehículo o moto: el kilometraje de la suya.
         Double hourMeter = order != null && order.inspection() != null ? order.inspection().hourMeter() : null;
+        if (hourMeter == null && entity.getOrder() != null && entity.getOrder().getVehicleInspection() != null
+                && entity.getOrder().getVehicleInspection().getKilometrajeReportado() != null) {
+            hourMeter = entity.getOrder().getVehicleInspection().getKilometrajeReportado().doubleValue();
+        }
 
         BigDecimal laborPrice = labor != null ? labor.price() : BigDecimal.ZERO;
         BigDecimal sparePrice = sparePart != null ? sparePart.price() : BigDecimal.ZERO;
