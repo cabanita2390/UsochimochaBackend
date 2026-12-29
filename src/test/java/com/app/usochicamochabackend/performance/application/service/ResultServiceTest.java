@@ -67,7 +67,7 @@ class ResultServiceTest {
     @Test
     @DisplayName("execute: orden no encontrada → lanza ResourceNotFoundException")
     void execute_OrdenNoEncontrada_LanzaExcepcion() {
-        when(orderRepository.findById(99L)).thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         ExecuteAnOrderRequest request = new ExecuteAnOrderRequest(99L, 2, 30, "Desc", null, null);
         assertThrows(ResourceNotFoundException.class, () -> resultService.execute(request));
@@ -78,7 +78,7 @@ class ResultServiceTest {
     void execute_OrdenYaEjecutada_LanzaRuntimeException() {
         OrderEntity order = OrderEntity.builder()
                 .id(1L).status("Completada").result(new ResultEntity()).build();
-        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
 
         ExecuteAnOrderRequest request = new ExecuteAnOrderRequest(1L, 1, 0, "Desc", null, null);
         assertThrows(RuntimeException.class, () -> resultService.execute(request));
@@ -91,7 +91,7 @@ class ResultServiceTest {
         ResultEntity savedResult = new ResultEntity();
         savedResult.setId(10L);
 
-        when(orderRepository.findById(2L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(order));
         when(resultRepository.save(any())).thenReturn(savedResult);
         when(orderRepository.save(any())).thenReturn(order);
         when(getOrderByIdUseCase.getOrderById(2L)).thenReturn(null);

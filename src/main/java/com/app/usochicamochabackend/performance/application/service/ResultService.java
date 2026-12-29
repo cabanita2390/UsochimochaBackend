@@ -35,7 +35,7 @@ public class ResultService implements ExecuteAnOrderUseCase {
     @Transactional
     public ExecuteDTO execute(ExecuteAnOrderRequest request) {
         // Obtener la orden
-        OrderEntity orderEntity = orderRepository.findById(request.orderId())
+        OrderEntity orderEntity = orderRepository.findByIdForUpdate(request.orderId())
                 .orElseThrow(() -> new ResourceNotFoundException("No existe la orden " + request.orderId()));
 
         if (orderEntity.getResult() != null) {

@@ -29,7 +29,9 @@ public class LaborEntity {
     @ManyToOne(fetch = FetchType.EAGER)
     private UserEntity mecanic;
 
+    @Column(columnDefinition = "TEXT")
     private String contractor;
 
+    @Column(columnDefinition = "TEXT")
     private String observations;
 }

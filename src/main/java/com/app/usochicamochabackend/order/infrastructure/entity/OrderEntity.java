@@ -28,6 +28,7 @@ public class OrderEntity {
 
     private LocalDateTime date;
 
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     @ManyToOne
