@@ -167,6 +167,8 @@ class SubstationSecurityTest {
             "POST,   /api/v1/substation/cronograma/publicaciones/deshacer?anio=2026, SUPERVISOR_OPERATIVO, false",
             "GET,    /api/v1/substation/cronograma/borrador/resumen?anio=2026, SUPERVISOR_OPERATIVO, true",
             "GET,    /api/v1/substation/cronograma/publicaciones?anio=2026, SUPERVISOR_OPERATIVO, true",
+            "GET,    /api/v1/substation/cronograma/historial/cambios?anio=2026, ADMIN, true",
+            "GET,    /api/v1/substation/cronograma/historial/cambios?anio=2026, OPERARIO, false",
             "DELETE, /api/v1/substation/cronograma/citas/1,         SUPERVISOR_OPERATIVO, true",
             "DELETE, /api/v1/substation/cronograma/citas/1,         ADMIN,                true",
             "POST,   /api/v1/substation/cronograma/citas/1/restaurar, ADMIN,              true",

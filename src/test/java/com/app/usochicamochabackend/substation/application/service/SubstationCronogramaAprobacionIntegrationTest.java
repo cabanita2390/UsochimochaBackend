@@ -204,6 +204,39 @@ class SubstationCronogramaAprobacionIntegrationTest {
         assertTrue(cronograma.solicitudesPendientes().isEmpty());
     }
 
+    private List<String> cambios(boolean deSolicitudes) {
+        em.flush();
+        em.clear();
+        return cronograma.historialCambios(anio).stream().filter(c -> (c.solicitudId() != null) == deSolicitudes)
+                .map(c -> c.tipo() + " " + c.estacionNombre() + " " + c.mes() + " " + c.semanaAntes() + ">" + c.semana()).toList();
+    }
+
+    @Test
+    void historialCambios_guardaDeDondeADonde_yNoSePierdeAlRechazarDescartarNiDeshacer() {
+        asignar(ayalas, 2, supervisor, 3, 5);
+        cronograma.publicar(anio, null, supervisor);
+        assertEquals(List.of("ALTA Ayalas 3 null>2", "ALTA Ayalas 5 null>2"), cambios(false));
+
+        // De marzo semana 2 a abril semana 1, y mayo de la semana 2 a la 4.
+        cronograma.quitar(cita(ayalas, 3).getId(), supervisor);
+        asignar(ayalas, 1, supervisor, 4);
+        cronograma.cambiarSemana(new CambiarSemanaRequest(List.of(cita(ayalas, 5).getId()), 4), supervisor);
+        Long id = cronograma.solicitar(new SolicitudPublicacionRequest(anio, "Se corre la pintura"), supervisor).id();
+        List<String> pedidos = List.of("BAJA Ayalas 3 2>null", "ALTA Ayalas 4 null>1", "SEMANA Ayalas 5 2>4");
+        assertEquals(pedidos, cambios(true));
+        cronograma.rechazarSolicitud(id, "Todavía no", admin);
+        assertEquals(pedidos, cambios(true));
+        assertEquals(2, cambios(false).size(), "lo rechazado no se publicó");
+
+        cronograma.publicar(anio, "Ahora sí", admin);
+        List<String> publicados = cambios(false);
+        assertEquals(5, publicados.size());
+        assertTrue(publicados.containsAll(pedidos));
+        cronograma.deshacerUltimaPublicacion(anio, admin);
+        cronograma.descartarBorrador(anio, admin);
+        assertEquals(publicados, cambios(false));
+    }
+
     @Test
     void semana_deUnaPublicada_pasaPorElBorrador_ySePuedeDeshacer() {
         asignar(ayalas, 2, admin, 3);

@@ -6,6 +6,7 @@ import com.app.usochicamochabackend.substation.application.dto.AsignarCitasReque
 import com.app.usochicamochabackend.substation.application.dto.CambiarSemanaRequest;
 import com.app.usochicamochabackend.substation.application.dto.CopiarAnioRequest;
 import com.app.usochicamochabackend.substation.application.dto.AniosCronogramaResponse;
+import com.app.usochicamochabackend.substation.application.dto.CronogramaCambioResponse;
 import com.app.usochicamochabackend.substation.application.dto.CronogramaResponse;
 import com.app.usochicamochabackend.substation.application.dto.DescarteResultado;
 import com.app.usochicamochabackend.substation.application.dto.PublicacionResponse;
@@ -75,4 +76,7 @@ public interface SubstationCronogramaUseCase {
 
     /** Historial de publicaciones del año, la más reciente primero. */
     List<PublicacionResponse> historialPublicaciones(Integer anio);
+
+    /** El detalle de lo que cambió cada publicación y lo que pidió cada solicitud del año (V79). */
+    List<CronogramaCambioResponse> historialCambios(Integer anio);
 }

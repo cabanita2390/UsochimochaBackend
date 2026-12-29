@@ -7,6 +7,7 @@ import com.app.usochicamochabackend.substation.application.dto.AsignarCitasReque
 import com.app.usochicamochabackend.substation.application.dto.CambiarSemanaRequest;
 import com.app.usochicamochabackend.substation.application.dto.ComentarioRequest;
 import com.app.usochicamochabackend.substation.application.dto.CopiarAnioRequest;
+import com.app.usochicamochabackend.substation.application.dto.CronogramaCambioResponse;
 import com.app.usochicamochabackend.substation.application.dto.CronogramaResponse;
 import com.app.usochicamochabackend.substation.application.dto.DescarteResultado;
 import com.app.usochicamochabackend.substation.application.dto.PublicacionResponse;
@@ -194,6 +195,12 @@ public class SubstationCronogramaController {
     @Operation(summary = "Historial de publicaciones del año", description = "La más reciente primero.")
     public ResponseEntity<List<PublicacionResponse>> historial(@RequestParam Integer anio) {
         return ResponseEntity.ok(cronogramaUseCase.historialPublicaciones(anio));
+    }
+
+    @GetMapping("/historial/cambios")
+    @Operation(summary = "Detalle del historial del año", description = "Cada cambio de cada publicación o solicitud: qué cita, en qué mes y de qué semana a cuál.")
+    public ResponseEntity<List<CronogramaCambioResponse>> cambios(@RequestParam Integer anio) {
+        return ResponseEntity.ok(cronogramaUseCase.historialCambios(anio));
     }
 
     private static String comentario(ComentarioRequest request) {

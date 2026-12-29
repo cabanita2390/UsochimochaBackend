@@ -10,6 +10,7 @@ import com.app.usochicamochabackend.substation.application.dto.AsignacionResulta
 import com.app.usochicamochabackend.substation.application.dto.AsignarCitasRequest;
 import com.app.usochicamochabackend.substation.application.dto.CambiarSemanaRequest;
 import com.app.usochicamochabackend.substation.application.dto.CopiarAnioRequest;
+import com.app.usochicamochabackend.substation.application.dto.CronogramaCambioResponse;
 import com.app.usochicamochabackend.substation.application.dto.CronogramaResponse;
 import com.app.usochicamochabackend.substation.application.dto.DescarteResultado;
 import com.app.usochicamochabackend.substation.application.dto.PublicacionResponse;
@@ -22,6 +23,7 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.ActividadEn
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.ProgramacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.PublicacionEntity;
+import com.app.usochicamochabackend.substation.infrastructure.entity.CronogramaCambioEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.PublicacionSemanaEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.SolicitudPublicacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ActividadRepository;
@@ -29,6 +31,7 @@ import com.app.usochicamochabackend.substation.infrastructure.repository.Ejecuci
 import com.app.usochicamochabackend.substation.infrastructure.repository.EstacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.ProgramacionRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.PublicacionRepository;
+import com.app.usochicamochabackend.substation.infrastructure.repository.CronogramaCambioRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.PublicacionSemanaRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.SolicitudPublicacionRepository;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +58,7 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
     private final ProgramacionRepository programacionRepository;
     private final PublicacionRepository publicacionRepository;
     private final PublicacionSemanaRepository publicacionSemanaRepository;
+    private final CronogramaCambioRepository cambioRepository;
     private final SolicitudPublicacionRepository solicitudRepository;
     private final CalendarioMantenimiento calendario;
     private final ActividadRepository actividadRepository;
@@ -364,14 +368,17 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
 
         int altas = 0, bajas = 0, semanas = 0;
         List<PublicacionResultado.NoAplicada> noAplicadas = new ArrayList<>();
+        List<CronogramaCambioEntity> aplicados = new ArrayList<>();
         for (ProgramacionEntity c : cambios) {
             if (esAlta(c)) {
+                aplicados.add(CronogramaCambioEntity.de(c, CronogramaCambioEntity.ALTA));
                 c.setEstado(ProgramacionEntity.PUBLICADA);
                 c.setPublicadaEn(publicacion);
                 altas++;
             } else if (!c.getPendienteRetiro()) {
                 // Solo cambia de semana. Si mientras tanto se ejecutó, ya no importa: queda como estaba.
                 if (!ejecucionRepository.existsByProgramacion_Id(c.getId())) {
+                    aplicados.add(CronogramaCambioEntity.de(c, CronogramaCambioEntity.SEMANA));
                     publicacionSemanaRepository.save(PublicacionSemanaEntity.builder().publicacion(publicacion)
                             .programacion(c).semanaAntes(c.getSemana()).semanaDespues(c.getSemanaNueva()).build());
                     c.setSemana(c.getSemanaNueva());
@@ -383,6 +390,7 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
                 c.setPendienteRetiro(false);
                 noAplicadas.add(new PublicacionResultado.NoAplicada(c.getId(), "Tiene ejecución registrada"));
             } else {
+                aplicados.add(CronogramaCambioEntity.de(c, CronogramaCambioEntity.BAJA));
                 c.setEstado(ProgramacionEntity.RETIRADA);
                 c.setPendienteRetiro(false);
                 c.setRetiradaEn(publicacion);
@@ -390,6 +398,8 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
             }
         }
         programacionRepository.saveAll(cambios);
+        aplicados.forEach(x -> x.setPublicacion(publicacion));
+        cambioRepository.saveAll(aplicados);
         publicacion.setAltas(altas);
         publicacion.setBajas(bajas);
         publicacion.setSemanas(semanas);
@@ -478,6 +488,12 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<CronogramaCambioResponse> historialCambios(Integer anio) {
+        return cambioRepository.delAnio(anio);
+    }
+
     // ---------------------------------------------------------------------
     // Aprobación de las modificaciones (V76)
     // ---------------------------------------------------------------------
@@ -509,6 +525,11 @@ public class SubstationCronogramaService implements SubstationCronogramaUseCase 
         } catch (DataIntegrityViolationException e) {
             throw conflicto("Ya hay una solicitud esperando respuesta para el cronograma " + anio);
         }
+        // Copia de lo pedido: si se rechaza o se retira, el borrador sigue cambiando y ya no se sabría qué se pidió.
+        List<CronogramaCambioEntity> pedidos = programacionRepository.cambiosPendientes(anio).stream()
+                .map(c -> CronogramaCambioEntity.de(c, tipoDeCambio(c))).toList();
+        pedidos.forEach(x -> x.setSolicitud(solicitud));
+        cambioRepository.saveAll(pedidos);
         saveActionUseCase.save("El usuario " + autor.getUsername() + " ha pedido aprobar cambios del cronograma " + anio
                 + ": +" + cambios.altas() + " −" + cambios.bajas() + ", " + cambios.semanas()
                 + " cambios de semana. Motivo: " + comentario);
