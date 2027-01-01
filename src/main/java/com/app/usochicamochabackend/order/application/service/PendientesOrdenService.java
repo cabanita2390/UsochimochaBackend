@@ -214,12 +214,17 @@ public class PendientesOrdenService implements GetPendientesOrdenUseCase {
     }
 
     private static Set<String> areasConOrden(Stream<OrderEntity> ordenes, Function<OrderEntity, Object> activo) {
-        return ordenes.filter(o -> o.getDescription() != null && o.getDescription().contains("|"))
-                .map(o -> clave(activo.apply(o), o.getDescription().split("\\|", -1)[1]))
+        return ordenes.filter(o -> areaDe(o.getDescription()) != null)
+                .map(o -> clave(activo.apply(o), areaDe(o.getDescription())))
                 .collect(Collectors.toSet());
     }
 
-    private static String clave(Object activoId, String area) {
+    /** El área de una orden según su descripción; null si es de texto libre. */
+    static String areaDe(String descripcion) {
+        return descripcion == null || !descripcion.contains("|") ? null : descripcion.split("\\|", -1)[1];
+    }
+
+    static String clave(Object activoId, String area) {
         return activoId + "-" + sinTildes(area).replaceAll("[^a-z0-9]+", "");
     }
 

@@ -55,6 +55,12 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     @Query("SELECT o FROM OrderEntity o WHERE o.inspection IS NOT NULL AND " + EJECUTADA)
     Page<OrderEntity> deMaquinaria(@Param("ejecutada") boolean ejecutada, Pageable pageable);
 
+    @Query("SELECT o FROM OrderEntity o WHERE o.inspection.machine.id = :maquinaId AND " + EJECUTADA + " ORDER BY o.id")
+    List<OrderEntity> deLaMaquina(@Param("maquinaId") Long maquinaId, @Param("ejecutada") boolean ejecutada);
+
+    @Query("SELECT o FROM OrderEntity o WHERE o.vehicleInspection.idVehiculo = :vehiculoId AND " + EJECUTADA + " ORDER BY o.id")
+    List<OrderEntity> delVehiculo(@Param("vehiculoId") Integer vehiculoId, @Param("ejecutada") boolean ejecutada);
+
     /** De motos o de los demás vehículos (incluye los que no tienen tipo). */
     @Query("SELECT o FROM OrderEntity o JOIN o.vehicleInspection vi LEFT JOIN vi.vehiculo v LEFT JOIN v.tipoVehiculo t WHERE "
             + "(CASE WHEN LOWER(COALESCE(t.nombreTipo, '')) = 'motocicleta' THEN TRUE ELSE FALSE END) = :motos AND " + EJECUTADA)

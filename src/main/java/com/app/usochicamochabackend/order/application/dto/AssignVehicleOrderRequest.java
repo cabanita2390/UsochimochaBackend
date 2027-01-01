@@ -8,5 +8,6 @@ public record AssignVehicleOrderRequest(
         @Schema(description = "Descripción / observación de la orden") String description,
         @Schema(description = "Tipo de orden") String orderType,
         @Schema(description = "Tipo de mantenimiento: ELECTRICO, MECANICO, ESTRUCTURAL") String maintenanceType,
-        @Schema(description = "Categoría de mantenimiento: PREVENTIVO (programado) o CORRECTIVO (reactivo)") String maintenanceCategory
+        @Schema(description = "Categoría de mantenimiento: PREVENTIVO (programado) o CORRECTIVO (reactivo)") String maintenanceCategory,
+        @Schema(description = "true = crearla aunque el área ya tenga una orden sin ejecutar; sin él responde 409") Boolean confirmarDuplicada
 ) {}

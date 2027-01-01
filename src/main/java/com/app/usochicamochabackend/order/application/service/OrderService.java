@@ -26,8 +26,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -59,6 +61,10 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                 .orElseThrow(() -> new ResourceNotFoundException("Assigner user not found with ID: " + assignerUserId));
 
         String consecutive = generateConsecutive("MQ");
+        if (inspectionEntity.getMachine() != null && !Boolean.TRUE.equals(assignOrderRequest.confirmarDuplicada())) {
+            exigirSinDuplicada(assignOrderRequest.description(),
+                    orderRepository.deLaMaquina(inspectionEntity.getMachine().getId(), false));
+        }
 
         MaintenanceType maintenanceType = assignOrderRequest.maintenanceType() != null
                 ? MaintenanceType.valueOf(assignOrderRequest.maintenanceType())
@@ -143,6 +149,9 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                 : "";
         String moduleCode = tipoNombre.contains("MOTO") ? "MT" : "VH";
         String consecutive = generateConsecutive(moduleCode);
+        if (!Boolean.TRUE.equals(request.confirmarDuplicada())) {
+            exigirSinDuplicada(request.description(), orderRepository.delVehiculo(vehicleInspection.getIdVehiculo(), false));
+        }
 
         MaintenanceType maintenanceType = request.maintenanceType() != null
                 ? MaintenanceType.valueOf(request.maintenanceType())
@@ -221,6 +230,27 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                 " ha consultado todas las órdenes de vehículos");
 
         return orders.map(OrderMapper::toVehicleOrderDTO);
+    }
+
+    /**
+     * Una sola orden abierta por área de cada activo, la misma regla de «Pendientes»: 409 hasta que se confirme que es
+     * otro trabajo. Va después del consecutivo, que bloquea su contador: dos personas creándola a la vez pasan de a una.
+     */
+    private static void exigirSinDuplicada(String descripcion, List<OrderEntity> sinEjecutar) {
+        String area = PendientesOrdenService.areaDe(descripcion);
+        if (area == null) {
+            return;
+        }
+        String clave = PendientesOrdenService.clave("", area);
+        sinEjecutar.stream()
+                .filter(o -> PendientesOrdenService.areaDe(o.getDescription()) != null
+                        && clave.equals(PendientesOrdenService.clave("", PendientesOrdenService.areaDe(o.getDescription()))))
+                .findFirst()
+                .ifPresent(o -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + area.trim() + "» ya tiene la orden "
+                            + (o.getConsecutive() == null ? "N.º " + o.getId() : o.getConsecutive())
+                            + " sin ejecutar. Si es otro trabajo, puede crearla de todas formas.");
+                });
     }
 
     @Transactional

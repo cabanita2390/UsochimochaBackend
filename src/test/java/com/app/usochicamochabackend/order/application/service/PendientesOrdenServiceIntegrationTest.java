@@ -1,8 +1,14 @@
 package com.app.usochicamochabackend.order.application.service;
 
+import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
+import com.app.usochicamochabackend.auth.infrastructure.entity.UserEntity;
 import com.app.usochicamochabackend.catalog.infrastructure.entity.TipoVehiculoEntity;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
+import com.app.usochicamochabackend.order.application.dto.AssignOrderRequest;
+import com.app.usochicamochabackend.order.application.dto.AssignVehicleOrderRequest;
 import com.app.usochicamochabackend.order.application.dto.PendienteOrdenResponse;
+import com.app.usochicamochabackend.order.application.port.AssignOrderUseCase;
+import com.app.usochicamochabackend.order.application.port.AssignVehicleOrderUseCase;
 import com.app.usochicamochabackend.order.application.port.GetAllOrdersUseCase;
 import com.app.usochicamochabackend.order.application.port.GetPendientesOrdenUseCase;
 import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
@@ -16,8 +22,11 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,6 +42,8 @@ class PendientesOrdenServiceIntegrationTest {
     @Autowired private GetPendientesOrdenUseCase servicio;
     @Autowired private OrderRepository ordenes;
     @Autowired private GetAllOrdersUseCase listado;
+    @Autowired private AssignOrderUseCase crear;
+    @Autowired private AssignVehicleOrderUseCase crearVehiculo;
     @Autowired private EntityManager em;
 
     private <T> T guardar(T entidad) {
@@ -112,6 +123,42 @@ class PendientesOrdenServiceIntegrationTest {
         InspectionEntity ultima = inspeccion(m, 3, "Malo", "Óptimo");
         orden(ultima, null, "Sistema Frenos", "Completada");
         assertEquals(List.of(), areas());
+    }
+
+    /** Revisión 2027-01-01: desde Inicio se podían crear dos órdenes para la misma falla. */
+    @Test
+    void unaSegundaOrdenDeLaMismaAreaPideConfirmar_yOtraAreaUOtroActivoNo() {
+        UserEntity admin = guardar(UserEntity.builder().username("admin-ordenes").fullName("Admin").status(true).build());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(admin.getId(), "admin-ordenes"), null, List.of()));
+        try {
+            MachineEntity m = guardar(MachineEntity.builder().name("Retro").status(true).build());
+            InspectionEntity i = inspeccion(m, 1, "Malo", "Malo");
+            InspectionEntity siguiente = inspeccion(m, 2, "Malo", "Malo");
+            InspectionEntity otra = inspeccion(guardar(MachineEntity.builder().name("Volqueta").status(true).build()), 1, "Malo", "Malo");
+            String frenos = "Inspección|Sistema Frenos|Malo|cambiar|Pedro";
+            var primera = crear.assignOrder(new AssignOrderRequest(i.getId(), frenos, null, null, null, null));
+
+            var e = assertThrows(ResponseStatusException.class,
+                    () -> crear.assignOrder(new AssignOrderRequest(siguiente.getId(), frenos, null, null, null, null)));
+            assertEquals(409, e.getStatusCode().value());
+            assertTrue(e.getReason().contains("Sistema Frenos") && e.getReason().contains(primera.consecutive()), e.getReason());
+
+            crear.assignOrder(new AssignOrderRequest(i.getId(), "Inspección|Nivel Aceite|Malo|cambiar|Pedro", null, null, null, null));
+            crear.assignOrder(new AssignOrderRequest(otra.getId(), frenos, null, null, null, null));
+            crear.assignOrder(new AssignOrderRequest(siguiente.getId(), frenos, null, null, null, true));
+            em.createQuery("UPDATE OrderEntity o SET o.status = 'Completada'").executeUpdate();
+            crear.assignOrder(new AssignOrderRequest(siguiente.getId(), frenos, null, null, null, null));
+
+            VehicleEntity v = guardar(VehicleEntity.builder().placa("DUP001").build());
+            InspPreOperativaEntity iv = guardar(InspPreOperativaEntity.builder().idVehiculo(v.getIdVehiculo()).vehiculo(v)
+                    .kilometrajeReportado(1).loginUser("operario").fechaRegistro(LocalDateTime.of(2026, 12, 5, 7, 0)).build());
+            crearVehiculo.assignVehicleOrder(new AssignVehicleOrderRequest(iv.getIdInspeccion(), "Inspección|Luces|Malo||Pedro", null, null, null, null));
+            assertThrows(ResponseStatusException.class, () -> crearVehiculo.assignVehicleOrder(
+                    new AssignVehicleOrderRequest(iv.getIdInspeccion(), "Inspección|Luces|Malo||Ana", null, null, null, false)));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 
     @Test
