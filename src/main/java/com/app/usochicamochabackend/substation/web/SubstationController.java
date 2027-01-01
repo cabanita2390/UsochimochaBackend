@@ -6,6 +6,7 @@ import com.app.usochicamochabackend.substation.application.dto.CumplimientoRespo
 import com.app.usochicamochabackend.substation.application.dto.EjecucionEditRequest;
 import com.app.usochicamochabackend.substation.application.dto.EjecucionRequest;
 import com.app.usochicamochabackend.substation.application.dto.EjecucionResponse;
+import com.app.usochicamochabackend.substation.application.dto.ElementoIntervenidoResponse;
 import com.app.usochicamochabackend.substation.application.dto.EvidenciaResponse;
 import com.app.usochicamochabackend.substation.application.dto.IndicadorEstacionResponse;
 import com.app.usochicamochabackend.substation.application.dto.ProgramacionResponse;
@@ -36,7 +37,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/substation")
 @RequiredArgsConstructor
-@Tag(name = "Subestaciones", description = "Mantenimiento de estaciones de bombeo e infraestructura complementaria (MVP: disciplina CIVIL).")
+@Tag(name = "Subestaciones", description = "Mantenimiento de estaciones de bombeo e infraestructura complementaria (disciplinas Civil y Eléctrico).")
 public class SubstationController {
 
     private final SubstationCatalogUseCase catalogUseCase;
@@ -68,7 +69,10 @@ public class SubstationController {
             // Dos envíos simultáneos del mismo registro (reintento del móvil mientras el primero
             // seguía en curso): el segundo choca con el índice único de uuidCliente. Se responde
             // con el que ya quedó guardado; un 409 haría que el móvil lo marcara como fallido.
-            saved = ejecucionUseCase.buscarPorUuidCliente(request.uuidCliente()).orElseThrow(() -> e);
+            // Si no es eso, dos teléfonos crearon a la vez lo mismo por «Otro» (un repuesto, V61):
+            // un segundo intento, en otra transacción, ya encuentra el del otro teléfono.
+            saved = ejecucionUseCase.buscarPorUuidCliente(request.uuidCliente())
+                    .orElseGet(() -> ejecucionUseCase.registrarEjecucion(request, usuario));
         }
         return ResponseEntity.created(new URI("/api/v1/substation/ejecuciones/" + saved.id())).body(saved);
     }
@@ -80,6 +84,9 @@ public class SubstationController {
             @RequestBody EjecucionEditRequest request,
             Authentication authentication) {
         UserPrincipal usuario = (UserPrincipal) authentication.getPrincipal();
+        if (esSoloOperario(authentication)) {
+            ejecucionUseCase.exigirQueSeaSuya(id, usuario);
+        }
         return ResponseEntity.ok(ejecucionUseCase.editarEjecucion(id, request, usuario));
     }
 
@@ -88,8 +95,19 @@ public class SubstationController {
             description = "Idempotente por (ejecucionId, hash del archivo): reenviar la misma foto tras un reintento de red no duplica el registro.")
     public ResponseEntity<EvidenciaResponse> agregarEvidencia(
             @PathVariable Long id,
-            @RequestPart("file") MultipartFile file) throws IOException {
-        return ResponseEntity.ok(ejecucionUseCase.agregarEvidencia(id, file));
+            @RequestPart("file") MultipartFile file,
+            Authentication authentication) throws IOException {
+        if (esSoloOperario(authentication)) {
+            ejecucionUseCase.exigirQueSeaSuya(id, (UserPrincipal) authentication.getPrincipal());
+        }
+        try {
+            return ResponseEntity.ok(ejecucionUseCase.agregarEvidencia(id, file));
+        } catch (DataIntegrityViolationException e) {
+            // La misma foto subida dos veces a la vez (reintento del móvil mientras la primera seguía en
+            // curso): la segunda choca con el índice único (ejecución, hash). Se responde con la que quedó;
+            // un 409 hacía que el móvil la marcara como fallida.
+            return ResponseEntity.ok(ejecucionUseCase.buscarEvidencia(id, file).orElseThrow(() -> e));
+        }
     }
 
     @GetMapping("/ejecuciones/{id}")
@@ -114,6 +132,16 @@ public class SubstationController {
         return ResponseEntity.ok(ejecucionUseCase.observacionesFrecuentes(disciplina, limite));
     }
 
+    @GetMapping("/criticos/frecuentes")
+    @Operation(summary = "Componentes críticos escritos más usados",
+            description = "Sugerencias de «¿Otro componente crítico?» en el móvil (V61), de los registros reales. "
+                    + "Se agrupan sin mayúsculas, tildes ni espacios de más. limite: 1–30, por defecto 10.")
+    public ResponseEntity<List<String>> criticosFrecuentes(
+            @RequestParam String disciplina,
+            @RequestParam(required = false) Integer limite) {
+        return ResponseEntity.ok(ejecucionUseCase.criticosFrecuentes(disciplina, limite));
+    }
+
     @GetMapping("/ejecuciones")
     @Operation(summary = "Listado de ejecuciones por rango de fecha, con filtros opcionales",
             description = "Sin estacionId: todas las estaciones. Con estacionId: solo esa estación. "
@@ -121,7 +149,9 @@ public class SubstationController {
                     + "resultado acepta uno o varios valores separados por coma (ej. resultado=CON_HALLAZGOS,"
                     + "REQUIERE_INTERVENCION para el preset 'solo hallazgos' de la pantalla de Ejecuciones). "
                     + "seguimiento filtra por estado del hallazgo (ej. seguimiento=ABIERTO,EN_PROCESO para "
-                    + "el chip 'Solo hallazgos abiertos').")
+                    + "el chip 'Solo hallazgos abiertos'). conOrden=true deja solo las visitas de órdenes de trabajo "
+                    + "(con esProgramada=false nunca entran: no son imprevistos). elementoId deja solo las visitas que "
+                    + "marcaron ese elemento (Eléctrico).")
     public ResponseEntity<Page<EjecucionResponse>> listarEjecuciones(
             @RequestParam(required = false) Long estacionId,
             @RequestParam(required = false) LocalDate fechaInicio,
@@ -133,25 +163,31 @@ public class SubstationController {
             @RequestParam(required = false) String tipoActividad,
             @RequestParam(required = false) List<String> seguimiento,
             @RequestParam(required = false) String disciplina,
+            @RequestParam(required = false) Boolean conOrden,
+            @RequestParam(required = false) Long elementoId,
             Pageable pageable) {
         return ResponseEntity.ok(ejecucionUseCase.listarEjecuciones(
                 estacionId, fechaInicio, fechaFin, esProgramada,
-                resultado, actividadId, tipoMantenimiento, tipoActividad, seguimiento, disciplina, pageable));
+                resultado, actividadId, tipoMantenimiento, tipoActividad, seguimiento, disciplina, conOrden, elementoId,
+                pageable));
     }
 
     @GetMapping("/indicadores/cumplimiento")
     @Operation(summary = "Cumplimiento del cronograma",
             description = "Sin estacionId: todas las estaciones para un mes+año dado. Con estacionId: esa estación a lo largo del año (ignora mes). "
-                    + "disciplina opcional: sin ella, todas las disciplinas (el móvil las muestra todas).")
+                    + "disciplina opcional: sin ella, todas las disciplinas (el móvil las muestra todas). "
+                    + "Las citas sin mes (V62, mes null, plazo 31/12) solo salen con incluirSinMes=true: los móviles "
+                    + "anteriores leen el mes como número; sin estacionId y sin mes, son solo esas.")
     public ResponseEntity<List<CumplimientoResponse>> cumplimiento(
             @RequestParam(required = false) Long estacionId,
             @RequestParam Integer anio,
             @RequestParam(required = false) Integer mes,
-            @RequestParam(required = false) String disciplina) {
+            @RequestParam(required = false) String disciplina,
+            @RequestParam(defaultValue = "false") boolean incluirSinMes) {
         if (estacionId != null) {
-            return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorEstacion(estacionId, anio, disciplina));
+            return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorEstacion(estacionId, anio, disciplina, incluirSinMes));
         }
-        return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorMes(anio, mes, disciplina));
+        return ResponseEntity.ok(indicadoresUseCase.cumplimientoPorMes(anio, mes, disciplina, incluirSinMes));
     }
 
     @GetMapping("/indicadores/por-estacion")
@@ -188,5 +224,29 @@ public class SubstationController {
             @RequestParam Long estacionId,
             @RequestParam(required = false) String disciplina) {
         return ResponseEntity.ok(indicadoresUseCase.criticidadPorEstacion(estacionId, disciplina));
+    }
+
+    @GetMapping("/indicadores/elementos")
+    @Operation(summary = "Elementos más intervenidos",
+            description = "Visitas del año que marcaron cada elemento (Eléctrico), de más a menos, y en cuántas "
+                    + "estaciones. anio: por defecto el actual; disciplina y estacionId opcionales.")
+    public ResponseEntity<List<ElementoIntervenidoResponse>> elementosIntervenidos(
+            @RequestParam(required = false) Integer anio,
+            @RequestParam(required = false) String disciplina,
+            @RequestParam(required = false) Long estacionId) {
+        return ResponseEntity.ok(indicadoresUseCase.elementosIntervenidos(
+                anio != null ? anio : calendario.anioActual(), disciplina, estacionId));
+    }
+
+    /**
+     * Un operario (sin rol de supervisor ni de administrador): la regla por URL de SecurityConfig lo deja editar y
+     * subir fotos, pero solo a sus propias visitas, cosa que la URL no sabe (revisión 2026-12-22).
+     */
+    static boolean esSoloOperario(Authentication authentication) {
+        if (authentication == null) {
+            return true;
+        }
+        var roles = authentication.getAuthorities().stream().map(a -> a.getAuthority()).toList();
+        return !roles.contains("ROLE_ADMIN") && !roles.contains("ROLE_SUPERVISOR_OPERATIVO");
     }
 }

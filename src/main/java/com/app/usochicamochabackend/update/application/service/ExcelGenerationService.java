@@ -1,941 +1,438 @@
 package com.app.usochicamochabackend.update.application.service;
 
+import com.app.usochicamochabackend.common.excel.ColumnaExcel;
+import com.app.usochicamochabackend.common.excel.ColumnaExcel.Estado;
+import com.app.usochicamochabackend.common.excel.LibroExcel;
+import com.app.usochicamochabackend.common.excel.Periodo;
 import com.app.usochicamochabackend.context.application.dto.MachineCurriculumDTO;
 import com.app.usochicamochabackend.context.application.dto.VehicleCurriculumDTO;
 import com.app.usochicamochabackend.moto.application.dto.MotoMonitoringDTO;
 import com.app.usochicamochabackend.order.application.dto.OrderWithMachineDTO;
 import com.app.usochicamochabackend.order.application.dto.OrderWithVehicleDTO;
+import com.app.usochicamochabackend.order.application.dto.OrderWithoutInspectionResponse;
+import com.app.usochicamochabackend.performance.application.dto.ResultDTO;
 import com.app.usochicamochabackend.review.infrastructure.entity.InspectionEntity;
 import com.app.usochicamochabackend.update.application.dto.ConsolidateHydraulicAndMotorOilDTO;
 import com.app.usochicamochabackend.vehicle.application.dto.VehicleMonitoringDTO;
 import com.app.usochicamochabackend.vehicleinspection.application.dto.VehicleInspectionReportDTO;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.time.Month;
+import java.text.Normalizer;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 
-@Service
+/**
+ * Descargas a Excel de flota y maquinaria (consolidados, hojas de vida, inspecciones y órdenes).
+ *
+ * <p>Son los reportes de siempre y hay gráficas hechas por fuera que los leen, así que su estructura
+ * no se toca ({@code ReporteExcel.clasico()}): mismas hojas, mismos títulos (con sus repetidos y su
+ * ortografía), mismo orden, fechas como texto y vacíos como "" o 0. Una columna nueva va al final.
+ * Los colores sí son los del sistema ({@link LibroExcel}).
+ */
 @Slf4j
+@Service
 public class ExcelGenerationService {
 
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Locale ES = Locale.forLanguageTag("es-CO");
+    private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter FECHA_HORA = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private static String formatExecutionTime(Object orderResponse) {
-        if (orderResponse == null) return "—";
-        try {
-            try {
-                String ts = (String) orderResponse.getClass().getMethod("timeSpent").invoke(orderResponse);
-                if (ts != null && !ts.isBlank()) return ts;
-            } catch (NoSuchMethodException ignored) {}
+    // ---------------------------------------------------------------------
+    // Consolidado de aceites de maquinaria
+    // ---------------------------------------------------------------------
 
-            Integer hours = (Integer) orderResponse.getClass().getMethod("hoursSpent").invoke(orderResponse);
-            Integer minutes = (Integer) orderResponse.getClass().getMethod("minutesSpent").invoke(orderResponse);
+    public void llenarConsolidadoAceites(LibroExcel libro, List<ConsolidateHydraulicAndMotorOilDTO> datos) {
+        log.info("Excel consolidado de maquinaria: {} máquinas", datos.size());
+        List<ColumnaExcel<ConsolidateHydraulicAndMotorOilDTO>> cols = new ArrayList<>(List.of(
+                ColumnaExcel.texto("Pertenece", d -> d.machine().belongsTo()),
+                ColumnaExcel.texto("Maquina", d -> d.machine().name()),
+                ColumnaExcel.general("Horometro Actual", d -> d.currentData() != null ? d.currentData().currentHourMeter() : ""),
+                ColumnaExcel.texto("Último Reporte", d -> d.currentData() != null ? fecha(d.currentData().lastUpdate()) : "")));
+        cols.addAll(columnasAceite(d -> d.consolidateMotorOil() == null ? null : new Aceite(
+                d.consolidateMotorOil().brand() != null ? d.consolidateMotorOil().brand().getName() : "",
+                d.consolidateMotorOil().quantity(), d.consolidateMotorOil().averageChangeHours(),
+                d.consolidateMotorOil().dateLastUpdate(), d.consolidateMotorOil().hourMeterLastUpdate(),
+                d.consolidateMotorOil().hourMeterNextUpdate(), d.consolidateMotorOil().timeLastUpdateMouths(),
+                d.consolidateMotorOil().remainingHoursNextUpdateMouths(), d.consolidateMotorOil().status())));
+        cols.addAll(columnasAceite(d -> d.consolidateHydraulicOil() == null ? null : new Aceite(
+                d.consolidateHydraulicOil().brand() != null ? d.consolidateHydraulicOil().brand().getName() : "",
+                d.consolidateHydraulicOil().quantity(), d.consolidateHydraulicOil().averageChangeHours(),
+                d.consolidateHydraulicOil().dateLastUpdate(), d.consolidateHydraulicOil().hourMeterLastUpdate(),
+                d.consolidateHydraulicOil().hourMeterNextUpdate(), d.consolidateHydraulicOil().timeLastUpdateMouths(),
+                d.consolidateHydraulicOil().remainingHoursNextUpdateMouths(), d.consolidateHydraulicOil().status())));
+        libro.tablaClasica("Consolidado de Máquinas", cols, datos);
+    }
 
-            if (hours == null && minutes == null) return "—";
-            hours = hours != null ? hours : 0;
-            minutes = minutes != null ? minutes : 0;
+    /** Lo común del aceite de motor e hidráulico en el consolidado de maquinaria. */
+    private record Aceite(String marca, Double cantidad, Integer promedioHoras, LocalDate fechaUltimo,
+            Double horometroUltimo, Double horometroProximo, Double mesesDesdeUltimo, Double horasRestantes, String estado) {
+    }
 
-            if (hours == 0 && minutes == 0) return "—";
-            if (hours == 0) return String.format("%dm", minutes);
-            if (minutes == 0) return String.format("%dh", hours);
-            return String.format("%dh %dm", hours, minutes);
-        } catch (Exception e) {
+    /** Los títulos se repiten a propósito: primero el bloque del motor y luego el hidráulico. */
+    private static <T> List<ColumnaExcel<T>> columnasAceite(Function<T, Aceite> a) {
+        return List.of(
+                ColumnaExcel.texto("Tipo / Marca", de(a, Aceite::marca, "")),
+                ColumnaExcel.general("Cantidad (GI)", de(a, Aceite::cantidad, "")),
+                ColumnaExcel.general("Promedio Cambio (Horas)", de(a, Aceite::promedioHoras, "")),
+                ColumnaExcel.texto("Fecha Ultimo Cambio", de(a, x -> fecha(x.fechaUltimo()), "")),
+                ColumnaExcel.general("Horómetro Último Cambio", de(a, Aceite::horometroUltimo, "")),
+                ColumnaExcel.general("Horómetro Próximo Cambio", de(a, Aceite::horometroProximo, "")),
+                ColumnaExcel.general("Tiempo Último Cambio (Mes)", de(a, Aceite::mesesDesdeUltimo, "")),
+                ColumnaExcel.general("Restante Cambio (Horas)", de(a, Aceite::horasRestantes, "")),
+                ColumnaExcel.texto("Estado Actual", de(a, Aceite::estado, ""))
+                        .conEstado(t -> estadoDe(a.apply(t) == null ? null : a.apply(t).estado())));
+    }
+
+    // ---------------------------------------------------------------------
+    // Consolidados de vehículos y motos
+    // ---------------------------------------------------------------------
+
+    public void llenarConsolidadoVehiculos(LibroExcel libro, List<VehicleMonitoringDTO> datos) {
+        log.info("Excel consolidado de vehículos: {} registros", datos.size());
+        libro.tablaClasica("Consolidado Vehículos", columnasConsolidadoKm(d -> new FilaKm(d.area(), d.placa(), d.kmActual(),
+                d.diasUltimoReporte(), d.fechaUltimoReporte(), d.maintenance() == null ? null : new AceiteKm(
+                        d.maintenance().brandName(), d.maintenance().quantity(), d.maintenance().intervalKm(),
+                        d.maintenance().fechaUltimoCambio(), d.maintenance().kmCambio(), d.maintenance().kmProximoCambio(),
+                        d.maintenance().diasDesdeUltimoCambio(), d.maintenance().kmParaProximo(),
+                        d.maintenance().filtroAire(), d.maintenance().estado()))), datos);
+    }
+
+    public void llenarConsolidadoMotos(LibroExcel libro, List<MotoMonitoringDTO> datos) {
+        log.info("Excel consolidado de motos: {} registros", datos.size());
+        libro.tablaClasica("Consolidado Motos", columnasConsolidadoKm(d -> new FilaKm(d.departamento(), d.placa(), d.kmActual(),
+                d.diasUltimoReporte(), d.fechaUltimoReporte(), d.oil() == null ? null : new AceiteKm(
+                        d.oil().brandName(), d.oil().quantity(), d.oil().intervalKm(), d.oil().fechaUltimoCambio(),
+                        d.oil().kmCambio(), d.oil().kmProximoCambio(), d.oil().diasDesdeUltimoCambio(),
+                        d.oil().kmParaProximo(), d.oil().filtroAire(), d.oil().estado()))), datos);
+    }
+
+    private record FilaKm(String area, String placa, Number km, Number diasSinReporte, LocalDateTime ultimoReporte, AceiteKm aceite) {
+    }
+
+    private record AceiteKm(String marca, Number cantidad, Number intervalo, LocalDate fechaUltimo, Number kmCambio,
+            Number kmProximo, Number diasDesde, Number kmRestantes, Boolean filtroAire, String estado) {
+    }
+
+    private static <T> List<ColumnaExcel<T>> columnasConsolidadoKm(Function<T, FilaKm> f) {
+        Function<T, AceiteKm> a = t -> f.apply(t).aceite();
+        return List.of(
+                ColumnaExcel.texto("Pertenece a", t -> vacio(f.apply(t).area())),
+                ColumnaExcel.texto("Placa", t -> vacio(f.apply(t).placa())),
+                ColumnaExcel.general("Km Actual", t -> cero(f.apply(t).km())),
+                ColumnaExcel.general("Días sin Reporte", (T t) -> cero(f.apply(t).diasSinReporte()))
+                        .conEstado(t -> diasSinReporte(f.apply(t).diasSinReporte())),
+                ColumnaExcel.texto("Fecha Último Reporte", t -> fecha(f.apply(t).ultimoReporte())),
+                ColumnaExcel.texto("Marca", de(a, x -> vacio(x.marca()), "")),
+                ColumnaExcel.general("Cant.", de(a, x -> cero(x.cantidad()), 0)),
+                ColumnaExcel.general("Intervalo", de(a, x -> cero(x.intervalo()), 0)),
+                ColumnaExcel.texto("Fecha Últ. Cambio", de(a, x -> fecha(x.fechaUltimo()), "")),
+                ColumnaExcel.general("Km Últ. Cambio", de(a, x -> cero(x.kmCambio()), 0)),
+                ColumnaExcel.general("Próximo Cambio", de(a, x -> cero(x.kmProximo()), 0)),
+                ColumnaExcel.general("Días desde Cambio", de(a, x -> cero(x.diasDesde()), 0)),
+                ColumnaExcel.general("Km Restantes", de(a, x -> cero(x.kmRestantes()), 0)),
+                ColumnaExcel.texto("Filtro Aire", de(a, x -> siNo(x.filtroAire()), "")),
+                ColumnaExcel.texto("Estado", de(a, x -> vacio(x.estado()), ""))
+                        .conEstado(t -> estadoDe(a.apply(t) == null ? null : a.apply(t).estado())));
+    }
+
+    // ---------------------------------------------------------------------
+    // Hojas de vida (una hoja por máquina o vehículo)
+    // ---------------------------------------------------------------------
+
+    public void llenarHojasDeVidaMaquinaria(LibroExcel libro, List<MachineCurriculumDTO> hojas, Periodo periodo) {
+        log.info("Excel de hojas de vida de {} máquinas", hojas.size());
+        List<ColumnaExcel<MachineCurriculumDTO>> ficha = List.of(
+                ColumnaExcel.texto("Equipo", h -> h.machine().name()),
+                ColumnaExcel.texto("N Interno de identificacion", h -> h.machine().numInterIdentification()),
+                ColumnaExcel.texto("Modelo", h -> h.machine().model()),
+                ColumnaExcel.texto("Numero de Motor", h -> h.machine().numEngine()),
+                ColumnaExcel.texto("Vigencia soat", h -> fecha(h.machine().soat())),
+                ColumnaExcel.texto("Vigencia runt", h -> fecha(h.machine().runt())));
+        List<ColumnaExcel<Trabajo>> trabajos = columnasTrabajo(null, "Fecha", "Horometro", "Descripcion", "REF", "Nombre",
+                "Cantidad", "Valor", "Mecanico de planta", "Contratista", "Tiempo empleado", "Valor", "Valor total",
+                "Descripcion mano de obre");
+        for (MachineCurriculumDTO h : hojas) {
+            hojaDeVida(libro, h.machine().name(), ficha, h, trabajos, h.inspections().stream()
+                    .filter(i -> periodo.contiene(i.dateStamp()))
+                    .flatMap(i -> i.results().stream().map(r -> new Trabajo(i.dateStamp(), i.hourMeter(), r)))
+                    .toList());
+        }
+    }
+
+    public void llenarHojasDeVidaVehiculos(LibroExcel libro, List<VehicleCurriculumDTO> hojas, Periodo periodo) {
+        log.info("Excel de hojas de vida de {} vehículos o motos", hojas.size());
+        List<ColumnaExcel<VehicleCurriculumDTO>> ficha = List.of(
+                ColumnaExcel.texto("Placa", h -> vacio(h.vehicle().placa())),
+                ColumnaExcel.texto("Marca", h -> vacio(h.vehicle().marca())),
+                ColumnaExcel.texto("Tipo", h -> vacio(h.vehicle().tipoVehiculo())),
+                ColumnaExcel.general("Km Actual", h -> cero(h.vehicle().kilometrajeActual())),
+                ColumnaExcel.texto("Área", h -> vacio(h.vehicle().belongsTo())),
+                ColumnaExcel.texto("Ubicación", h -> vacio(h.vehicle().ubicacionBase())));
+        List<ColumnaExcel<Trabajo>> trabajos = columnasTrabajo("", "Fecha", "Kilómetro", "Descripción", "REF",
+                "Nombre repuesto", "Cantidad", "Valor repuesto", "Mecánico de planta", "Contratista", "Tiempo empleado",
+                "Valor mano de obra", "Valor total", "Observaciones");
+        for (VehicleCurriculumDTO h : hojas) {
+            hojaDeVida(libro, h.vehicle().placa() != null ? h.vehicle().placa() : "SIN_PLACA", ficha, h, trabajos,
+                    h.results().stream()
+                            .filter(r -> periodo.contiene(r.date()))
+                            .map(r -> new Trabajo(r.date(), r.hourMeter() != null ? r.hourMeter() : Double.valueOf(0), r))
+                            .toList());
+        }
+    }
+
+    /** La ficha en las filas 1 y 2, dos filas en blanco y los trabajos desde la 5. */
+    private static <H> void hojaDeVida(LibroExcel libro, String nombre, List<ColumnaExcel<H>> ficha, H hoja,
+            List<ColumnaExcel<Trabajo>> columnas, List<Trabajo> trabajos) {
+        libro.hojaClasica(nombre).tabla(ficha, List.of(hoja)).saltar(2).tabla(columnas, trabajos).terminar();
+    }
+
+    /** Un trabajo de la hoja de vida: el resultado de una orden, con la fecha y el horómetro/km. */
+    private record Trabajo(LocalDateTime fecha, Double medida, ResultDTO r) {
+    }
+
+    /**
+     * Los mismos 13 datos en maquinaria y vehículos; cambian los títulos y cómo queda un texto que falta
+     * (en blanco en maquinaria, "" en vehículos). Los valores en pesos van como texto.
+     */
+    private static List<ColumnaExcel<Trabajo>> columnasTrabajo(String siFalta, String... t) {
+        return List.of(
+                ColumnaExcel.texto(t[0], f -> fecha(f.fecha())),
+                ColumnaExcel.general(t[1], Trabajo::medida),
+                ColumnaExcel.texto(t[2], f -> o(f.r().description(), siFalta)),
+                ColumnaExcel.texto(t[3], f -> f.r().sparePart() != null ? f.r().sparePart().ref() : ""),
+                ColumnaExcel.texto(t[4], f -> f.r().sparePart() != null ? f.r().sparePart().name() : ""),
+                ColumnaExcel.general(t[5], f -> f.r().sparePart() != null ? f.r().sparePart().quantity() : ""),
+                ColumnaExcel.general(t[6], f -> f.r().sparePart() != null ? comoTexto(f.r().sparePart().price()) : ""),
+                ColumnaExcel.texto(t[7], f -> f.r().labor() != null && f.r().labor().user() != null
+                        ? f.r().labor().user().getFullName() : ""),
+                ColumnaExcel.texto(t[8], f -> f.r().labor() != null ? f.r().labor().contractor() : ""),
+                ColumnaExcel.texto(t[9], f -> o(f.r().timeSpent(), siFalta)),
+                ColumnaExcel.general(t[10], f -> f.r().labor() != null ? comoTexto(f.r().labor().price()) : ""),
+                ColumnaExcel.general(t[11], f -> comoTexto(f.r().totalPrice())),
+                ColumnaExcel.texto(t[12], f -> f.r().labor() != null ? o(f.r().labor().observations(), siFalta) : ""));
+    }
+
+    // ---------------------------------------------------------------------
+    // Inspecciones
+    // ---------------------------------------------------------------------
+
+    public void llenarInspeccionesMaquinaria(LibroExcel libro, List<InspectionEntity> todas, Periodo periodo) {
+        List<InspectionEntity> inspecciones = todas.stream().filter(i -> periodo.contiene(i.getDateStamp())).toList();
+        log.info("Excel de inspecciones de maquinaria: {} de {}", inspecciones.size(), todas.size());
+        libro.tablaClasica("Inspecciones", List.of(
+                // El mes en el idioma del servidor, como siempre salió.
+                ColumnaExcel.texto("Mes", i -> i.getDateStamp() == null ? ""
+                        : i.getDateStamp().getMonth().getDisplayName(TextStyle.FULL, Locale.getDefault())),
+                ColumnaExcel.texto("Marca Temporal", i -> fecha(i.getDateStamp())),
+                ColumnaExcel.texto("Maquina", i -> i.getMachine() != null ? i.getMachine().getName() : ""),
+                ColumnaExcel.general("Horometro", i -> comoTexto(i.getHourMeter())),
+                revision("Fugas en el Sistema", InspectionEntity::getLeakStatus),
+                revision("Sistema de Frenos", InspectionEntity::getBrakeStatus),
+                revision("Estado de Correas y Poleas", InspectionEntity::getBeltsPulleysStatus),
+                revision("Estado de Llantas y/o Carriles", InspectionEntity::getTireLanesStatus),
+                revision("Sistema de Encendido", InspectionEntity::getCarIgnitionStatus),
+                revision("Sistema Eléctrico", InspectionEntity::getElectricalStatus),
+                revision("Sistema Mecánico", InspectionEntity::getMechanicalStatus),
+                revision("Nivel de Temperatura", InspectionEntity::getTemperatureStatus),
+                revision("Nivel de Aceite", InspectionEntity::getOilStatus),
+                revision("Nivel de Hidraulico", InspectionEntity::getHydraulicStatus),
+                revision("Nivel de Refrigerante", InspectionEntity::getCoolantStatus),
+                revision("Estado Estructural en General", InspectionEntity::getStructuralStatus),
+                ColumnaExcel.texto("Vigencia EXTINTOR", i -> vacio(i.getExpirationDateFireExtinguisher())),
+                ColumnaExcel.texto("Observaciones", i -> vacio(i.getObservations())),
+                ColumnaExcel.texto("Engrasado", i -> vacio(i.getGreasingAction())),
+                ColumnaExcel.texto("Observaciones Engrasado", i -> vacio(i.getGreasingObservations())),
+                ColumnaExcel.texto("Responsable Inspección", i -> i.getUser() != null ? i.getUser().getFullName() : "")),
+                inspecciones);
+    }
+
+    public void llenarInspeccionesVehiculos(LibroExcel libro, List<VehicleInspectionReportDTO> todas, Periodo periodo) {
+        List<VehicleInspectionReportDTO> inspecciones = todas.stream().filter(i -> periodo.contiene(i.fechaRegistro())).toList();
+        log.info("Excel de inspecciones de vehículos o motos: {} de {}", inspecciones.size(), todas.size());
+        libro.tablaClasica("Inspecciones", List.of(
+                ColumnaExcel.texto("Fecha Registro", d -> fecha(d.fechaRegistro())),
+                ColumnaExcel.texto("Placa", d -> vacio(d.placa())),
+                ColumnaExcel.texto("Marca", d -> vacio(d.marca())),
+                ColumnaExcel.texto("Tipo Vehículo", d -> vacio(d.tipoVehiculo())),
+                ColumnaExcel.texto("Área", d -> vacio(d.areaOrganizacional())),
+                ColumnaExcel.texto("Ubicación", d -> vacio(d.ubicacion())),
+                ColumnaExcel.texto("Responsable", d -> vacio(d.responsable())),
+                ColumnaExcel.general("Kilometraje", d -> cero(d.kilometraje())),
+                siNoCol("Aprobado Ruta", VehicleInspectionReportDTO::aprobadoRuta),
+                revision("Nivel Aceite", VehicleInspectionReportDTO::nivelAceite),
+                revision("Nivel Refrigerante", VehicleInspectionReportDTO::nivelRefrigerante),
+                revision("Nivel Frenos", VehicleInspectionReportDTO::nivelFrenos),
+                revision("Estado Llantas", VehicleInspectionReportDTO::estadoLlantas),
+                revision("Luces", VehicleInspectionReportDTO::lucesGeneral),
+                revision("Estado Visual", VehicleInspectionReportDTO::estadoVisual),
+                revision("Limpieza", VehicleInspectionReportDTO::limpiezaGeneral),
+                revision("Check SOAT", VehicleInspectionReportDTO::checkSoat),
+                revision("Check Tecnomecánica", VehicleInspectionReportDTO::checkTecno),
+                revision("Check Extintor", VehicleInspectionReportDTO::checkExtintor),
+                siNoCol("Botiquín", VehicleInspectionReportDTO::tieneBotiquin),
+                siNoCol("Señalización", VehicleInspectionReportDTO::tieneSeñalizacion),
+                siNoCol("Líneas Emergencia", VehicleInspectionReportDTO::tieneLineasEmergencia),
+                ColumnaExcel.texto("Llanta Repuesto", d -> vacio(d.tieneLlantaRepuesto())),
+                ColumnaExcel.texto("Gato Hidráulico", d -> vacio(d.tieneGatoHidraulico())),
+                siNoCol("Salud Física", VehicleInspectionReportDTO::saludFisica),
+                siNoCol("Salud Mental", VehicleInspectionReportDTO::saludMental),
+                siNoCol("Sobriedad", VehicleInspectionReportDTO::sobrio),
+                // Aquí lo malo es el "Sí": consume medicamentos que afectan los sentidos.
+                siNoCol("Medicamentos", VehicleInspectionReportDTO::medicamentos, false),
+                siNoCol("Condición para Conducir", VehicleInspectionReportDTO::condicionParaConducir),
+                siNoCol("Consciente Responsabilidad", VehicleInspectionReportDTO::conscienteResponsabilidad),
+                ColumnaExcel.texto("Mecánico de Planta", d -> vacio(d.mechanicName())),
+                ColumnaExcel.texto("Contratista", d -> vacio(d.contractorName())),
+                ColumnaExcel.texto("Tiempo Empleado", d -> vacio(d.timeSpent())),
+                ColumnaExcel.texto("Observaciones", d -> vacio(d.observacionesFinales())),
+                // Posterior al formato original: de última, para no correr las demás.
+                revision("Licencia", VehicleInspectionReportDTO::checkLicencia)), inspecciones);
+    }
+
+    // ---------------------------------------------------------------------
+    // Órdenes de trabajo
+    // ---------------------------------------------------------------------
+
+    public void llenarOrdenesMaquinaria(LibroExcel libro, List<OrderWithMachineDTO> todas, Periodo periodo) {
+        List<OrderWithMachineDTO> ordenes = todas.stream().filter(o -> o.order() != null && periodo.contiene(o.order().date())).toList();
+        log.info("Excel de órdenes de maquinaria: {} de {}", ordenes.size(), todas.size());
+        List<ColumnaExcel<OrderWithMachineDTO>> cols = new ArrayList<>(columnasOrden(OrderWithMachineDTO::order));
+        cols.addAll(5, List.of(
+                ColumnaExcel.texto("Máquina", o -> o.machine() != null ? vacio(o.machine().name()) : ""),
+                ColumnaExcel.texto("Área", o -> o.machine() != null ? vacio(o.machine().belongsTo()) : "")));
+        libro.tablaClasica("Órdenes Maquinaria", cols, ordenes);
+    }
+
+    /** Órdenes de vehículos y de motos: la hoja siempre se llamó igual en los dos. */
+    public void llenarOrdenesVehiculos(LibroExcel libro, List<OrderWithVehicleDTO> todas, Periodo periodo) {
+        List<OrderWithVehicleDTO> ordenes = todas.stream().filter(o -> o.order() != null && periodo.contiene(o.order().date())).toList();
+        log.info("Excel de órdenes de vehículos o motos: {} de {}", ordenes.size(), todas.size());
+        List<ColumnaExcel<OrderWithVehicleDTO>> cols = new ArrayList<>(columnasOrden(OrderWithVehicleDTO::order));
+        cols.addAll(5, List.of(
+                ColumnaExcel.texto("Placa", o -> o.vehicle() != null ? vacio(o.vehicle().placa()) : ""),
+                ColumnaExcel.texto("Marca", o -> o.vehicle() != null ? vacio(o.vehicle().marca()) : ""),
+                ColumnaExcel.texto("Tipo Vehículo", o -> o.vehicle() != null ? vacio(o.vehicle().tipoVehiculo()) : ""),
+                ColumnaExcel.texto("Fecha Inspección", o -> o.vehicle() != null ? fecha(o.vehicle().fechaInspeccion()) : "")));
+        libro.tablaClasica("Órdenes Vehículos", cols, ordenes);
+    }
+
+    /** Lo común de las órdenes; la máquina o el vehículo va después de "Asignado por". */
+    private static <T> List<ColumnaExcel<T>> columnasOrden(Function<T, OrderWithoutInspectionResponse> o) {
+        return List.of(
+                ColumnaExcel.texto("Consecutivo", t -> vacio(o.apply(t).consecutive())),
+                ColumnaExcel.texto("Fecha", t -> fecha(o.apply(t).date())),
+                ColumnaExcel.texto("Estado", (T t) -> vacio(o.apply(t).status())).conEstado(t -> estadoDe(o.apply(t).status())),
+                ColumnaExcel.texto("Descripción", t -> vacio(o.apply(t).description())),
+                ColumnaExcel.texto("Asignado por", t -> o.apply(t).assignerUser() != null ? o.apply(t).assignerUser().fullName() : ""),
+                ColumnaExcel.texto("Proveedor Repuesto", t -> vacio(o.apply(t).suppliers())),
+                ColumnaExcel.texto("Tiempo", t -> tiempoEjecucion(o.apply(t))));
+    }
+
+    // ---------------------------------------------------------------------
+    // Auxiliares
+    // ---------------------------------------------------------------------
+
+    /** "2h 30m" desde las horas y minutos de la orden, el texto que ya traiga, o "—" si no hay. */
+    static String tiempoEjecucion(OrderWithoutInspectionResponse o) {
+        if (o.timeSpent() != null && !o.timeSpent().isBlank()) {
+            return o.timeSpent();
+        }
+        int h = o.hoursSpent() != null ? o.hoursSpent() : 0;
+        int m = o.minutesSpent() != null ? o.minutesSpent() : 0;
+        if (h == 0 && m == 0) {
             return "—";
         }
+        return h == 0 ? m + "m" : m == 0 ? h + "h" : h + "h " + m + "m";
     }
 
-    public byte[] generateConsolidatedMachinesExcel(List<ConsolidateHydraulicAndMotorOilDTO> consolidatedData) throws IOException {
-        log.info("Generando archivo Excel para {} máquinas", consolidatedData.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Consolidado de Máquinas");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            Row headerRow = sheet.createRow(0);
-            String[] headers = {
-                "Pertenece", "Maquina", "Horometro Actual", "Último Reporte",
-                // Motor Oil
-                "Tipo / Marca", "Cantidad (GI)", "Promedio Cambio (Horas)", "Fecha Ultimo Cambio",
-                "Horómetro Último Cambio", "Horómetro Próximo Cambio", "Tiempo Último Cambio (Mes)",
-                "Restante Cambio (Horas)", "Estado Actual",
-                // Hydraulic Oil
-                "Tipo / Marca", "Cantidad (GI)", "Promedio Cambio (Horas)", "Fecha Ultimo Cambio",
-                "Horómetro Último Cambio", "Horómetro Próximo Cambio", "Tiempo Último Cambio (Mes)",
-                "Restante Cambio (Horas)", "Estado Actual"
-            };
-
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            int rowNum = 1;
-            for (ConsolidateHydraulicAndMotorOilDTO data : consolidatedData) {
-                Row row = sheet.createRow(rowNum++);
-
-                int colNum = 0;
-
-                row.createCell(colNum++).setCellValue(data.machine().belongsTo());
-                row.createCell(colNum++).setCellValue(data.machine().name());
-
-                if (data.currentData() != null) {
-                    row.createCell(colNum++).setCellValue(data.currentData().currentHourMeter());
-                    row.createCell(colNum++).setCellValue(data.currentData().lastUpdate() != null ?
-                        data.currentData().lastUpdate().format(DATETIME_FORMATTER) : "");
-                } else {
-                    row.createCell(colNum++).setCellValue("");
-                    row.createCell(colNum++).setCellValue("");
-                }
-
-                if (data.consolidateMotorOil() != null) {
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().brand() != null ?
-                        data.consolidateMotorOil().brand().getName() : "");
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().quantity());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().averageChangeHours());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().dateLastUpdate() != null ?
-                        data.consolidateMotorOil().dateLastUpdate().format(DATE_FORMATTER) : "");
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().hourMeterLastUpdate());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().hourMeterNextUpdate());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().timeLastUpdateMouths());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().remainingHoursNextUpdateMouths());
-                    row.createCell(colNum++).setCellValue(data.consolidateMotorOil().status());
-                } else {
-                    for (int i = 0; i < 9; i++) {
-                        row.createCell(colNum++).setCellValue("");
-                    }
-                }
-
-                if (data.consolidateHydraulicOil() != null) {
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().brand() != null ?
-                        data.consolidateHydraulicOil().brand().getName() : "");
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().quantity());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().averageChangeHours());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().dateLastUpdate() != null ?
-                        data.consolidateHydraulicOil().dateLastUpdate().format(DATE_FORMATTER) : "");
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().hourMeterLastUpdate());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().hourMeterNextUpdate());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().timeLastUpdateMouths());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().remainingHoursNextUpdateMouths());
-                    row.createCell(colNum++).setCellValue(data.consolidateHydraulicOil().status());
-                } else {
-                    for (int i = 0; i < 9; i++) {
-                        row.createCell(colNum++).setCellValue("");
-                    }
-                }
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                // Establecer un mínimo ancho para evitar columnas muy estrechas
-                if (sheet.getColumnWidth(i) < 3000) {
-                    sheet.setColumnWidth(i, 3000);
-                }
-                // Máximo ancho para evitar columnas excesivamente anchas
-                if (sheet.getColumnWidth(i) > 8000) {
-                    sheet.setColumnWidth(i, 8000);
-                }
-            }
-
-            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-            workbook.write(outputStream);
-            workbook.close();
-
-            log.info("Archivo Excel generado exitosamente con {} filas de datos", consolidatedData.size());
-            return outputStream.toByteArray();
-        }
+    /** El dato de una parte que puede faltar (el aceite de una máquina que nunca lo ha cambiado). */
+    private static <T, P> Function<T, Object> de(Function<T, P> parte, Function<P, Object> dato, Object siFalta) {
+        return t -> {
+            P p = parte.apply(t);
+            return p == null ? siFalta : dato.apply(p);
+        };
     }
 
-    public byte[] generateMachineCurriculumExcel(List<MachineCurriculumDTO> curriculumData) throws IOException {
-        log.info("Generando archivo Excel para curriculum de {} máquinas", curriculumData.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            for (MachineCurriculumDTO curriculum : curriculumData) {
-                Sheet sheet = workbook.createSheet(curriculum.machine().name());
-
-                // Styles
-                CellStyle headerStyle = workbook.createCellStyle();
-                Font headerFont = workbook.createFont();
-                headerFont.setBold(true);
-                headerFont.setColor(IndexedColors.WHITE.getIndex());
-                headerStyle.setFont(headerFont);
-                headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-                headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-                headerStyle.setAlignment(HorizontalAlignment.CENTER);
-                headerStyle.setBorderBottom(BorderStyle.THIN);
-                headerStyle.setBorderTop(BorderStyle.THIN);
-                headerStyle.setBorderRight(BorderStyle.THIN);
-                headerStyle.setBorderLeft(BorderStyle.THIN);
-
-                CellStyle dataStyle = workbook.createCellStyle();
-                dataStyle.setBorderBottom(BorderStyle.THIN);
-                dataStyle.setBorderTop(BorderStyle.THIN);
-                dataStyle.setBorderRight(BorderStyle.THIN);
-                dataStyle.setBorderLeft(BorderStyle.THIN);
-
-                // First table: Machine info
-                int rowNum = 0;
-                Row machineHeaderRow = sheet.createRow(rowNum++);
-                String[] machineHeaders = {"Equipo", "N Interno de identificacion", "Modelo", "Numero de Motor", "Vigencia soat", "Vigencia runt"};
-                for (int i = 0; i < machineHeaders.length; i++) {
-                    Cell cell = machineHeaderRow.createCell(i);
-                    cell.setCellValue(machineHeaders[i]);
-                    cell.setCellStyle(headerStyle);
-                }
-
-                Row machineDataRow = sheet.createRow(rowNum++);
-                machineDataRow.createCell(0).setCellValue(curriculum.machine().name());
-                machineDataRow.createCell(1).setCellValue(curriculum.machine().numInterIdentification());
-                machineDataRow.createCell(2).setCellValue(curriculum.machine().model());
-                machineDataRow.createCell(3).setCellValue(curriculum.machine().numEngine());
-                machineDataRow.createCell(4).setCellValue(curriculum.machine().soat() != null ? curriculum.machine().soat().format(DATE_FORMATTER) : "");
-                machineDataRow.createCell(5).setCellValue(curriculum.machine().runt() != null ? curriculum.machine().runt().format(DATE_FORMATTER) : "");
-
-                for (int i = 0; i < machineHeaders.length; i++) {
-                    machineDataRow.getCell(i).setCellStyle(dataStyle);
-                }
-
-                // Skip two rows
-                rowNum += 2;
-
-                // Second table: Results
-                Row resultsHeaderRow = sheet.createRow(rowNum++);
-                String[] resultsHeaders = {"Fecha", "Horometro", "Descripcion", "REF", "Nombre", "Cantidad", "Valor", "Mecanico de planta", "Contratista", "Tiempo empleado", "Valor", "Valor total", "Descripcion mano de obre"};
-                for (int i = 0; i < resultsHeaders.length; i++) {
-                    Cell cell = resultsHeaderRow.createCell(i);
-                    cell.setCellValue(resultsHeaders[i]);
-                    cell.setCellStyle(headerStyle);
-                }
-
-                for (var inspection : curriculum.inspections()) {
-                    for (var result : inspection.results()) {
-                        Row row = sheet.createRow(rowNum++);
-                        int colNum = 0;
-
-                        // Fecha
-                        Cell cell0 = row.createCell(colNum++);
-                        cell0.setCellValue(inspection.dateStamp() != null ? inspection.dateStamp().format(DATETIME_FORMATTER) : "");
-
-                        row.createCell(colNum++).setCellValue(inspection.hourMeter());
-
-                    // Descripcion
-                    row.createCell(colNum++).setCellValue(result.description());
-
-                    // REF
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().ref() : "");
-
-                    // Nombre
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().name() : "");
-
-                    // Cantidad
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().quantity() : "");
-
-                    // Valor (spare part)
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().price().toString() : "");
-
-                    // Mecanico de planta
-                    row.createCell(colNum++).setCellValue(result.labor() != null && result.labor().user() != null ? result.labor().user().getFullName() : "");
-
-                    // Contratista
-                    row.createCell(colNum++).setCellValue(result.labor() != null ? result.labor().contractor() : "");
-
-                    // Tiempo empleado
-                    row.createCell(colNum++).setCellValue(result.timeSpent());
-
-                    // Valor (labor)
-                    row.createCell(colNum++).setCellValue(result.labor() != null ? result.labor().price().toString() : "");
-
-                    // Valor total
-                    row.createCell(colNum++).setCellValue(result.totalPrice().toString());
-
-                    row.createCell(colNum++).setCellValue(result.labor() != null ? result.labor().observations() : "");
-
-                        for (int i = 0; i < resultsHeaders.length; i++) {
-                            row.getCell(i).setCellStyle(dataStyle);
-                        }
-                    }
-                }
-
-                // Auto-size columns
-                for (int i = 0; i < resultsHeaders.length; i++) {
-                    sheet.autoSizeColumn(i);
-                    if (sheet.getColumnWidth(i) < 3000) {
-                        sheet.setColumnWidth(i, 3000);
-                    }
-                    if (sheet.getColumnWidth(i) > 8000) {
-                        sheet.setColumnWidth(i, 8000);
-                    }
-                }
-            }
-
-            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-            workbook.write(outputStream);
-            workbook.close();
-
-            log.info("Archivo Excel de curriculum generado exitosamente con {} máquinas", curriculumData.size());
-            return outputStream.toByteArray();
-        }
+    /** Una revisión de la inspección, con color según lo que diga (bueno / regular / malo). */
+    private static <T> ColumnaExcel<T> revision(String titulo, Function<T, String> valor) {
+        return ColumnaExcel.texto(titulo, (T t) -> vacio(valor.apply(t))).conEstado(t -> estadoDe(valor.apply(t)));
     }
 
-    public byte[] generateInspectionsExcel(List<InspectionEntity> inspections) throws IOException {
-        log.info("Generando archivo Excel para {} inspecciones", inspections.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Inspecciones");
-
-            // Styles
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            // Headers
-            Row headerRow = sheet.createRow(0);
-            String[] headers = {
-                "Mes", "Marca Temporal", "Maquina", "Horometro", "Fugas en el Sistema",
-                "Sistema de Frenos", "Estado de Correas y Poleas", "Estado de Llantas y/o Carriles",
-                "Sistema de Encendido", "Sistema Eléctrico", "Sistema Mecánico", "Nivel de Temperatura",
-                "Nivel de Aceite", "Nivel de Hidraulico", "Nivel de Refrigerante", "Estado Estructural en General",
-                "Vigencia EXTINTOR", "Observaciones", "Engrasado", "Observaciones Engrasado", "Responsable Inspección"
-            };
-
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            // Data rows
-            int rowNum = 1;
-            for (InspectionEntity inspection : inspections) {
-                Row row = sheet.createRow(rowNum++);
-                int colNum = 0;
-
-                // Mes
-                String month = inspection.getDateStamp().getMonth().getDisplayName(TextStyle.FULL, Locale.getDefault());
-                row.createCell(colNum++).setCellValue(month);
-
-                // Marca Temporal
-                row.createCell(colNum++).setCellValue(inspection.getDateStamp().format(DATETIME_FORMATTER));
-
-                // Maquina
-                row.createCell(colNum++).setCellValue(inspection.getMachine() != null ? inspection.getMachine().getName() : "");
-
-                // Horometro
-                row.createCell(colNum++).setCellValue(inspection.getHourMeter() != null ? inspection.getHourMeter().toString() : "");
-
-                // Status fields
-                row.createCell(colNum++).setCellValue(inspection.getLeakStatus() != null ? inspection.getLeakStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getBrakeStatus() != null ? inspection.getBrakeStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getBeltsPulleysStatus() != null ? inspection.getBeltsPulleysStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getTireLanesStatus() != null ? inspection.getTireLanesStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getCarIgnitionStatus() != null ? inspection.getCarIgnitionStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getElectricalStatus() != null ? inspection.getElectricalStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getMechanicalStatus() != null ? inspection.getMechanicalStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getTemperatureStatus() != null ? inspection.getTemperatureStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getOilStatus() != null ? inspection.getOilStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getHydraulicStatus() != null ? inspection.getHydraulicStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getCoolantStatus() != null ? inspection.getCoolantStatus() : "");
-                row.createCell(colNum++).setCellValue(inspection.getStructuralStatus() != null ? inspection.getStructuralStatus() : "");
-
-                // Vigencia EXTINTOR
-                row.createCell(colNum++).setCellValue(inspection.getExpirationDateFireExtinguisher() != null ? inspection.getExpirationDateFireExtinguisher() : "");
-
-                // Observaciones
-                row.createCell(colNum++).setCellValue(inspection.getObservations() != null ? inspection.getObservations() : "");
-
-                // Engrasado
-                row.createCell(colNum++).setCellValue(inspection.getGreasingAction() != null ? inspection.getGreasingAction() : "");
-
-                // Observaciones Engrasado
-                row.createCell(colNum++).setCellValue(inspection.getGreasingObservations() != null ? inspection.getGreasingObservations() : "");
-
-                // Responsable Inspección
-                row.createCell(colNum++).setCellValue(inspection.getUser() != null ? inspection.getUser().getFullName() : "");
-
-                // Apply style to all cells in the row
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            // Auto-size columns
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) {
-                    sheet.setColumnWidth(i, 3000);
-                }
-                if (sheet.getColumnWidth(i) > 8000) {
-                    sheet.setColumnWidth(i, 8000);
-                }
-            }
-
-            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-            workbook.write(outputStream);
-            workbook.close();
-
-            log.info("Archivo Excel de inspecciones generado exitosamente con {} filas de datos", inspections.size());
-            return outputStream.toByteArray();
-        }
+    /** Sí/No donde lo bueno es el "Sí": el "No" sale en rojo. */
+    private static <T> ColumnaExcel<T> siNoCol(String titulo, Function<T, Boolean> valor) {
+        return siNoCol(titulo, valor, true);
     }
 
-    public byte[] generateVehicleConsolidatedExcel(List<VehicleMonitoringDTO> data) throws IOException {
-        log.info("Generando Excel consolidado vehículos: {} registros", data.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Consolidado Vehículos");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            String[] headers = {
-                "Pertenece a", "Placa", "Km Actual", "Días sin Reporte", "Fecha Último Reporte",
-                // Aceite Motor (igual al consolidado en pantalla)
-                "Marca", "Cant.", "Intervalo", "Fecha Últ. Cambio", "Km Últ. Cambio",
-                "Próximo Cambio", "Días desde Cambio", "Km Restantes", "Filtro Aire", "Estado"
-            };
-
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            int rowNum = 1;
-            for (VehicleMonitoringDTO dto : data) {
-                Row row = sheet.createRow(rowNum++);
-                int c = 0;
-
-                row.createCell(c++).setCellValue(dto.area() != null ? dto.area() : "");
-                row.createCell(c++).setCellValue(dto.placa() != null ? dto.placa() : "");
-                row.createCell(c++).setCellValue(dto.kmActual() != null ? dto.kmActual() : 0);
-                row.createCell(c++).setCellValue(dto.diasUltimoReporte() != null ? dto.diasUltimoReporte() : 0);
-                row.createCell(c++).setCellValue(dto.fechaUltimoReporte() != null ? dto.fechaUltimoReporte().format(DATETIME_FORMATTER) : "");
-
-                VehicleMonitoringDTO.OilStatus oil = dto.maintenance();
-                row.createCell(c++).setCellValue(oil != null && oil.brandName() != null ? oil.brandName() : "");
-                row.createCell(c++).setCellValue(oil != null && oil.quantity() != null ? oil.quantity() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.intervalKm() != null ? oil.intervalKm() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.fechaUltimoCambio() != null ? oil.fechaUltimoCambio().format(DATE_FORMATTER) : "");
-                row.createCell(c++).setCellValue(oil != null && oil.kmCambio() != null ? oil.kmCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.kmProximoCambio() != null ? oil.kmProximoCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.diasDesdeUltimoCambio() != null ? oil.diasDesdeUltimoCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.kmParaProximo() != null ? oil.kmParaProximo() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.filtroAire() != null ? (oil.filtroAire() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(oil != null && oil.estado() != null ? oil.estado() : "");
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-            }
-
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            workbook.write(out);
-            return out.toByteArray();
-        }
+    /** Sí/No con la respuesta buena de la pregunta: la otra sale en rojo. */
+    static <T> ColumnaExcel<T> siNoCol(String titulo, Function<T, Boolean> valor, boolean siEsBueno) {
+        return ColumnaExcel.texto(titulo, (T t) -> siNo(valor.apply(t)))
+                .conEstado(t -> valor.apply(t) == null || valor.apply(t) == siEsBueno ? null : Estado.MAL);
     }
 
-    public byte[] generateMotoConsolidatedExcel(List<MotoMonitoringDTO> data) throws IOException {
-        log.info("Generando Excel consolidado motos: {} registros", data.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Consolidado Motos");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            String[] headers = {
-                "Pertenece a", "Placa", "Km Actual", "Días sin Reporte", "Fecha Último Reporte",
-                // Aceite Motor (igual al consolidado en pantalla)
-                "Marca", "Cant.", "Intervalo", "Fecha Últ. Cambio", "Km Últ. Cambio",
-                "Próximo Cambio", "Días desde Cambio", "Km Restantes", "Filtro Aire", "Estado"
-            };
-
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            int rowNum = 1;
-            for (MotoMonitoringDTO dto : data) {
-                Row row = sheet.createRow(rowNum++);
-                int c = 0;
-
-                row.createCell(c++).setCellValue(dto.departamento() != null ? dto.departamento() : "");
-                row.createCell(c++).setCellValue(dto.placa() != null ? dto.placa() : "");
-                row.createCell(c++).setCellValue(dto.kmActual() != null ? dto.kmActual() : 0);
-                row.createCell(c++).setCellValue(dto.diasUltimoReporte() != null ? dto.diasUltimoReporte() : 0);
-                row.createCell(c++).setCellValue(dto.fechaUltimoReporte() != null ? dto.fechaUltimoReporte().format(DATETIME_FORMATTER) : "");
-
-                MotoMonitoringDTO.OilStatus oil = dto.oil();
-                row.createCell(c++).setCellValue(oil != null && oil.brandName() != null ? oil.brandName() : "");
-                row.createCell(c++).setCellValue(oil != null && oil.quantity() != null ? oil.quantity() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.intervalKm() != null ? oil.intervalKm() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.fechaUltimoCambio() != null ? oil.fechaUltimoCambio().format(DATE_FORMATTER) : "");
-                row.createCell(c++).setCellValue(oil != null && oil.kmCambio() != null ? oil.kmCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.kmProximoCambio() != null ? oil.kmProximoCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.diasDesdeUltimoCambio() != null ? oil.diasDesdeUltimoCambio() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.kmParaProximo() != null ? oil.kmParaProximo() : 0);
-                row.createCell(c++).setCellValue(oil != null && oil.filtroAire() != null ? (oil.filtroAire() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(oil != null && oil.estado() != null ? oil.estado() : "");
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-            }
-
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            workbook.write(out);
-            return out.toByteArray();
+    /**
+     * Color según el texto que guarda el sistema: vencido, malo, no aprobado → rojo; próximo, regular
+     * → amarillo; bueno, al día, cerrada → verde. Lo que no se reconoce queda sin color.
+     */
+    static Estado estadoDe(String texto) {
+        if (texto == null || texto.isBlank()) {
+            return null;
         }
+        String t = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(ES).trim();
+        if (t.contains("venc") || t.equals("malo") || t.equals("mal") || t.contains("critic") || t.contains("no cumple")
+                || t.contains("deficiente") || t.equals("bajo") || t.contains("fuga") && !t.contains("sin")) {
+            return Estado.MAL;
+        }
+        if (t.contains("prox") || t.contains("regular") || t.contains("pendiente") || t.contains("proceso")
+                || t.contains("asignad") || t.contains("revis")) {
+            return Estado.ALERTA;
+        }
+        if (t.equals("bueno") || t.equals("buena") || t.equals("ok") || t.contains("al dia") || t.contains("vigente")
+                || t.contains("cerrad") || t.contains("completad") || t.contains("finaliz") || t.equals("cumple")
+                || t.equals("normal") || t.equals("adecuado") || t.startsWith("sin ")) {
+            return Estado.OK;
+        }
+        return null;
     }
 
-    public byte[] generateMachineOrdersExcel(List<OrderWithMachineDTO> orders) throws IOException {
-        log.info("Generando Excel órdenes maquinaria: {} registros", orders.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Órdenes Maquinaria");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            String[] headers = {
-                "Consecutivo", "Fecha", "Estado", "Descripción",
-                "Asignado por", "Máquina", "Área", "Proveedor Repuesto", "Tiempo"
-            };
-
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            int rowNum = 1;
-            for (OrderWithMachineDTO dto : orders) {
-                Row row = sheet.createRow(rowNum++);
-                int c = 0;
-                var order = dto.order();
-                var machine = dto.machine();
-                row.createCell(c++).setCellValue(order != null && order.consecutive() != null ? order.consecutive() : "");
-                row.createCell(c++).setCellValue(order != null && order.date() != null ? order.date().format(DATETIME_FORMATTER) : "");
-                row.createCell(c++).setCellValue(order != null && order.status() != null ? order.status() : "");
-                row.createCell(c++).setCellValue(order != null && order.description() != null ? order.description() : "");
-                row.createCell(c++).setCellValue(order != null && order.assignerUser() != null ? order.assignerUser().fullName() : "");
-                row.createCell(c++).setCellValue(machine != null && machine.name() != null ? machine.name() : "");
-                row.createCell(c++).setCellValue(machine != null && machine.belongsTo() != null ? machine.belongsTo() : "");
-                row.createCell(c++).setCellValue(order != null && order.suppliers() != null ? order.suppliers() : "");
-                row.createCell(c++).setCellValue(formatExecutionTime(order));
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-            }
-
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            workbook.write(out);
-            return out.toByteArray();
+    private static Estado diasSinReporte(Number dias) {
+        if (dias == null) {
+            return null;
         }
+        return dias.longValue() > 30 ? Estado.MAL : dias.longValue() > 7 ? Estado.ALERTA : null;
     }
 
-    public byte[] generateVehicleOrdersExcel(List<OrderWithVehicleDTO> orders) throws IOException {
-        log.info("Generando Excel órdenes vehículos/motos: {} registros", orders.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Órdenes Vehículos");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            String[] headers = {
-                "Consecutivo", "Fecha", "Estado", "Descripción",
-                "Asignado por", "Placa", "Marca", "Tipo Vehículo", "Fecha Inspección", "Proveedor Repuesto", "Tiempo"
-            };
-
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            int rowNum = 1;
-            for (OrderWithVehicleDTO dto : orders) {
-                Row row = sheet.createRow(rowNum++);
-                int c = 0;
-                var order = dto.order();
-                var vehicle = dto.vehicle();
-                row.createCell(c++).setCellValue(order != null && order.consecutive() != null ? order.consecutive() : "");
-                row.createCell(c++).setCellValue(order != null && order.date() != null ? order.date().format(DATETIME_FORMATTER) : "");
-                row.createCell(c++).setCellValue(order != null && order.status() != null ? order.status() : "");
-                row.createCell(c++).setCellValue(order != null && order.description() != null ? order.description() : "");
-                row.createCell(c++).setCellValue(order != null && order.assignerUser() != null ? order.assignerUser().fullName() : "");
-                row.createCell(c++).setCellValue(vehicle != null && vehicle.placa() != null ? vehicle.placa() : "");
-                row.createCell(c++).setCellValue(vehicle != null && vehicle.marca() != null ? vehicle.marca() : "");
-                row.createCell(c++).setCellValue(vehicle != null && vehicle.tipoVehiculo() != null ? vehicle.tipoVehiculo() : "");
-                row.createCell(c++).setCellValue(vehicle != null && vehicle.fechaInspeccion() != null ? vehicle.fechaInspeccion().format(DATETIME_FORMATTER) : "");
-                row.createCell(c++).setCellValue(order != null && order.suppliers() != null ? order.suppliers() : "");
-                row.createCell(c++).setCellValue(formatExecutionTime(order));
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-            }
-
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            workbook.write(out);
-            return out.toByteArray();
-        }
+    private static String fecha(LocalDate d) {
+        return d == null ? "" : d.format(FECHA);
     }
 
-    public byte[] generateVehicleInspectionsExcel(List<VehicleInspectionReportDTO> inspections) throws IOException {
-        log.info("Generando Excel de inspecciones de vehículos/motos: {} registros", inspections.size());
-
-        try (Workbook workbook = new XSSFWorkbook()) {
-            Sheet sheet = workbook.createSheet("Inspecciones");
-
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font headerFont = workbook.createFont();
-            headerFont.setBold(true);
-            headerFont.setColor(IndexedColors.WHITE.getIndex());
-            headerStyle.setFont(headerFont);
-            headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setAlignment(HorizontalAlignment.CENTER);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-
-            CellStyle dataStyle = workbook.createCellStyle();
-            dataStyle.setBorderBottom(BorderStyle.THIN);
-            dataStyle.setBorderTop(BorderStyle.THIN);
-            dataStyle.setBorderRight(BorderStyle.THIN);
-            dataStyle.setBorderLeft(BorderStyle.THIN);
-
-            String[] headers = {
-                "Fecha Registro", "Placa", "Marca", "Tipo Vehículo", "Área", "Ubicación",
-                "Responsable", "Kilometraje", "Aprobado Ruta",
-                // Mecánico
-                "Nivel Aceite", "Nivel Refrigerante", "Nivel Frenos", "Estado Llantas",
-                "Luces", "Estado Visual", "Limpieza",
-                // Documentos
-                "Check SOAT", "Check Tecnomecánica", "Check Extintor",
-                // Elementos
-                "Botiquín", "Señalización", "Líneas Emergencia", "Llanta Repuesto", "Gato Hidráulico",
-                // Salud
-                "Salud Física", "Salud Mental", "Sobriedad", "Medicamentos",
-                "Condición para Conducir", "Consciente Responsabilidad",
-                // Mano de Obra
-                "Mecánico de Planta", "Contratista", "Tiempo Empleado",
-                // Observaciones
-                "Observaciones"
-            };
-
-            Row headerRow = sheet.createRow(0);
-            for (int i = 0; i < headers.length; i++) {
-                Cell cell = headerRow.createCell(i);
-                cell.setCellValue(headers[i]);
-                cell.setCellStyle(headerStyle);
-            }
-
-            int rowNum = 1;
-            for (VehicleInspectionReportDTO dto : inspections) {
-                Row row = sheet.createRow(rowNum++);
-                int c = 0;
-
-                row.createCell(c++).setCellValue(dto.fechaRegistro() != null ? dto.fechaRegistro().format(DATETIME_FORMATTER) : "");
-                row.createCell(c++).setCellValue(dto.placa() != null ? dto.placa() : "");
-                row.createCell(c++).setCellValue(dto.marca() != null ? dto.marca() : "");
-                row.createCell(c++).setCellValue(dto.tipoVehiculo() != null ? dto.tipoVehiculo() : "");
-                row.createCell(c++).setCellValue(dto.areaOrganizacional() != null ? dto.areaOrganizacional() : "");
-                row.createCell(c++).setCellValue(dto.ubicacion() != null ? dto.ubicacion() : "");
-                row.createCell(c++).setCellValue(dto.responsable() != null ? dto.responsable() : "");
-                row.createCell(c++).setCellValue(dto.kilometraje() != null ? dto.kilometraje() : 0);
-                row.createCell(c++).setCellValue(dto.aprobadoRuta() != null ? (dto.aprobadoRuta() ? "Sí" : "No") : "");
-
-                row.createCell(c++).setCellValue(dto.nivelAceite() != null ? dto.nivelAceite() : "");
-                row.createCell(c++).setCellValue(dto.nivelRefrigerante() != null ? dto.nivelRefrigerante() : "");
-                row.createCell(c++).setCellValue(dto.nivelFrenos() != null ? dto.nivelFrenos() : "");
-                row.createCell(c++).setCellValue(dto.estadoLlantas() != null ? dto.estadoLlantas() : "");
-                row.createCell(c++).setCellValue(dto.lucesGeneral() != null ? dto.lucesGeneral() : "");
-                row.createCell(c++).setCellValue(dto.estadoVisual() != null ? dto.estadoVisual() : "");
-                row.createCell(c++).setCellValue(dto.limpiezaGeneral() != null ? dto.limpiezaGeneral() : "");
-
-                row.createCell(c++).setCellValue(dto.checkSoat() != null ? dto.checkSoat() : "");
-                row.createCell(c++).setCellValue(dto.checkTecno() != null ? dto.checkTecno() : "");
-                row.createCell(c++).setCellValue(dto.checkExtintor() != null ? dto.checkExtintor() : "");
-
-                row.createCell(c++).setCellValue(dto.tieneBotiquin() != null ? (dto.tieneBotiquin() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.tieneSeñalizacion() != null ? (dto.tieneSeñalizacion() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.tieneLineasEmergencia() != null ? (dto.tieneLineasEmergencia() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.tieneLlantaRepuesto() != null ? dto.tieneLlantaRepuesto() : "");
-                row.createCell(c++).setCellValue(dto.tieneGatoHidraulico() != null ? dto.tieneGatoHidraulico() : "");
-
-                row.createCell(c++).setCellValue(dto.saludFisica() != null ? (dto.saludFisica() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.saludMental() != null ? (dto.saludMental() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.sobrio() != null ? (dto.sobrio() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.medicamentos() != null ? (dto.medicamentos() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.condicionParaConducir() != null ? (dto.condicionParaConducir() ? "Sí" : "No") : "");
-                row.createCell(c++).setCellValue(dto.conscienteResponsabilidad() != null ? (dto.conscienteResponsabilidad() ? "Sí" : "No") : "");
-
-                // Mano de Obra
-                row.createCell(c++).setCellValue(dto.mechanicName() != null ? dto.mechanicName() : "");
-                row.createCell(c++).setCellValue(dto.contractorName() != null ? dto.contractorName() : "");
-                row.createCell(c++).setCellValue(dto.timeSpent() != null ? dto.timeSpent() : "");
-
-                // Observaciones
-                row.createCell(c++).setCellValue(dto.observacionesFinales() != null ? dto.observacionesFinales() : "");
-
-                for (int i = 0; i < headers.length; i++) {
-                    row.getCell(i).setCellStyle(dataStyle);
-                }
-            }
-
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-            }
-
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            workbook.write(out);
-            return out.toByteArray();
-        }
+    private static String fecha(LocalDateTime d) {
+        return d == null ? "" : d.format(FECHA_HORA);
     }
 
-    public byte[] generateVehicleCurriculumExcel(List<VehicleCurriculumDTO> curriculumData) throws IOException {
-        log.info("Generando archivo Excel para curriculum de {} vehículos", curriculumData.size());
+    private static String siNo(Boolean b) {
+        return b == null ? "" : b ? "Sí" : "No";
+    }
 
-        try (Workbook workbook = new XSSFWorkbook()) {
-            for (VehicleCurriculumDTO curriculum : curriculumData) {
-                String sheetName = curriculum.vehicle().placa() != null ? curriculum.vehicle().placa() : "SIN_PLACA";
-                if (sheetName.length() > 31) sheetName = sheetName.substring(0, 31);
-                Sheet sheet = workbook.createSheet(sheetName);
+    private static String vacio(String s) {
+        return s == null ? "" : s;
+    }
 
-                CellStyle headerStyle = workbook.createCellStyle();
-                Font headerFont = workbook.createFont();
-                headerFont.setBold(true);
-                headerFont.setColor(IndexedColors.WHITE.getIndex());
-                headerStyle.setFont(headerFont);
-                headerStyle.setFillForegroundColor(IndexedColors.BLUE.getIndex());
-                headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-                headerStyle.setAlignment(HorizontalAlignment.CENTER);
-                headerStyle.setBorderBottom(BorderStyle.THIN);
-                headerStyle.setBorderTop(BorderStyle.THIN);
-                headerStyle.setBorderRight(BorderStyle.THIN);
-                headerStyle.setBorderLeft(BorderStyle.THIN);
+    private static String o(String s, String siFalta) {
+        return s == null ? siFalta : s;
+    }
 
-                CellStyle dataStyle = workbook.createCellStyle();
-                dataStyle.setBorderBottom(BorderStyle.THIN);
-                dataStyle.setBorderTop(BorderStyle.THIN);
-                dataStyle.setBorderRight(BorderStyle.THIN);
-                dataStyle.setBorderLeft(BorderStyle.THIN);
+    private static Number cero(Number n) {
+        return n == null ? 0 : n;
+    }
 
-                int rowNum = 0;
-
-                // Vehicle info header
-                Row vHeaderRow = sheet.createRow(rowNum++);
-                String[] vHeaders = {"Placa", "Marca", "Tipo", "Km Actual", "Área", "Ubicación"};
-                for (int i = 0; i < vHeaders.length; i++) {
-                    Cell cell = vHeaderRow.createCell(i);
-                    cell.setCellValue(vHeaders[i]);
-                    cell.setCellStyle(headerStyle);
-                }
-
-                // Vehicle info data
-                Row vDataRow = sheet.createRow(rowNum++);
-                vDataRow.createCell(0).setCellValue(curriculum.vehicle().placa() != null ? curriculum.vehicle().placa() : "");
-                vDataRow.createCell(1).setCellValue(curriculum.vehicle().marca() != null ? curriculum.vehicle().marca() : "");
-                vDataRow.createCell(2).setCellValue(curriculum.vehicle().tipoVehiculo() != null ? curriculum.vehicle().tipoVehiculo() : "");
-                vDataRow.createCell(3).setCellValue(curriculum.vehicle().kilometrajeActual() != null ? curriculum.vehicle().kilometrajeActual() : 0);
-                vDataRow.createCell(4).setCellValue(curriculum.vehicle().belongsTo() != null ? curriculum.vehicle().belongsTo() : "");
-                vDataRow.createCell(5).setCellValue(curriculum.vehicle().ubicacionBase() != null ? curriculum.vehicle().ubicacionBase() : "");
-                for (int i = 0; i < vHeaders.length; i++) {
-                    vDataRow.getCell(i).setCellStyle(dataStyle);
-                }
-
-                rowNum += 2;
-
-                // Results header
-                Row rHeaderRow = sheet.createRow(rowNum++);
-                String[] rHeaders = {"Fecha", "Kilómetro", "Descripción", "REF", "Nombre repuesto", "Cantidad", "Valor repuesto", "Mecánico de planta", "Contratista", "Tiempo empleado", "Valor mano de obra", "Valor total", "Observaciones"};
-                for (int i = 0; i < rHeaders.length; i++) {
-                    Cell cell = rHeaderRow.createCell(i);
-                    cell.setCellValue(rHeaders[i]);
-                    cell.setCellStyle(headerStyle);
-                }
-
-                // Results data
-                for (var result : curriculum.results()) {
-                    Row row = sheet.createRow(rowNum++);
-                    int colNum = 0;
-                    row.createCell(colNum++).setCellValue(result.date() != null ? result.date().format(DATETIME_FORMATTER) : "");
-                    row.createCell(colNum++).setCellValue(result.hourMeter() != null ? result.hourMeter() : 0);
-                    row.createCell(colNum++).setCellValue(result.description() != null ? result.description() : "");
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().ref() : "");
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().name() : "");
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().quantity() : "");
-                    row.createCell(colNum++).setCellValue(result.sparePart() != null ? result.sparePart().price().toString() : "");
-                    row.createCell(colNum++).setCellValue(result.labor() != null && result.labor().user() != null ? result.labor().user().getFullName() : "");
-                    row.createCell(colNum++).setCellValue(result.labor() != null ? result.labor().contractor() : "");
-                    row.createCell(colNum++).setCellValue(result.timeSpent() != null ? result.timeSpent() : "");
-                    row.createCell(colNum++).setCellValue(result.labor() != null ? result.labor().price().toString() : "");
-                    row.createCell(colNum++).setCellValue(result.totalPrice() != null ? result.totalPrice().toString() : "");
-                    row.createCell(colNum++).setCellValue(result.labor() != null && result.labor().observations() != null ? result.labor().observations() : "");
-                    for (int i = 0; i < rHeaders.length; i++) {
-                        row.getCell(i).setCellStyle(dataStyle);
-                    }
-                }
-
-                int maxCols = Math.max(vHeaders.length, rHeaders.length);
-                for (int i = 0; i < maxCols; i++) {
-                    sheet.autoSizeColumn(i);
-                    if (sheet.getColumnWidth(i) < 3000) sheet.setColumnWidth(i, 3000);
-                    if (sheet.getColumnWidth(i) > 8000) sheet.setColumnWidth(i, 8000);
-                }
-            }
-
-            ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-            workbook.write(outputStream);
-            log.info("Archivo Excel de curriculum de vehículos generado exitosamente con {} hojas", curriculumData.size());
-            return outputStream.toByteArray();
-        }
+    private static String comoTexto(Object v) {
+        return v == null ? "" : v.toString();
     }
 }

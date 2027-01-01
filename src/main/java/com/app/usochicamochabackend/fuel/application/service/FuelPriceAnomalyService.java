@@ -32,11 +32,11 @@ public class FuelPriceAnomalyService {
      * @param excludeId id del propio tanqueo a excluir del promedio (al editar uno
      *                  ya existente); null al registrar uno nuevo.
      */
-    public boolean precioFueraDeRango(Long fuelTypeId, BigDecimal precioUnitario, Long excludeId) {
+    public boolean precioFueraDeRango(Long fuelTypeId, BigDecimal precioUnitario, Long excludeId, Timestamp fecha) {
         if (precioUnitario == null) {
             return false;
         }
-        BigDecimal promedio = promedioReciente(fuelTypeId, excludeId);
+        BigDecimal promedio = promedioReciente(fuelTypeId, excludeId, fecha);
         if (promedio == null) {
             return false;
         }
@@ -52,14 +52,16 @@ public class FuelPriceAnomalyService {
      *
      * @param excludeId id del propio tanqueo a excluir del promedio (al editar uno
      *                  ya existente); null al registrar uno nuevo.
+     * @param fecha     fecha del tanqueo: se compara con los días anteriores a él, no con los de hoy
+     *                  (un tanqueo viejo salía «fuera de rango» solo porque el precio subió después).
      */
-    public BigDecimal promedioReciente(Long fuelTypeId, Long excludeId) {
+    public BigDecimal promedioReciente(Long fuelTypeId, Long excludeId, Timestamp fecha) {
         if (fuelTypeId == null) {
             return null;
         }
-        Timestamp desde = Timestamp.valueOf(LocalDateTime.now().minusDays(ventanaDias));
+        LocalDateTime hasta = fecha != null ? fecha.toLocalDateTime() : LocalDateTime.now();
         BigDecimal promedio = refuelingRecordsRepository.avgPrecioUnitarioBombaRecienteByFuelType(
-                fuelTypeId, desde, excludeId);
+                fuelTypeId, Timestamp.valueOf(hasta.minusDays(ventanaDias)), Timestamp.valueOf(hasta), excludeId);
         // Sin historial reciente para comparar (primer tanqueo de ese combustible,
         // o todos fuera de la ventana) — no hay línea base.
         return (promedio == null || promedio.compareTo(BigDecimal.ZERO) <= 0) ? null : promedio;

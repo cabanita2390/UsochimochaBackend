@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -39,6 +40,7 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
     private final RefuelingRecordsRepository refuelingRecordsRepository;
     private final FuelMonthlyDiscountRepository fuelMonthlyDiscountRepository;
     private final GetFuelPerformanceUseCase getFuelPerformanceUseCase;
+    private final FuelUnidades fuelUnidades;
 
     @Override
     public FuelDashboardResponse obtenerDashboard(LocalDate fechaInicio, LocalDate fechaFin) {
@@ -84,7 +86,7 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
                 rango.fechaInicio(), rango.fechaFin(),
                 totalComprasAlmacen, totalTanqueosBomba, totalDescuentos, descuentoMensual,
                 gastoBruto, gastoNeto, ahorro,
-                galonesPorTipo, gastoPorTipo, galonesBombaPorTipo,
+                galonesPorTipo, gastoPorTipo, galonesBombaPorTipo, precioPorTipo(gastoPorTipo, rango),
                 discrepancias, alertasRendimiento, precioPromedioGalonComprado, comparacionAnterior);
     }
 
@@ -133,9 +135,9 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
                 deltaPorcentual(ahorro, ahorroAnterior));
     }
 
-    /** % de cambio de actual vs anterior; null si el periodo anterior no tiene base (evita división por cero). */
+    /** % de cambio de actual vs anterior; null si el anterior quedó en cero o negativo: ahí el porcentaje no dice nada. */
     private BigDecimal deltaPorcentual(BigDecimal actual, BigDecimal anterior) {
-        if (anterior == null || anterior.compareTo(BigDecimal.ZERO) == 0) {
+        if (anterior == null || anterior.signum() <= 0) {
             return null;
         }
         return actual.subtract(anterior)
@@ -179,6 +181,26 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
     }
 
     /**
+     * El gasto junta compras de almacén y bomba, así que se divide por las dos cantidades: dividirlo
+     * solo por la de bomba daba precios por galón de millones en cuanto había una compra de almacén.
+     */
+    private List<FuelDashboardResponse.PrecioPorTipo> precioPorTipo(
+            List<FuelDashboardResponse.GastoPorTipo> gastoPorTipo, FechaRangoUtil.Rango rango) {
+        Map<Long, BigDecimal> pagado = new LinkedHashMap<>();
+        for (Object[] fila : fuelPurchaseRepository.sumCantidadPorTipoBetween(rango.inicio(), rango.fin())) {
+            pagado.merge((Long) fila[0], (BigDecimal) fila[1], BigDecimal::add);
+        }
+        for (Object[] fila : refuelingRecordsRepository.sumCantidadBombaConCostoPorTipoBetween(rango.inicio(), rango.fin())) {
+            pagado.merge((Long) fila[0], (BigDecimal) fila[1], BigDecimal::add);
+        }
+        return gastoPorTipo.stream()
+                .filter(g -> pagado.getOrDefault(g.fuelTypeId(), BigDecimal.ZERO).signum() > 0)
+                .map(g -> new FuelDashboardResponse.PrecioPorTipo(g.fuelTypeId(),
+                        g.monto().divide(pagado.get(g.fuelTypeId()), 2, RoundingMode.HALF_UP)))
+                .toList();
+    }
+
+    /**
      * Tendencia histórica mes a mes de los últimos {@code meses} (incluye el mes de
      * {@code fechaFin}). Termina en {@code fechaFin} si se especifica — no siempre "hoy" —
      * para poder alinearse con el rango que el usuario haya filtrado en el dashboard.
@@ -210,9 +232,11 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
         Map<YearMonth, BigDecimal> tanqueosBombaPorMes = new LinkedHashMap<>();
         Map<YearMonth, BigDecimal> descuentoBombaPorMes = new LinkedHashMap<>();
         Map<YearMonth, BigDecimal> galonesPorMes = new LinkedHashMap<>();
+        Map<YearMonth, BigDecimal> m3PorMes = new LinkedHashMap<>();
+        Set<Long> tiposEnM3 = fuelUnidades.tiposEnM3();
         for (RefuelingRecordsEntity tanqueo : tanqueos) {
             YearMonth mes = YearMonth.from(tanqueo.getFechaRegistro().toLocalDateTime());
-            galonesPorMes.merge(mes, tanqueo.getCantidadGalones(), BigDecimal::add);
+            (tiposEnM3.contains(tanqueo.getFuelTypeId()) ? m3PorMes : galonesPorMes).merge(mes, tanqueo.getCantidadGalones(), BigDecimal::add);
             if ("BOMBA".equals(tanqueo.getLugar()) && tanqueo.getTotalCalculado() != null) {
                 tanqueosBombaPorMes.merge(mes, tanqueo.getTotalCalculado(), BigDecimal::add);
                 if (tanqueo.getDescuento() != null) {
@@ -224,14 +248,17 @@ public class FuelDashboardService implements GetFuelDashboardUseCase {
         List<FuelTrendResponse> tendencia = new ArrayList<>();
         for (YearMonth mes = mesInicio; !mes.isAfter(mesActual); mes = mes.plusMonths(1)) {
             // Igual que en obtenerDashboard: los totales ya vienen netos de descuento, así
-            // que "neto" es la suma directa y "bruto" se reconstruye sumando el descuento.
+            // que "bruto" se reconstruye sumando el descuento y a "neto" solo le falta el mensual.
             BigDecimal gastoNetoMes = comprasPorMes.getOrDefault(mes, BigDecimal.ZERO)
                     .add(tanqueosBombaPorMes.getOrDefault(mes, BigDecimal.ZERO));
             BigDecimal descuentoMes = descuentoPorMes.getOrDefault(mes, BigDecimal.ZERO)
                     .add(descuentoBombaPorMes.getOrDefault(mes, BigDecimal.ZERO));
             BigDecimal gastoBrutoMes = gastoNetoMes.add(descuentoMes);
+            gastoNetoMes = gastoNetoMes.subtract(
+                    fuelMonthlyDiscountRepository.sumMontoSolapado(mes.atDay(1), mes.atEndOfMonth()));
             BigDecimal galonesMes = galonesPorMes.getOrDefault(mes, BigDecimal.ZERO);
-            tendencia.add(new FuelTrendResponse(mes.atDay(1), gastoBrutoMes, gastoNetoMes, galonesMes));
+            tendencia.add(new FuelTrendResponse(mes.atDay(1), gastoBrutoMes, gastoNetoMes, galonesMes,
+                    m3PorMes.getOrDefault(mes, BigDecimal.ZERO)));
         }
         return tendencia;
     }

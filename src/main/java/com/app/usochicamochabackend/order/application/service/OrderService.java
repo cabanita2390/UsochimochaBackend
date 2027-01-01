@@ -24,9 +24,12 @@ import com.app.usochicamochabackend.vehicleinspection.infrastructure.repository.
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -58,6 +61,10 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                 .orElseThrow(() -> new ResourceNotFoundException("Assigner user not found with ID: " + assignerUserId));
 
         String consecutive = generateConsecutive("MQ");
+        if (inspectionEntity.getMachine() != null && !Boolean.TRUE.equals(assignOrderRequest.confirmarDuplicada())) {
+            exigirSinDuplicada(assignOrderRequest.description(),
+                    orderRepository.deLaMaquina(inspectionEntity.getMachine().getId(), false));
+        }
 
         MaintenanceType maintenanceType = assignOrderRequest.maintenanceType() != null
                 ? MaintenanceType.valueOf(assignOrderRequest.maintenanceType())
@@ -78,7 +85,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
 
         saveActionUseCase.save("El usuario " + assignerUser.getUsername() +
                 " ha asignado una orden de trabajo a la inspección realizada a la maquina " + inspectionEntity.getMachine().getName() + " el dia " + orderEntity.getInspection().getDateStamp());
-
+        notificationService.notifyDataUpdate("orders-updated");
 
         return OrderMapper.toDto(orderEntity);
     }
@@ -91,7 +98,26 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
 
     @Override
     public Page<OrderWithMachineDTO> getAllOrders(Pageable pageable) {
-        Page<OrderEntity> orders = orderRepository.findAllByInspectionIsNotNull(pageable);
+        return getAllOrders(pageable, null);
+    }
+
+    @Override
+    public List<ConteoOrdenesResponse> conteos() {
+        Pageable una = PageRequest.of(0, 1);
+        return List.of(
+                new ConteoOrdenesResponse("MAQUINARIA", orderRepository.deMaquinaria(false, una).getTotalElements(),
+                        orderRepository.deMaquinaria(true, una).getTotalElements()),
+                new ConteoOrdenesResponse("VEHICULO", orderRepository.deVehiculos(false, false, una).getTotalElements(),
+                        orderRepository.deVehiculos(false, true, una).getTotalElements()),
+                new ConteoOrdenesResponse("MOTO", orderRepository.deVehiculos(true, false, una).getTotalElements(),
+                        orderRepository.deVehiculos(true, true, una).getTotalElements()));
+    }
+
+    @Override
+    public Page<OrderWithMachineDTO> getAllOrders(Pageable pageable, Boolean ejecutada) {
+        Page<OrderEntity> orders = ejecutada == null
+                ? orderRepository.findAllByInspectionIsNotNull(pageable)
+                : orderRepository.deMaquinaria(ejecutada, pageable);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() +
@@ -123,6 +149,9 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                 : "";
         String moduleCode = tipoNombre.contains("MOTO") ? "MT" : "VH";
         String consecutive = generateConsecutive(moduleCode);
+        if (!Boolean.TRUE.equals(request.confirmarDuplicada())) {
+            exigirSinDuplicada(request.description(), orderRepository.delVehiculo(vehicleInspection.getIdVehiculo(), false));
+        }
 
         MaintenanceType maintenanceType = request.maintenanceType() != null
                 ? MaintenanceType.valueOf(request.maintenanceType())
@@ -145,6 +174,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
         saveActionUseCase.save("El usuario " + assignerUser.getUsername() +
                 " ha asignado una orden de trabajo a la inspección del vehículo " + placa +
                 " del día " + vehicleInspection.getFechaRegistro());
+        notificationService.notifyDataUpdate("orders-updated");
 
         return OrderMapper.toVehicleOrderDTO(order);
     }
@@ -186,12 +216,41 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
         } else {
             orders = orderRepository.findAllByVehicleInspectionIsNotNullAndTipoVehiculoNot("MOTOCICLETA", pageable);
         }
+        return respuesta(orders);
+    }
 
+    @Override
+    public Page<OrderWithVehicleDTO> getAllVehicleOrders(Pageable pageable, boolean soloMotos, boolean ejecutada) {
+        return respuesta(orderRepository.deVehiculos(soloMotos, ejecutada, pageable));
+    }
+
+    private Page<OrderWithVehicleDTO> respuesta(Page<OrderEntity> orders) {
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() +
                 " ha consultado todas las órdenes de vehículos");
 
         return orders.map(OrderMapper::toVehicleOrderDTO);
+    }
+
+    /**
+     * Una sola orden abierta por área de cada activo, la misma regla de «Pendientes»: 409 hasta que se confirme que es
+     * otro trabajo. Va después del consecutivo, que bloquea su contador: dos personas creándola a la vez pasan de a una.
+     */
+    private static void exigirSinDuplicada(String descripcion, List<OrderEntity> sinEjecutar) {
+        String area = PendientesOrdenService.areaDe(descripcion);
+        if (area == null) {
+            return;
+        }
+        String clave = PendientesOrdenService.clave("", area);
+        sinEjecutar.stream()
+                .filter(o -> PendientesOrdenService.areaDe(o.getDescription()) != null
+                        && clave.equals(PendientesOrdenService.clave("", PendientesOrdenService.areaDe(o.getDescription()))))
+                .findFirst()
+                .ifPresent(o -> {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "«" + area.trim() + "» ya tiene la orden "
+                            + (o.getConsecutive() == null ? "N.º " + o.getId() : o.getConsecutive())
+                            + " sin ejecutar. Si es otro trabajo, puede crearla de todas formas.");
+                });
     }
 
     @Transactional

@@ -5,7 +5,6 @@ import com.app.usochicamochabackend.review.application.dto.InspectionDTO;
 import com.app.usochicamochabackend.review.application.dto.InspectionFormRequest;
 import com.app.usochicamochabackend.review.application.dto.InspectionFormResponse;
 import com.app.usochicamochabackend.review.application.port.*;
-import com.app.usochicamochabackend.update.application.service.ExcelGenerationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -16,7 +15,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -38,9 +36,7 @@ public class InspectionController {
     private final GetInspectionByIdUseCase getInspectionByIdUseCase;
     private final GetInspectionImagesUseCase  getInspectionImagesUseCase;
     private final SaveInspectionImageUseCase  saveInspectionImageUseCase;
-    private final GetAllInspectionsForExportUseCase getAllInspectionsForExportUseCase;
     private final UpdateInspectionHourMeterUseCase updateInspectionHourMeterUseCase;
-    private final ExcelGenerationService excelGenerationService;
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(
@@ -53,7 +49,14 @@ public class InspectionController {
             @ApiResponse(responseCode = "500", description = "Internal server error")
     })
     public ResponseEntity<InspectionFormResponse> createInspection(@RequestBody InspectionFormRequest request) throws URISyntaxException {
-        InspectionFormResponse saved = createInspectionOnlyDataUseCase.createInspectionOnlyData(request);
+        InspectionFormResponse saved;
+        try {
+            saved = createInspectionOnlyDataUseCase.createInspectionOnlyData(request);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // La misma inspección enviada dos veces a la vez: la segunda choca con el índice único de uuid
+            // (V52). Se responde con la que quedó guardada; un error haría que el móvil la reintentara.
+            saved = createInspectionOnlyDataUseCase.registradaConUuid(request.UUID()).orElseThrow(() -> e);
+        }
 
         return ResponseEntity
                 .created(new URI("/api/v1/inspection/" + saved.id()))
@@ -130,28 +133,6 @@ public class InspectionController {
     ) {
         updateInspectionHourMeterUseCase.updateHourMeter(machineId, newHourMeter);
         return ResponseEntity.noContent().build();
-    }
-
-    @GetMapping("/export")
-    @Operation(
-            summary = "Export all inspections to Excel",
-            description = "Generates and downloads an Excel file with all inspections data."
-    )
-    @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Excel file generated successfully"),
-            @ApiResponse(responseCode = "500", description = "Internal server error")
-    })
-    public ResponseEntity<byte[]> exportInspectionsToExcel() throws IOException {
-        List<com.app.usochicamochabackend.review.infrastructure.entity.InspectionEntity> inspections = getAllInspectionsForExportUseCase.getAllInspectionsForExport();
-        byte[] excelData = excelGenerationService.generateInspectionsExcel(inspections);
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-        headers.setContentDispositionFormData("attachment", "inspecciones.xlsx");
-
-        return ResponseEntity.ok()
-                .headers(headers)
-                .body(excelData);
     }
 
 }

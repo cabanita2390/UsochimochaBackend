@@ -15,4 +15,7 @@ public interface GetAllVehicleOrdersUseCase {
     default Page<OrderWithVehicleDTO> getAllVehicleOrders(Pageable pageable, Boolean soloMotos) {
         return getAllVehicleOrders(pageable);
     }
+
+    /** Motos o los demás vehículos, solo las completadas o solo las que faltan por ejecutar. */
+    Page<OrderWithVehicleDTO> getAllVehicleOrders(Pageable pageable, boolean soloMotos, boolean ejecutada);
 }

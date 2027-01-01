@@ -3,6 +3,7 @@ package com.app.usochicamochabackend.review.application.service;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
+import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.machine.infrastructure.entity.MachineEntity;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
@@ -11,6 +12,7 @@ import com.app.usochicamochabackend.mapper.InspectionMapper;
 import com.app.usochicamochabackend.mapper.MachineMapper;
 import com.app.usochicamochabackend.notifications.application.NotificationService;
 import com.app.usochicamochabackend.notifications.application.PreventiveAlertCalculationService;
+import com.app.usochicamochabackend.notifications.application.RecalculoAlertasPreventivas;
 import com.app.usochicamochabackend.shared.event.InspectionCompletedEvent;
 import com.app.usochicamochabackend.review.application.dto.*;
 import com.app.usochicamochabackend.review.application.port.*;
@@ -19,6 +21,8 @@ import com.app.usochicamochabackend.review.infrastructure.entity.InspectionEntit
 import com.app.usochicamochabackend.review.infrastructure.repository.ImageRepository;
 import com.app.usochicamochabackend.review.infrastructure.repository.InspectionRepository;
 import com.app.usochicamochabackend.review.application.dto.ExpirationNotificationDTO;
+import com.app.usochicamochabackend.tire.application.dto.LecturaPresionLlantaResponse;
+import com.app.usochicamochabackend.tire.application.port.PresionLlantasInspeccionUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -55,16 +59,37 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     private final SaveActionUseCase saveActionUseCase;
     private final ApplicationEventPublisher eventPublisher;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
+    private final RecalculoAlertasPreventivas recalculoAlertas;
+    private final com.app.usochicamochabackend.update.application.service.LecturaHorometroMaquina lecturaHorometroMaquina;
+    private final PresionLlantasInspeccionUseCase presionLlantasUseCase;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
+    /**
+     * Todo o nada (H-25): la inspección, sus presiones y la auditoría quedan juntas. Si la misma inspección
+     * llega dos veces a la vez, la segunda choca con el índice único de uuid (V52) y el controlador responde
+     * con la que quedó guardada (registradaConUuid, en otra transacción).
+     */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public InspectionFormResponse createInspectionOnlyData(InspectionFormRequest request) {
         InspectionEntity entity = InspectionMapper.toEntityWithoutOrdersAndImages(
-                request, userRepository, machineRepository);
+                request, machineRepository);
+
+        // La inspección queda siempre a nombre de la sesión. La cola del móvil solo envía lo del
+        // usuario en sesión (PropietarioColas): el userId del cuerpo sobraba y dejaba registrar a
+        // nombre de otro operario.
+        UserPrincipal sesion = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        if (request.userId() != null && !request.userId().equals(sesion.id())) {
+            log.warn("[Inspección] userId {} distinto de la sesión ({}): se registra a nombre de la sesión",
+                    request.userId(), sesion.username());
+        }
+        entity.setUser(userRepository.findById(sesion.id())
+                .orElseThrow(() -> new IllegalArgumentException("User not found")));
 
         // First, check if an inspection with the same UUID already exists
         Optional<InspectionEntity> existingByUUID = inspectionRepository.findByUUID(entity.getUUID());
         if (existingByUUID.isPresent()) {
-            return InspectionMapper.toDto(existingByUUID.get());
+            return respuestaDe(existingByUUID.get());
         }
 
         // Check for identical inspection in the last 12 hours
@@ -73,16 +98,27 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
                 request.machineId(), request.userId(), twelveHoursAgo);
 
         for (InspectionEntity existing : recentInspections) {
-            if (isIdenticalInspection(entity, existing)) {
-                return InspectionMapper.toDto(existing);
+            // Las presiones cuentan: una segunda inspección del día con otras presiones es otra inspección.
+            if (isIdenticalInspection(entity, existing)
+                    && presionLlantasUseCase.mismasLecturasMaquina(existing.getId(), request.presionesLlantas())) {
+                return respuestaDe(existing);
             }
         }
 
-        InspectionEntity saved = inspectionRepository.save(entity);
-        InspectionFormResponse inspectionResponse = InspectionMapper.toDto(saved);
+        // Un choque con el índice único de uuid (V52) sale de aquí: lo resuelve el controlador.
+        InspectionEntity saved = inspectionRepository.saveAndFlush(entity);
+        // Solo reporte: una presión fuera de rango no genera orden ni notificación.
+        List<LecturaPresionLlantaResponse> presiones = presionLlantasUseCase.registrarParaInspeccionMaquina(
+                saved.getMachine().getId(), saved.getId(), request.presionesLlantas());
+        InspectionFormResponse inspectionResponse = InspectionMapper.toDto(
+                saved, presionLlantasUseCase.resumen(presiones), presiones);
 
+        notificationService.notifyDataUpdate("inspections-updated");
         if (Boolean.TRUE.equals(saved.getUnexpected())) {
-            notificationService.notifyInspection(inspectionResponse.toString());
+            // JSON (la web lee machine.name y machine.model); antes iba el toString() del record. Se envía
+            // después de guardar: si la transacción falla, la web no avisa de una inspección que no existe.
+            String json = aJson(inspectionResponse);
+            despuesDeGuardar(() -> notificationService.notifyInspection(json));
         }
 
         MachineEntity machine = saved.getMachine();
@@ -105,12 +141,12 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
             notificationService.notifySoatRunt(runtNotification.toString());
         }
 
-        UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        saveActionUseCase.save("El usuario " + userPrincipal.username() + " hizo una inspeccion a la maquina " + machine.getName());
+        saveActionUseCase.save("El usuario " + sesion.username() + " hizo una inspeccion a la maquina " + machine.getName());
 
-        // Recalcular alertas de inmediato: el horómetro de esta inspección es la fuente
-        // primaria que usa el cálculo de alertas de cambio de aceite de maquinaria.
-        preventiveAlertCalculationService.calculateAndEmitAlerts();
+        // El horómetro de esta inspección es la fuente principal de las alertas de cambio de aceite
+        // de maquinaria: se recalculan en segundo plano, sin demorar la respuesta al móvil.
+        lecturaHorometroMaquina.refrescar(machine.getId());
+        recalculoAlertas.solicitar();
 
         try {
             Long kmOHoras = saved.getHourMeter() != null ? saved.getHourMeter().longValue() : 0L;
@@ -129,6 +165,49 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         }
 
         return inspectionResponse;
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public Optional<InspectionFormResponse> registradaConUuid(String uuid) {
+        return uuid == null ? Optional.empty() : inspectionRepository.findByUUID(uuid).map(this::respuestaDe);
+    }
+
+    private static final java.time.format.DateTimeFormatter FECHA = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private static String horas(Double valor) {
+        return java.math.BigDecimal.valueOf(valor).stripTrailingZeros().toPlainString() + " h";
+    }
+
+    private String aJson(InspectionFormResponse respuesta) {
+        try {
+            return objectMapper.writeValueAsString(respuesta);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            log.warn("No se pudo convertir la inspección {} a JSON para el aviso", respuesta.id(), e);
+            return null; // notifyInspection no envía nada con null
+        }
+    }
+
+    /** Corre la acción cuando la transacción se confirma (o enseguida si no hay transacción). */
+    private static void despuesDeGuardar(Runnable accion) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            accion.run();
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        accion.run();
+                    }
+                });
+    }
+
+    /** La inspección ya registrada, con sus presiones (la respuesta de un reintento es igual a la original). */
+    private InspectionFormResponse respuestaDe(InspectionEntity inspeccion) {
+        List<LecturaPresionLlantaResponse> presiones = presionLlantasUseCase
+                .lecturasPorInspeccionMaquina(List.of(inspeccion.getId())).getOrDefault(inspeccion.getId(), List.of());
+        return InspectionMapper.toDto(inspeccion, presionLlantasUseCase.resumen(presiones), presiones);
     }
 
     private boolean isExpiringSoon(LocalDate date) {
@@ -248,7 +327,9 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " ha observado una inspeccion realizada a la maquina " + inspection.getMachine().getName() + " realizada el dia " + inspection.getDateStamp().toLocalDate());
 
 
-        return InspectionMapper.toDtoWithImagesAndOrders(inspection);
+        List<LecturaPresionLlantaResponse> presiones = presionLlantasUseCase
+                .lecturasPorInspeccionMaquina(List.of(inspectionId)).getOrDefault(inspectionId, List.of());
+        return InspectionMapper.toDtoWithImagesAndOrders(inspection, presionLlantasUseCase.resumen(presiones), presiones);
     }
 
     private String getFileExtension(MultipartFile file) {
@@ -281,7 +362,12 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     @Override
     public Page<InspectionFormResponse> getAllInspectionsWithoutImages(Pageable pageable) {
         Page<InspectionEntity> inspectionsPage = inspectionRepository.findAll(pageable);
-        Page<InspectionFormResponse> result = inspectionsPage.map(InspectionMapper::toDto);
+        Map<Long, List<LecturaPresionLlantaResponse>> presiones = presionLlantasUseCase.lecturasPorInspeccionMaquina(
+                inspectionsPage.getContent().stream().map(InspectionEntity::getId).toList());
+        Page<InspectionFormResponse> result = inspectionsPage.map(e -> {
+            List<LecturaPresionLlantaResponse> lecturas = presiones.getOrDefault(e.getId(), List.of());
+            return InspectionMapper.toDto(e, presionLlantasUseCase.resumen(lecturas), lecturas);
+        });
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " ha observado todas las inspecciones el dia " + LocalDateTime.now());
@@ -294,12 +380,30 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
         return inspectionRepository.findAllWithMachineAndUser();
     }
 
+    /**
+     * Corrige el horómetro en la última inspección que lo trae. Si el valor vigente viene de un cambio de
+     * aceite o de un tanqueo más alto, cambiar la inspección no serviría de nada: se dice cuál corregir.
+     */
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void updateHourMeter(Long machineId, Double newHourMeter) {
-        InspectionEntity last = inspectionRepository.getLastInspection(machineId);
-        if (last == null) throw new ResourceNotFoundException("No inspection found for machine " + machineId);
+        if (newHourMeter == null || newHourMeter <= 0) {
+            throw new BadRequestException("El horómetro debe ser un valor mayor a 0.");
+        }
+        var otra = lecturaHorometroMaquina.ultimaSinInspeccion(machineId);
+        if (otra != null && otra.horometro() > newHourMeter) {
+            throw new BadRequestException("No se puede dejar en " + horas(newHourMeter) + ": " + otra.origen().texto()
+                    + (otra.fecha() != null ? " (" + FECHA.format(otra.fecha()) + ")" : "") + " registró "
+                    + horas(otra.horometro()) + ". Si ese valor es el errado, corríjalo en ese registro.");
+        }
+        InspectionEntity last = inspectionRepository.getLastInspectionConHorometro(machineId);
+        if (last == null) last = inspectionRepository.getLastInspection(machineId);
+        if (last == null) {
+            throw new ResourceNotFoundException("La máquina no tiene inspecciones para corregir el horómetro.");
+        }
         last.setHourMeter(newHourMeter);
-        inspectionRepository.save(last);
+        inspectionRepository.saveAndFlush(last);
+        lecturaHorometroMaquina.refrescar(machineId);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " corrigió el horómetro de la máquina " + last.getMachine().getName() + " a " + newHourMeter);

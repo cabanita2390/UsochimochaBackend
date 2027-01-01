@@ -3,7 +3,6 @@ package com.app.usochicamochabackend.order.web;
 import com.app.usochicamochabackend.auth.utils.JwtUtils;
 import com.app.usochicamochabackend.order.application.dto.*;
 import com.app.usochicamochabackend.order.application.port.*;
-import com.app.usochicamochabackend.update.application.service.ExcelGenerationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,7 +51,7 @@ class OrderControllerTest {
     private GetAllVehicleOrdersUseCase getAllVehicleOrdersUseCase;
 
     @MockBean
-    private ExcelGenerationService excelGenerationService;
+    private GetPendientesOrdenUseCase getPendientesOrdenUseCase;
 
     @MockBean
     private JwtUtils jwtUtils;
@@ -73,7 +72,7 @@ class OrderControllerTest {
     void assignOrder_DatosValidos_Devuelve200() throws Exception {
         when(assignOrderUseCase.assignOrder(any(AssignOrderRequest.class))).thenReturn(buildOrderResponse());
 
-        AssignOrderRequest request = new AssignOrderRequest(1L, "Descripción", "MAQUINARIA", "CORRECTIVO", "MOTOR");
+        AssignOrderRequest request = new AssignOrderRequest(1L, "Descripción", "MAQUINARIA", "CORRECTIVO", "MOTOR", null);
 
         mockMvc.perform(post("/api/v1/order")
                         .with(csrf())
@@ -103,7 +102,7 @@ class OrderControllerTest {
         OrderWithVehicleDTO dto = new OrderWithVehicleDTO(buildOrderWithoutInspection(), null);
         when(assignVehicleOrderUseCase.assignVehicleOrder(any(AssignVehicleOrderRequest.class))).thenReturn(dto);
 
-        AssignVehicleOrderRequest request = new AssignVehicleOrderRequest(1L, "Desc", "VEHICULO", "PREVENTIVO", "FRENOS");
+        AssignVehicleOrderRequest request = new AssignVehicleOrderRequest(1L, "Desc", "VEHICULO", "PREVENTIVO", "FRENOS", null);
 
         mockMvc.perform(post("/api/v1/order/vehicle")
                         .with(csrf())

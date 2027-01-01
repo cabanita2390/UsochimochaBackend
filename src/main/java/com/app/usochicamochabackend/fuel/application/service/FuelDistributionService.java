@@ -53,9 +53,8 @@ public class FuelDistributionService implements GetFuelDistributionUseCase {
 
     private FuelDistributionResponse.Fila mapFila(RefuelingRecordsEntity tanqueo) {
         // Decisión confirmada: los tanqueos ALMACEN no tienen precio propio y no se valorizan.
-        BigDecimal valorDespachado = LUGAR_BOMBA.equals(tanqueo.getLugar()) && tanqueo.getPrecioUnitario() != null
-                ? tanqueo.getCantidadGalones().multiply(tanqueo.getPrecioUnitario())
-                : null;
+        // En bomba vale lo mismo que en el tablero: el total ya con el descuento.
+        BigDecimal valorDespachado = LUGAR_BOMBA.equals(tanqueo.getLugar()) ? tanqueo.getTotalCalculado() : null;
 
         List<FuelReintegrationsEntity> reintegros = fuelReintegrationsRepository.findByRefuelingId(tanqueo.getId());
         BigDecimal cantidadReintegrada = null;

@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 
 @Service
@@ -291,6 +292,12 @@ public class OilChangeService implements
 
     @Override
     public PerformChangeMotorOilResponse performMotorOilChange(PerformChangeMotorOilRequest request) {
+        // Reintento del móvil (sin señal, respuesta perdida): el cambio ya está, no se crea otro.
+        String uuidCliente = ReintentoMovil.uuidCliente(request.uuidCliente());
+        Optional<PerformChangeMotorOilResponse> yaRegistrado = motorYaRegistrado(uuidCliente);
+        if (yaRegistrado.isPresent()) {
+            return yaRegistrado.get();
+        }
         validarHorometro(request.currentHourMeter());
         oilChangeValidationService.validateServiceDate(request.dateTime());
 
@@ -300,11 +307,13 @@ public class OilChangeService implements
             oilChange.setDateStamp(LocalDateTime.now());
         }
 
+        oilChange.setUuidCliente(uuidCliente);
+
         MachineEntity machine = machineRepository.findById(request.machineId()).orElseThrow(() -> new ResourceNotFoundException("Machine not found with id " + request.machineId()));
 
         oilChangeRepository.save(oilChange);
 
-        actualizarHorometroSiEsMayor(machine, request.currentHourMeter());
+        lecturaHorometroMaquina.refrescar(machine.getId());
 
         // Recalcular alertas de inmediato: este cambio de aceite resetea la línea base.
         preventiveAlertCalculationService.calculateAndEmitAlerts();
@@ -318,6 +327,11 @@ public class OilChangeService implements
 
     @Override
     public PerformChangeHydraulicOilResponse performChangeHydraulicOil(PerformChangeHydraulicOilRequest request) {
+        String uuidCliente = ReintentoMovil.uuidCliente(request.uuidCliente());
+        Optional<PerformChangeHydraulicOilResponse> yaRegistrado = hidraulicoYaRegistrado(uuidCliente);
+        if (yaRegistrado.isPresent()) {
+            return yaRegistrado.get();
+        }
         validarHorometro(request.currentHourMeter());
         oilChangeValidationService.validateServiceDate(request.dateTime());
 
@@ -327,11 +341,13 @@ public class OilChangeService implements
             oilChange.setDateStamp(LocalDateTime.now());
         }
 
+        oilChange.setUuidCliente(uuidCliente);
+
         MachineEntity machine = machineRepository.findById(request.machineId()).orElseThrow(() -> new ResourceNotFoundException("Machine not found with id " + request.machineId()));
 
         oilChangeRepository.save(oilChange);
 
-        actualizarHorometroSiEsMayor(machine, request.currentHourMeter());
+        lecturaHorometroMaquina.refrescar(machine.getId());
 
         // Recalcular alertas de inmediato: este cambio de aceite resetea la línea base.
         preventiveAlertCalculationService.calculateAndEmitAlerts();
@@ -343,6 +359,18 @@ public class OilChangeService implements
         return OilChangeMapper.hydraulicOilEntityToResponse(oilChange);
     }
 
+    @Override
+    public Optional<PerformChangeMotorOilResponse> motorYaRegistrado(String uuidCliente) {
+        return uuidCliente == null ? Optional.empty()
+                : oilChangeRepository.findByUuidCliente(uuidCliente).map(OilChangeMapper::motorOilEntityToResponse);
+    }
+
+    @Override
+    public Optional<PerformChangeHydraulicOilResponse> hidraulicoYaRegistrado(String uuidCliente) {
+        return uuidCliente == null ? Optional.empty()
+                : oilChangeRepository.findByUuidCliente(uuidCliente).map(OilChangeMapper::hydraulicOilEntityToResponse);
+    }
+
     // El horómetro/horas del cambio ya no se compara contra la última inspección
     // ni contra el horómetro actual de la máquina: eso bloqueaba justo el caso de
     // un técnico registrando tarde (con el horómetro real, menor al de una
@@ -350,19 +378,6 @@ public class OilChangeService implements
     private void validarHorometro(Double currentHourMeter) {
         if (currentHourMeter == null || currentHourMeter <= 0) {
             throw new BadRequestException("El horómetro/horas debe ser un valor positivo.");
-        }
-    }
-
-    // Mismo patrón forward-only que VehicleOilChangeService.registerChange(): el
-    // horómetro del cambio pasa a ser el "actual" de la máquina solo si es mayor al
-    // que ya tenía — permite registrar cambios atrasados (horómetro menor al
-    // actual) sin hacer retroceder el valor rastreado en tiempo real.
-    private void actualizarHorometroSiEsMayor(MachineEntity machine, Double currentHourMeter) {
-        int nuevaLectura = currentHourMeter.intValue();
-        int actual = machine.getHorometroActual() != null ? machine.getHorometroActual() : 0;
-        if (nuevaLectura > actual) {
-            machine.setHorometroActual(nuevaLectura);
-            machineRepository.save(machine);
         }
     }
 
@@ -396,7 +411,7 @@ public class OilChangeService implements
      * Corrige un cambio de aceite de maquinaria ya registrado ("en caso de
      * error") — el tipo (MOTOR/HYDRAULIC) del registro no cambia, solo sus datos.
      * Mismo patrón que VehicleOilChangeService.actualizar(): busca por
-     * id+status activo, reaplica el forward-only sobre el horómetro y recalcula
+     * id+status activo, vuelve a sacar el horómetro de los registros y recalcula
      * alertas, igual que al registrar.
      */
     @Override
@@ -418,14 +433,14 @@ public class OilChangeService implements
         entity.setAverageHoursChange(request.averageHoursChange());
         oilChangeRepository.save(entity);
 
-        actualizarHorometroSiEsMayor(entity.getMachine(), request.currentHourMeter());
+        lecturaHorometroMaquina.refrescar(entity.getMachine().getId());
         preventiveAlertCalculationService.calculateAndEmitAlerts();
+        auditar(" ha corregido el cambio de aceite id=" + id + " de la maquina " + entity.getMachine().getName());
     }
 
     /**
-     * Soft-delete ("en caso de error") — no revierte el horómetro de la máquina
-     * aunque este registro haya sido el que lo fijó, mismo criterio ya aceptado en
-     * VehicleOilChangeService.eliminar()/RefuelingRecordService.eliminar().
+     * Soft-delete ("en caso de error"): si este registro era el que fijaba el
+     * horómetro de la máquina, vuelve al de los registros que quedan.
      */
     @Override
     @Transactional
@@ -434,6 +449,13 @@ public class OilChangeService implements
                 .orElseThrow(() -> new ResourceNotFoundException("Cambio de aceite no encontrado con id " + id));
         entity.setStatus(false);
         oilChangeRepository.save(entity);
+        lecturaHorometroMaquina.refrescar(entity.getMachine().getId());
         preventiveAlertCalculationService.calculateAndEmitAlerts();
+        auditar(" ha eliminado el cambio de aceite id=" + id + " de la maquina " + entity.getMachine().getName());
+    }
+
+    private void auditar(String accion) {
+        UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        saveActionUseCase.save("El usuario " + userPrincipal.username() + accion);
     }
 }

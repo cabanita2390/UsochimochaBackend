@@ -10,6 +10,9 @@ import com.app.usochicamochabackend.fuel.infrastructure.entity.RefuelingRecordsE
 import com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository;
 import com.app.usochicamochabackend.fuel.infrastructure.repository.RefuelingRecordsRepository;
 import com.app.usochicamochabackend.machine.infrastructure.repository.MachineRepository;
+import com.app.usochicamochabackend.notifications.application.RecalculoAlertasPreventivas;
+import com.app.usochicamochabackend.update.application.service.LecturaHorometroMaquina;
+import com.app.usochicamochabackend.update.application.service.LecturaKilometrajeVehiculo;
 import com.app.usochicamochabackend.vehicle.infrastructure.repository.VehicleRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,6 +30,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -40,6 +45,10 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
     private final SaveActionUseCase saveActionUseCase;
     private final VehicleRepository vehicleRepository;
     private final MachineRepository machineRepository;
+    private final LecturaHorometroMaquina lecturaHorometroMaquina;
+    private final LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
+    private final RecalculoAlertasPreventivas recalculoAlertas;
+    private final LecturaTanqueoValidator lecturaTanqueoValidator;
     private final AssetFuelCapacityService assetFuelCapacityService;
     private final FuelPriceAnomalyService fuelPriceAnomalyService;
     private final FuelFullConsistencyService fuelFullConsistencyService;
@@ -52,17 +61,20 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
     @Transactional
     public RefuelingRecordResponse registrar(RefuelingRecordRequest request, MultipartFile factura, Long responsableId) {
         validar(request);
+        LocalDateTime fecha = request.fecha() != null ? request.fecha() : LocalDateTime.now();
+        lecturaTanqueoValidator.validar(null, request.vehicleId(), request.machineId(), request.fuelTypeId(),
+                request.horometroKm(), fecha, request.confirmarLectura());
         boolean tieneVehiculo = request.vehicleId() != null;
         boolean esBomba = request.lugar().equals(LUGAR_BOMBA);
 
         BigDecimal totalCalculado = null;
         Boolean discrepanciaValor = false;
 
-        if (esBomba && request.precioUnitario() != null && request.totalIngresado() != null) {
+        if (esBomba) {
             // Precio unitario y total pagado son opcionales (a los operarios no les
             // interesa tanto el costo por tanqueo individual — llega un informe
-            // mensual aparte; el foco real está en Rendimiento). Si no vienen, el
-            // tanqueo se registra igual, solo sin totalCalculado/discrepancia.
+            // mensual aparte; el foco real está en Rendimiento). Sin ninguno
+            // de los dos, el tanqueo se registra igual, solo sin totalCalculado/discrepancia.
             TotalYDiscrepancia calculo = calcularTotalYDiscrepancia(
                     request.cantidadGalones(), request.precioUnitario(), request.descuento(), request.totalIngresado());
             totalCalculado = calculo.totalCalculado();
@@ -91,7 +103,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 // Fecha real del tanqueo, opcional: si no viene, se usa el momento del
                 // registro (comportamiento anterior). Permite registrar tanqueos tarde
                 // sin perder el histórico real (ver actualizar()).
-                .fechaRegistro(Timestamp.valueOf(request.fecha() != null ? request.fecha() : LocalDateTime.now()))
+                .fechaRegistro(Timestamp.valueOf(fecha))
                 .status(true)
                 .build();
         entity = refuelingRecordsRepository.save(entity);
@@ -122,12 +134,17 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tanqueo no encontrado."));
 
         validar(request);
+        if (cambiaLaLectura(entity, request)) {
+            lecturaTanqueoValidator.validar(id, request.vehicleId(), request.machineId(), request.fuelTypeId(),
+                    request.horometroKm(), request.fecha() != null ? request.fecha() : entity.getFechaRegistro().toLocalDateTime(),
+                    request.confirmarLectura());
+        }
 
         boolean esBomba = LUGAR_BOMBA.equals(request.lugar());
 
         BigDecimal totalCalculado = null;
         Boolean discrepanciaValor = false;
-        if (esBomba && request.precioUnitario() != null && request.totalIngresado() != null) {
+        if (esBomba) {
             // Precio unitario y total pagado son opcionales (ver nota en registrar()).
             TotalYDiscrepancia calculo = calcularTotalYDiscrepancia(
                     request.cantidadGalones(), request.precioUnitario(), request.descuento(), request.totalIngresado());
@@ -135,6 +152,9 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             discrepanciaValor = calculo.discrepanciaValor();
         }
 
+        Integer vehiculoAnterior = entity.getVehicleId();
+        Long maquinaAnterior = entity.getMachineId();
+        BigDecimal lecturaAnterior = entity.getHorometroKm();
         entity.setVehicleId(request.vehicleId());
         entity.setMachineId(request.machineId());
         entity.setLugar(request.lugar());
@@ -166,6 +186,7 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             }
         }
 
+        devolverLectura(vehiculoAnterior, maquinaAnterior, lecturaAnterior);
         actualizarLecturaActual(entity.getVehicleId(), entity.getMachineId(), entity.getHorometroKm());
 
         auditar("Se editó el tanqueo id=" + id);
@@ -180,8 +201,20 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
 
         entity.setStatus(false);
         refuelingRecordsRepository.save(entity);
+        devolverLectura(entity.getVehicleId(), entity.getMachineId(), entity.getHorometroKm());
 
         auditar("Se eliminó el tanqueo id=" + id);
+    }
+
+    /**
+     * Corregir solo el precio o la factura de un tanqueo viejo no obliga a arreglar su lectura. La fecha se
+     * compara por minuto: el formulario no maneja segundos.
+     */
+    private static boolean cambiaLaLectura(RefuelingRecordsEntity e, RefuelingRecordRequest r) {
+        return e.getHorometroKm() == null || e.getHorometroKm().compareTo(r.horometroKm()) != 0
+                || !Objects.equals(e.getVehicleId(), r.vehicleId()) || !Objects.equals(e.getMachineId(), r.machineId())
+                || (r.fecha() != null && (e.getFechaRegistro() == null || !r.fecha().truncatedTo(ChronoUnit.MINUTES)
+                        .equals(e.getFechaRegistro().toLocalDateTime().truncatedTo(ChronoUnit.MINUTES))));
     }
 
     private void validar(RefuelingRecordRequest request) {
@@ -199,24 +232,35 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "areaCosto, fuelTypeId, cantidadGalones y horometroKm son obligatorios.");
         }
+        if (request.cantidadGalones().signum() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La cantidad debe ser mayor a 0.");
+        }
+        if (request.horometroKm().signum() < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El horómetro o kilometraje no puede ser negativo.");
+        }
     }
 
     private record TotalYDiscrepancia(BigDecimal totalCalculado, boolean discrepanciaValor) {}
 
     private TotalYDiscrepancia calcularTotalYDiscrepancia(BigDecimal cantidad, BigDecimal precioUnitario,
                                                             BigDecimal descuento, BigDecimal totalIngresado) {
+        // Con el precio basta para saber cuánto costó; con solo el total pagado, ese es el costo.
+        // Antes hacían falta los dos y el tanqueo no sumaba en el gasto.
+        if (precioUnitario == null) {
+            return new TotalYDiscrepancia(totalIngresado, false);
+        }
         BigDecimal desc = descuento != null ? descuento : BigDecimal.ZERO;
         BigDecimal totalCalculado = cantidad.multiply(precioUnitario).subtract(desc);
-        boolean discrepancia = totalCalculado.subtract(totalIngresado).abs()
+        boolean discrepancia = totalIngresado != null && totalCalculado.subtract(totalIngresado).abs()
                 .compareTo(totalCalculado.multiply(tolerancia)) > 0;
         return new TotalYDiscrepancia(totalCalculado, discrepancia);
     }
 
-    // Mismo patrón que VehicleOilChangeService: el horómetro/km del tanqueo pasa a
-    // ser la lectura "actual" del vehículo/máquina (la que usa Inventario, alertas,
-    // etc.) solo si es mayor a la que ya tenía — nunca la hace retroceder.
+    // El horómetro/km del tanqueo pasa a ser la lectura "actual" del activo (Inventario,
+    // Consolidado y alertas de aceite) solo si es mayor a la que ya tenía. En una máquina
+    // la lectura sale de sus registros (LecturaHorometroMaquina).
     private void actualizarLecturaActual(Integer vehicleId, Long machineId, BigDecimal horometroKm) {
-        int nuevaLectura = horometroKm.setScale(0, RoundingMode.HALF_UP).intValue();
+        int nuevaLectura = redondear(horometroKm);
         if (vehicleId != null) {
             vehicleRepository.findById(vehicleId).ifPresent(vehicle -> {
                 int actual = vehicle.getKilometrajeActual() != null ? vehicle.getKilometrajeActual() : 0;
@@ -227,14 +271,23 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
                 }
             });
         } else {
-            machineRepository.findById(machineId).ifPresent(machine -> {
-                int actual = machine.getHorometroActual() != null ? machine.getHorometroActual() : 0;
-                if (nuevaLectura > actual) {
-                    machine.setHorometroActual(nuevaLectura);
-                    machineRepository.save(machine);
-                }
-            });
+            lecturaHorometroMaquina.refrescar(machineId);
         }
+        recalculoAlertas.solicitar();
+    }
+
+    /** Tanqueo corregido, eliminado o pasado a otro activo: el anterior no se queda con esa lectura. */
+    private void devolverLectura(Integer vehicleId, Long machineId, BigDecimal lectura) {
+        if (vehicleId != null) {
+            lecturaKilometrajeVehiculo.devolverSiLaFijo(vehicleId, redondear(lectura));
+        } else {
+            lecturaHorometroMaquina.refrescar(machineId);
+        }
+        recalculoAlertas.solicitar();
+    }
+
+    private static int redondear(BigDecimal lectura) {
+        return lectura == null ? 0 : lectura.setScale(0, RoundingMode.HALF_UP).intValue();
     }
 
     private void auditar(String mensajeBase) {
@@ -260,20 +313,20 @@ public class RefuelingRecordService implements RegisterRefuelingRecordUseCase {
         boolean cantidadFueraDeRango = assetFuelCapacityService.cantidadFueraDeRangoTipico(
                 entity.getVehicleId(), entity.getMachineId(), entity.getCantidadGalones());
         boolean precioFueraDeRango = fuelPriceAnomalyService.precioFueraDeRango(
-                entity.getFuelTypeId(), entity.getPrecioUnitario(), entity.getId());
+                entity.getFuelTypeId(), entity.getPrecioUnitario(), entity.getId(), entity.getFechaRegistro());
         BigDecimal cantidadReintegrada = sumaReintegros(entity.getId());
         BigDecimal capacidadConfiguradaGal = assetFuelCapacityService.capacidadConfigurada(
                 entity.getVehicleId(), entity.getMachineId());
         BigDecimal cantidadMaximaTipica = assetFuelCapacityService.maximoTipico(
                 entity.getVehicleId(), entity.getMachineId());
         BigDecimal precioPromedioReciente = fuelPriceAnomalyService.promedioReciente(
-                entity.getFuelTypeId(), entity.getId());
+                entity.getFuelTypeId(), entity.getId(), entity.getFechaRegistro());
         boolean fullInconsistente = fuelFullConsistencyService.fullInconsistente(
                 entity.getVehicleId(), entity.getMachineId(), entity.getEsFull(), entity.getCantidadGalones(),
-                entity.getHorometroKm(), entity.getFechaRegistro(), capacidadConfiguradaGal);
+                entity.getHorometroKm(), entity.getFechaRegistro(), capacidadConfiguradaGal, entity.getFuelTypeId());
         BigDecimal cantidadEsperadaLlenoGal = fuelFullConsistencyService.cantidadEsperadaParaLleno(
                 entity.getVehicleId(), entity.getMachineId(), entity.getEsFull(), entity.getHorometroKm(),
-                entity.getFechaRegistro(), capacidadConfiguradaGal);
+                entity.getFechaRegistro(), capacidadConfiguradaGal, entity.getFuelTypeId());
         // Resolver nombre del activo (vehículo/máquina/moto) para auditoría
         String assetName = entity.getVehicleId() != null ?
                 vehicleRepository.findById(entity.getVehicleId())

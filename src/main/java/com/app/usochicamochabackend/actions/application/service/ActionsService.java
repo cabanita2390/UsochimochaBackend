@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.actions.application.service;
 
+import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.actions.application.port.GetAllActionsByUserIdUseCase;
 import com.app.usochicamochabackend.actions.application.port.GetAllActionsUseCase;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
@@ -61,6 +62,10 @@ public class ActionsService implements SaveActionUseCase, GetAllActionsByUserIdU
     @Override
     public Page<ActionEntity> getAllActionsByUserId(Long userId, Pageable pageable) {
         UserEntity user = userRepositoryJpa.getUserEntityById(userId);
+        if (user == null) {
+            // Antes: NullPointerException → 500
+            throw new ResourceNotFoundException("No existe el usuario " + userId);
+        }
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         save("El usuario " + userPrincipal.username() + " ha observado todas las acciones realizadas por el usuario " + user.getUsername());

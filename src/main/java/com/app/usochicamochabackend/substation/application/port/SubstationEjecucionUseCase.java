@@ -25,7 +25,16 @@ public interface SubstationEjecucionUseCase {
     /** Corrige una ejecución ya registrada; exige motivo y deja rastro en el historial. */
     EjecucionResponse editarEjecucion(Long id, EjecucionEditRequest request, UserPrincipal usuario);
 
+    /**
+     * Un operario solo corrige o completa (fotos) sus propias visitas (revisión 2026-12-22): 403 si la visita es de
+     * otro. 404 si no existe. El supervisor y el administrador no pasan por aquí.
+     */
+    void exigirQueSeaSuya(Long ejecucionId, UserPrincipal usuario);
+
     EvidenciaResponse agregarEvidencia(Long ejecucionId, MultipartFile file) throws IOException;
+
+    /** La evidencia ya guardada con este mismo archivo (mismo hash) para la ejecución, si existe. */
+    java.util.Optional<EvidenciaResponse> buscarEvidencia(Long ejecucionId, MultipartFile file) throws IOException;
 
     EjecucionResponse obtenerEjecucion(Long id);
 
@@ -51,8 +60,29 @@ public interface SubstationEjecucionUseCase {
      */
     List<ObservacionesFrecuentesResponse> observacionesFrecuentes(String disciplina, Integer limite);
 
+    /** «¿Otro componente crítico?» más escritos en la disciplina, de más a menos frecuente (V61). */
+    List<String> criticosFrecuentes(String disciplina, Integer limite);
+
+    default Page<EjecucionResponse> listarEjecuciones(
+            Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
+            List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
+            List<String> seguimiento, String disciplina, Pageable pageable) {
+        return listarEjecuciones(estacionId, fechaInicio, fechaFin, esProgramada, resultado, actividadId,
+                tipoMantenimiento, tipoActividad, seguimiento, disciplina, null, pageable);
+    }
+
+    /** conOrden: true = solo visitas de órdenes de trabajo, false = sin ellas, null = todas. */
+    default Page<EjecucionResponse> listarEjecuciones(
+            Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
+            List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
+            List<String> seguimiento, String disciplina, Boolean conOrden, Pageable pageable) {
+        return listarEjecuciones(estacionId, fechaInicio, fechaFin, esProgramada, resultado, actividadId,
+                tipoMantenimiento, tipoActividad, seguimiento, disciplina, conOrden, null, pageable);
+    }
+
+    /** elementoId: solo las visitas que marcaron ese elemento (Eléctrico); null = todas. */
     Page<EjecucionResponse> listarEjecuciones(
             Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
             List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
-            List<String> seguimiento, String disciplina, Pageable pageable);
+            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, Pageable pageable);
 }

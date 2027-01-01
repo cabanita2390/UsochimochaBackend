@@ -1,7 +1,9 @@
 package com.app.usochicamochabackend.mapper;
 
+import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
 import com.app.usochicamochabackend.performance.application.dto.ResultDTO;
 import com.app.usochicamochabackend.performance.infrastructure.entity.ResultEntity;
+import com.app.usochicamochabackend.vehicleinspection.infrastructure.entity.InspPreOperativaEntity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -55,6 +57,17 @@ class ResultMapperTest {
 
         ResultDTO dto = ResultMapper.toResponseResult(entity);
         assertNull(dto.timeSpent());
+    }
+
+    @Test
+    @DisplayName("toResponseResult: en vehículos y motos la medida es el kilometraje de la inspección")
+    void toResponseResult_KilometrajeDelVehiculo() {
+        InspPreOperativaEntity inspeccion = new InspPreOperativaEntity();
+        inspeccion.setKilometrajeReportado(45200);
+        ResultEntity entity = new ResultEntity();
+        entity.setOrder(OrderEntity.builder().id(1L).vehicleInspection(inspeccion).build());
+
+        assertEquals(45200.0, ResultMapper.toResponseResult(entity).hourMeter());
     }
 
     @Test

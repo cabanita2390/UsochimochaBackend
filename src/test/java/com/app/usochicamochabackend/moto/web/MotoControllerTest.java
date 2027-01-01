@@ -2,7 +2,6 @@ package com.app.usochicamochabackend.moto.web;
 
 import com.app.usochicamochabackend.auth.utils.JwtUtils;
 import com.app.usochicamochabackend.moto.application.dto.*;
-import com.app.usochicamochabackend.update.application.service.ExcelGenerationService;
 import com.app.usochicamochabackend.update.application.service.VehicleOilChangeService;
 import com.app.usochicamochabackend.moto.application.port.MotoMonitoringUseCase;
 import com.app.usochicamochabackend.moto.application.service.MotoService;
@@ -45,9 +44,6 @@ class MotoControllerTest {
 
     @MockBean
     private JwtUtils jwtUtils;
-
-    @MockBean
-    private ExcelGenerationService excelGenerationService;
 
     @MockBean
     private VehicleOilChangeService vehicleOilChangeService;
@@ -103,7 +99,7 @@ class MotoControllerTest {
                 1, 5000, "BUENO", "Todo ok",
                 "Vigente", "Vigente", "N/A",
                 "Bueno", "Bueno", "Bueno",
-                1);
+                1, null);
 
         when(motoService.saveInspeccion(any())).thenReturn(100L);
 

@@ -55,11 +55,12 @@ class ResultControllerTest {
     }
 
     @Test
-    @DisplayName("POST /api/v1/result/execute: orden ya ejecutada → 500")
+    @DisplayName("POST /api/v1/result/execute: orden ya ejecutada → 409")
     @WithMockUser(roles = "ADMIN")
-    void executeOrder_OrdenYaEjecutada_Devuelve500() throws Exception {
+    void executeOrder_OrdenYaEjecutada_Devuelve409() throws Exception {
         when(executeAnOrderUseCase.execute(any(ExecuteAnOrderRequest.class)))
-                .thenThrow(new RuntimeException("Order has already been executed"));
+                .thenThrow(new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT, "La orden ya fue ejecutada"));
 
         ExecuteAnOrderRequest request = new ExecuteAnOrderRequest(1L, 1, 0, "desc", null, null);
 
@@ -67,6 +68,6 @@ class ResultControllerTest {
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isInternalServerError());
+                .andExpect(status().isConflict());
     }
 }

@@ -1,45 +1,55 @@
 package com.app.usochicamochabackend.config;
 
+import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
+import com.app.usochicamochabackend.auth.security.SecurityConfig;
+import com.app.usochicamochabackend.auth.security.StompSeguridadInterceptor;
+import com.app.usochicamochabackend.auth.utils.JwtUtils;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.messaging.simp.config.ChannelRegistration;
-import org.springframework.web.socket.config.annotation.*;
+import org.springframework.messaging.simp.config.MessageBrokerRegistry;
+import org.springframework.web.socket.config.annotation.EnableWebSocket;
+import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
+import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
+import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
 
 @Configuration
 @EnableWebSocketMessageBroker
 @EnableWebSocket
+@RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+
+    private final JwtUtils jwtUtils;
+    private final UserRepositoryJpa userRepository;
+
+    /** Los mismos orígenes que el CORS de la API (ver SecurityConfig). */
+    @org.springframework.beans.factory.annotation.Value(SecurityConfig.PROPIEDAD_ORIGENES)
+    private java.util.List<String> origenesWeb;
 
     @Override
     public void configureMessageBroker(MessageBrokerRegistry config) {
-        // Enable a simple memory-based message broker to send messages to clients
-        // on destinations prefixed with "/topic"
+        // Broker simple en memoria para los destinos /topic (solo el servidor publica: ver
+        // StompSeguridadInterceptor).
         config.enableSimpleBroker("/topic");
-        
-        // Designate the "/app" prefix for messages that are bound for methods
-        // annotated with @MessageMapping
+        // Mensajes del cliente a los @MessageMapping.
         config.setApplicationDestinationPrefixes("/app");
-        
-        // Point to a user-specific destination prefix
         config.setUserDestinationPrefix("/user");
     }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        // Register the "/ws" endpoint, enabling SockJS fallback options
-        // This allows clients to use WebSocket or fallback options
+        // Mismos orígenes que el CORS de la API (antes "*"). La autenticación va en el CONNECT.
+        String[] origenes = origenesWeb.toArray(String[]::new);
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns("*")
+                .setAllowedOriginPatterns(origenes)
                 .withSockJS();
-        
-        // Register the "/ws-direct" endpoint for direct WebSocket connections
         registry.addEndpoint("/ws-direct")
-                .setAllowedOriginPatterns("*");
+                .setAllowedOriginPatterns(origenes);
     }
 
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        // Configure message channel settings
+        registration.interceptors(new StompSeguridadInterceptor(jwtUtils, userRepository));
         registration.taskExecutor().corePoolSize(4).maxPoolSize(8);
     }
 

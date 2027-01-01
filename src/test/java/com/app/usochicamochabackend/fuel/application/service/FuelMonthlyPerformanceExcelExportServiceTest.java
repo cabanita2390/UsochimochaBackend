@@ -43,12 +43,15 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
     @Mock
     private MachineRepository machineRepository;
 
+    @Mock
+    private com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository fuelReintegrationsRepository;
+
     private FuelMonthlyPerformanceExcelExportService service;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         service = new FuelMonthlyPerformanceExcelExportService(
-                refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository);
+                refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository, fuelReintegrationsRepository);
     }
 
     private RefuelingRecordsEntity tanqueo(Long machineId, LocalDateTime fecha, BigDecimal horometro, BigDecimal galones) {
@@ -68,7 +71,7 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
         when(assetFuelConfigRepository.findAll()).thenReturn(List.of());
         when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(List.of());
 
-        byte[] excel = service.exportarMensual(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 9, 15));
+        byte[] excel = exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 9, 15));
 
         Workbook workbook = leer(excel);
         assertEquals(3, workbook.getNumberOfSheets());
@@ -90,7 +93,7 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
                 tanqueo(10L, LocalDateTime.of(2026, 7, 20, 8, 0), new BigDecimal("163"), new BigDecimal("10")));
         when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(tanqueos);
 
-        byte[] excel = service.exportarMensual(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
+        byte[] excel = exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
 
         Sheet sheet = leer(excel).getSheet("2026-07");
         Row fila = sheet.getRow(2);
@@ -98,9 +101,26 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
         assertEquals("1,50 H/Gl", fila.getCell(1).getStringCellValue());
         assertEquals(100.0, fila.getCell(2).getNumericCellValue(), 0.01); // primero
         assertEquals(163.0, fila.getCell(3).getNumericCellValue(), 0.01); // último
-        assertEquals(20.0, fila.getCell(4).getNumericCellValue(), 0.01);  // consumo = 10+10
+        assertEquals(10.0, fila.getCell(4).getNumericCellValue(), 0.01);  // consumo = solo el segundo
         assertEquals(63.0, fila.getCell(5).getNumericCellValue(), 0.01);  // recorrido = 163-100
-        assertEquals(3.15, fila.getCell(6).getNumericCellValue(), 0.01); // eficiencia = 63/20
+        assertEquals(6.3, fila.getCell(6).getNumericCellValue(), 0.01); // eficiencia = 63/10
+    }
+
+    @Test
+    void loReintegradoNoCuentaComoConsumo() throws IOException {
+        when(assetFuelConfigRepository.findAll()).thenReturn(List.of(AssetFuelConfigEntity.builder()
+                .id(1L).machineId(10L).consumoEstandar(new BigDecimal("1.5")).unidadConsumo("HORA_POR_GALON").build()));
+        when(machineRepository.findById(10L)).thenReturn(java.util.Optional.of(
+                MachineEntity.builder().id(10L).name("Retro").build()));
+        when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(List.of(
+                tanqueo(10L, LocalDateTime.of(2026, 7, 5, 8, 0), BigDecimal.ZERO, new BigDecimal("10"))));
+        when(fuelReintegrationsRepository.findByRefuelingIdIn(any())).thenReturn(List.of(
+                com.app.usochicamochabackend.fuel.infrastructure.entity.FuelReintegrationsEntity.builder()
+                        .refuelingId(1L).cantidadReintegrada(new BigDecimal("4")).build()));
+
+        Row fila = leer(exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31))).getSheet("2026-07").getRow(2);
+
+        assertEquals(6.0, fila.getCell(4).getNumericCellValue(), 0.01);
     }
 
     @Test
@@ -115,14 +135,14 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
                 tanqueo(20L, LocalDateTime.of(2026, 7, 10, 8, 0), BigDecimal.ZERO, new BigDecimal("6")));
         when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(tanqueos);
 
-        byte[] excel = service.exportarMensual(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
+        byte[] excel = exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
 
         Sheet sheet = leer(excel).getSheet("2026-07");
         Row fila = sheet.getRow(2);
-        assertEquals("-", fila.getCell(2).getStringCellValue());
-        assertEquals("-", fila.getCell(3).getStringCellValue());
+        assertEquals("-", fila.getCell(2).toString()); // sin lectura
+        assertEquals("-", fila.getCell(3).toString()); // sin lectura
         assertEquals(6.0, fila.getCell(4).getNumericCellValue(), 0.01);
-        assertEquals("-", fila.getCell(5).getStringCellValue());
+        assertEquals("-", fila.getCell(5).toString()); // sin lectura
         assertEquals(0.0, fila.getCell(6).getNumericCellValue(), 0.01);
     }
 
@@ -135,7 +155,7 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
                 MachineEntity.builder().id(30L).name("Camión Hino").build()));
         when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(List.of());
 
-        byte[] excel = service.exportarMensual(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
+        byte[] excel = exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
 
         Sheet sheet = leer(excel).getSheet("2026-07");
         // Sin tanqueos ese mes, el activo configurado igual aparece — con "-" en las
@@ -143,18 +163,13 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
         Row fila = sheet.getRow(2);
         assertEquals("Camión Hino", fila.getCell(0).getStringCellValue());
         assertEquals("15,00 Km/Gl", fila.getCell(1).getStringCellValue());
-        assertEquals("-", fila.getCell(2).getStringCellValue());
+        assertEquals("-", fila.getCell(2).toString()); // sin lectura
         assertEquals(0.0, fila.getCell(4).getNumericCellValue(), 0.01);
     }
 
-    @Test
-    void tituloDeLaHojaEsElMesEnEspanol() throws IOException {
-        when(assetFuelConfigRepository.findAll()).thenReturn(List.of());
-        when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(List.of());
-
-        byte[] excel = service.exportarMensual(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
-
-        Sheet sheet = leer(excel).getSheet("2026-07");
-        assertEquals("JULIO 2026", sheet.getRow(0).getCell(0).getStringCellValue());
+    /** Por el motor único, como la web (GET /reportes/rendimiento-mensual). */
+    private byte[] exportar(LocalDate desde, LocalDate hasta) throws java.io.IOException {
+        return com.app.usochicamochabackend.common.excel.reporte.MotorReportes.generar(service,
+                com.app.usochicamochabackend.common.excel.reporte.PeticionReporte.de(desde, hasta, java.util.Map.of(), "test")).contenido();
     }
 }

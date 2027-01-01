@@ -5,6 +5,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -99,12 +101,32 @@ public class NotificationService {
     }
 
     /**
-     * Broadcast a data-update event (e.g. "vehicle-inspections-updated", "moto-inspections-updated")
+     * Broadcast a data-update event (e.g. "vehicle-inspections-updated", "moto-inspections-updated",
+     * "inspections-updated", "orders-updated"). Sale después del commit: la web vuelve a pedir los datos con
+     * el aviso y antes del commit no vería el registro nuevo. Un fallo del broker no tumba lo ya guardado.
      */
     public void notifyDataUpdate(String message) {
-        if (message != null) {
+        if (message == null) {
+            return;
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            enviarDataUpdate(message);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                enviarDataUpdate(message);
+            }
+        });
+    }
+
+    private void enviarDataUpdate(String message) {
+        try {
             webSocketHandler.broadcastDataUpdate(message);
             recordNotificationStats("data-update");
+        } catch (RuntimeException e) {
+            log.warn("No se pudo avisar por WebSocket el cambio {}", message, e);
         }
     }
 

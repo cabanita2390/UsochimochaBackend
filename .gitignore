@@ -55,3 +55,4 @@ backend.log
 
 /docs
 /graphify-out/**
+!scripts/inventario-electrico-equipos.sql

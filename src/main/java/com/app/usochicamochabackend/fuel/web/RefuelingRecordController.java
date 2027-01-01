@@ -11,7 +11,6 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +34,6 @@ public class RefuelingRecordController {
     private final RegisterRefuelingRecordUseCase registerRefuelingRecordUseCase;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('OPERARIO', 'SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<RefuelingRecordResponse> registrar(
             @RequestPart(value = "vehicleId", required = false) String vehicleId,
             @RequestPart(value = "machineId", required = false) String machineId,
@@ -50,9 +48,10 @@ public class RefuelingRecordController {
             @RequestPart(value = "totalIngresado", required = false) String totalIngresado,
             @RequestPart(value = "origen", required = false) String origen,
             @RequestPart(value = "fecha", required = false) String fecha,
+            @RequestPart(value = "confirmarLectura", required = false) String confirmarLectura,
             @RequestPart(value = "factura", required = false) MultipartFile factura) {
         RefuelingRecordRequest request = parseRequest(vehicleId, machineId, lugar, areaCosto, fuelTypeId,
-                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha);
+                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha, confirmarLectura);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         RefuelingRecordResponse response = registerRefuelingRecordUseCase.registrar(request, factura, userPrincipal.id());
@@ -60,7 +59,6 @@ public class RefuelingRecordController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('OPERARIO', 'SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<Page<RefuelingRecordResponse>> listar(
             @PageableDefault(size = 20) Pageable pageable,
             @RequestParam(required = false) Boolean activo) {
@@ -68,7 +66,6 @@ public class RefuelingRecordController {
     }
 
     @PutMapping(value = "/{id}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<RefuelingRecordResponse> actualizar(
             @PathVariable Long id,
             @RequestPart(value = "vehicleId", required = false) String vehicleId,
@@ -84,16 +81,16 @@ public class RefuelingRecordController {
             @RequestPart(value = "totalIngresado", required = false) String totalIngresado,
             @RequestPart(value = "origen", required = false) String origen,
             @RequestPart(value = "fecha", required = false) String fecha,
+            @RequestPart(value = "confirmarLectura", required = false) String confirmarLectura,
             @RequestPart(value = "factura", required = false) MultipartFile factura) {
         RefuelingRecordRequest request = parseRequest(vehicleId, machineId, lugar, areaCosto, fuelTypeId,
-                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha);
+                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha, confirmarLectura);
         return ResponseEntity.ok(registerRefuelingRecordUseCase.actualizar(id, request, factura));
     }
 
     @DeleteMapping("/{id}")
     // SUPERVISOR_OPERATIVO también elimina: maneja mucha información de combustibles y
     // necesita corregir sus propios errores (CRUD completo en combustibles). Es soft-delete.
-    @PreAuthorize("hasAnyRole('SUPERVISOR_OPERATIVO', 'ADMIN')")
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         registerRefuelingRecordUseCase.eliminar(id);
         return ResponseEntity.noContent().build();
@@ -101,7 +98,7 @@ public class RefuelingRecordController {
 
     private RefuelingRecordRequest parseRequest(String vehicleId, String machineId, String lugar, String areaCosto,
             String fuelTypeId, String cantidadGalones, String horometroKm, String esFull, String precioUnitario,
-            String descuento, String totalIngresado, String origen, String fecha) {
+            String descuento, String totalIngresado, String origen, String fecha, String confirmarLectura) {
         return new RefuelingRecordRequest(
                 vehicleId != null && !vehicleId.isBlank() ? Integer.valueOf(vehicleId) : null,
                 machineId != null && !machineId.isBlank() ? Long.valueOf(machineId) : null,
@@ -115,6 +112,7 @@ public class RefuelingRecordController {
                 descuento != null && !descuento.isBlank() ? new BigDecimal(descuento) : null,
                 totalIngresado != null && !totalIngresado.isBlank() ? new BigDecimal(totalIngresado) : null,
                 origen,
-                fecha != null && !fecha.isBlank() ? LocalDateTime.parse(fecha) : null);
+                fecha != null && !fecha.isBlank() ? LocalDateTime.parse(fecha) : null,
+                Boolean.parseBoolean(confirmarLectura));
     }
 }

@@ -15,7 +15,7 @@ public record EjecucionEdicionResponse(
 ) {
     public static EjecucionEdicionResponse fromEntity(EjecucionEdicionEntity entity) {
         return new EjecucionEdicionResponse(
-                entity.getUsuario().getUsername(),
+                Nombres.de(entity.getUsuario()),
                 entity.getMotivo(),
                 entity.getEditadoEn(),
                 CambioCampo.desdeJson(entity.getCambios()));

@@ -52,6 +52,9 @@ class VehicleOilChangeServiceTest {
     @Mock
     private SaveActionUseCase saveActionUseCase;
 
+    @Mock
+    private LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
+
     private VehicleOilChangeService vehicleOilChangeService;
 
     @BeforeEach
@@ -59,7 +62,7 @@ class VehicleOilChangeServiceTest {
         OilChangeValidationService validationService = new OilChangeValidationService();
         vehicleOilChangeService = new VehicleOilChangeService(
                 vehicleOilChangeRepository, vehicleRepository, brandRepository, validationService,
-                preventiveAlertCalculationService, saveActionUseCase);
+                preventiveAlertCalculationService, saveActionUseCase, lecturaKilometrajeVehiculo);
 
         UserPrincipal principal = new UserPrincipal(1L, "tecnico");
         Authentication auth = new UsernamePasswordAuthenticationToken(
@@ -121,7 +124,7 @@ class VehicleOilChangeServiceTest {
     }
 
     @Test
-    void actualizar_ConKmMenorAlActual_NoRetrocedeElKilometrajeDelVehiculo() {
+    void actualizar_ConKmMenorAlActual_DevuelveElKilometrajeSiEsteRegistroLoFijo() {
         VehicleOilChangeEntity entity = existente(); // vehículo ya en 10000
         when(vehicleOilChangeRepository.findByIdAndStatus(1L, true)).thenReturn(Optional.of(entity));
         when(brandRepository.findById(2L)).thenReturn(Optional.of(BrandEntity.builder().id(2L).name("Mobil").build()));
@@ -131,7 +134,7 @@ class VehicleOilChangeServiceTest {
 
         vehicleOilChangeService.actualizar(1L, request);
 
-        assertEquals(10000, entity.getVehicle().getKilometrajeActual());
+        verify(lecturaKilometrajeVehiculo).devolverSiLaFijo(5, 10000);
         assertEquals(8000, entity.getKmAtChange());
         verify(vehicleRepository, never()).save(any());
     }
@@ -146,13 +149,14 @@ class VehicleOilChangeServiceTest {
     }
 
     @Test
-    void eliminar_MarcaStatusFalseYNoTocaElKilometrajeDelVehiculo() {
+    void eliminar_MarcaStatusFalseYDevuelveElKilometrajeSiLoFijo() {
         VehicleOilChangeEntity entity = existente();
         when(vehicleOilChangeRepository.findByIdAndStatus(1L, true)).thenReturn(Optional.of(entity));
 
         vehicleOilChangeService.eliminar(1L);
 
         assertEquals(false, entity.getStatus());
+        verify(lecturaKilometrajeVehiculo).devolverSiLaFijo(5, 10000);
         verify(vehicleOilChangeRepository).save(entity);
         verify(vehicleRepository, never()).save(any());
         verify(preventiveAlertCalculationService).calculateAndEmitAlerts();
@@ -173,5 +177,32 @@ class VehicleOilChangeServiceTest {
         assertEquals("MOTOR", historial.get(0).oilType());
         assertEquals(2L, historial.get(0).brandId());
         assertEquals("Mobil", historial.get(0).brandName());
+    }
+
+    // ---- Reintentos del móvil (uuidCliente, V64; auditoría E2E 2026-12-16) ----
+
+    @Test
+    void registerChange_MismoUuidCliente_NoCreaOtro() {
+        when(vehicleOilChangeRepository.findByUuidCliente("uuid-veh-1")).thenReturn(Optional.of(existente()));
+
+        vehicleOilChangeService.registerChange(new VehicleOilChangeRequest("ABC123", LocalDateTime.now(), "MOTOR", 2L,
+                4.0, 15000, 5000, true, "uuid-veh-1"));
+
+        verify(vehicleOilChangeRepository, never()).save(any());
+        verify(vehicleRepository, never()).save(any());
+    }
+
+    @Test
+    void registerChange_UuidNuevo_SeGuardaConElUuid() {
+        when(vehicleOilChangeRepository.findByUuidCliente("uuid-veh-2")).thenReturn(Optional.empty());
+        when(vehicleRepository.findByPlaca("ABC123")).thenReturn(Optional.of(vehiculo(10000)));
+        when(brandRepository.findById(2L)).thenReturn(Optional.of(new com.app.usochicamochabackend.update.infrastructure.entity.BrandEntity()));
+
+        vehicleOilChangeService.registerChange(new VehicleOilChangeRequest("ABC123", LocalDateTime.now(), "MOTOR", 2L,
+                4.0, 15000, 5000, true, "uuid-veh-2"));
+
+        org.mockito.ArgumentCaptor<VehicleOilChangeEntity> guardado = org.mockito.ArgumentCaptor.forClass(VehicleOilChangeEntity.class);
+        verify(vehicleOilChangeRepository).save(guardado.capture());
+        assertEquals("uuid-veh-2", guardado.getValue().getUuidCliente());
     }
 }

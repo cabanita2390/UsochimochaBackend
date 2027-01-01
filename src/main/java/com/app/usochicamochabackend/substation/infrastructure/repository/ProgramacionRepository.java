@@ -40,17 +40,19 @@ public interface ProgramacionRepository extends JpaRepository<ProgramacionEntity
     /**
      * Citas vigentes del año para la grilla del Cronograma (BORRADOR y PUBLICADA de estaciones
      * activas), con su disciplina y su primera ejecución. Columnas: id, mes, estacionId,
-     * actividadId, disciplina, estado, pendienteRetiro, fechaPrimeraEjecucion, nEjecuciones.
+     * actividadId, disciplina, estado, pendienteRetiro, fechaPrimeraEjecucion, nEjecuciones,
+     * semana, semanaNueva, cambioSemana.
      */
     @Query("""
-        SELECT p.id, p.mes, est.id, a.id, d.codigo, p.estado, p.pendienteRetiro, MIN(e.fecha), COUNT(e.id)
+        SELECT p.id, p.mes, est.id, a.id, d.codigo, p.estado, p.pendienteRetiro, MIN(e.fecha), COUNT(e.id),
+               p.semana, p.semanaNueva, p.cambioSemana
         FROM ProgramacionEntity p
         JOIN p.estacion est
         JOIN p.actividad a
         JOIN a.disciplina d
         LEFT JOIN EjecucionEntity e ON e.programacion = p
         WHERE p.anio = :anio AND p.status = true AND p.estado <> 'RETIRADA' AND est.status = true
-        GROUP BY p.id, p.mes, est.id, a.id, d.codigo, p.estado, p.pendienteRetiro
+        GROUP BY p.id, p.mes, est.id, a.id, d.codigo, p.estado, p.pendienteRetiro, p.semana, p.semanaNueva, p.cambioSemana
         ORDER BY est.id, p.mes, p.id
         """)
     List<Object[]> citasDelCronograma(@Param("anio") Integer anio);
@@ -62,19 +64,24 @@ public interface ProgramacionRepository extends JpaRepository<ProgramacionEntity
 
     List<ProgramacionEntity> findByAnioAndStatusTrueAndPendienteRetiroTrue(Integer anio);
 
+    List<ProgramacionEntity> findByAnioAndStatusTrueAndCambioSemanaTrue(Integer anio);
+
+    int countByAnioAndStatusTrueAndCambioSemanaTrue(Integer anio);
+
     boolean existsByAnioAndStatusTrueAndEstado(Integer anio, String estado);
 
     /**
      * Cambios pendientes de publicar del año: altas en BORRADOR de estaciones activas y
      * PUBLICADA pendientes de retiro (de cualquier estación: al desactivar una estación sus
-     * citas futuras quedan para quitar), bloqueados para escritura: si dos publicaciones llegan a la vez, la
+     * citas futuras quedan para quitar) o con cambio de semana, bloqueados para escritura: si dos publicaciones llegan a la vez, la
      * segunda espera y ya no los encuentra.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         SELECT p FROM ProgramacionEntity p
         WHERE p.anio = :anio AND p.status = true
-          AND ((p.estado = 'BORRADOR' AND p.estacion.status = true) OR p.pendienteRetiro = true)
+          AND ((p.estado = 'BORRADOR' AND p.estacion.status = true) OR p.pendienteRetiro = true
+               OR p.cambioSemana = true)
         ORDER BY p.id
         """)
     List<ProgramacionEntity> cambiosPendientesParaPublicar(@Param("anio") Integer anio);
@@ -83,7 +90,8 @@ public interface ProgramacionRepository extends JpaRepository<ProgramacionEntity
     @Query("""
         SELECT p FROM ProgramacionEntity p
         WHERE p.anio = :anio AND p.status = true
-          AND ((p.estado = 'BORRADOR' AND p.estacion.status = true) OR p.pendienteRetiro = true)
+          AND ((p.estado = 'BORRADOR' AND p.estacion.status = true) OR p.pendienteRetiro = true
+               OR p.cambioSemana = true)
         ORDER BY p.id
         """)
     List<ProgramacionEntity> cambiosPendientes(@Param("anio") Integer anio);

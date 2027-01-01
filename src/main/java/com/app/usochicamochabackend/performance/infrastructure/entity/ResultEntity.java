@@ -24,6 +24,7 @@ public class ResultEntity {
 
     private LocalDateTime date;
 
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     private String timeSpent;

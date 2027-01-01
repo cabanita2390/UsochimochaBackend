@@ -5,4 +5,7 @@ import com.app.usochicamochabackend.review.application.dto.InspectionFormRespons
 
 public interface CreateInspectionOnlyDataUseCase {
     InspectionFormResponse createInspectionOnlyData(InspectionFormRequest inspectionFormRequest);
+
+    /** La inspección ya guardada con ese UUID (reintento del móvil que chocó con el índice único). */
+    java.util.Optional<InspectionFormResponse> registradaConUuid(String uuid);
 }

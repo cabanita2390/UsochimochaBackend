@@ -1,5 +1,7 @@
 package com.app.usochicamochabackend.update.application.service;
 
+import com.app.usochicamochabackend.exception.ResourceNotFoundException;
+import com.app.usochicamochabackend.exception.BadRequestException;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.common.text.InputTextNormalizer;
@@ -34,10 +36,10 @@ public class BrandService implements
         String type = InputTextNormalizer.normalizeUpperToken(r.type());
         String name = InputTextNormalizer.normalizeTitleWords(r.name());
         if (type == null || type.isBlank()) {
-            throw new RuntimeException("Brand type is required");
+            throw new BadRequestException("El tipo de la marca es obligatorio");
         }
         if (name == null || name.isBlank()) {
-            throw new RuntimeException("Brand name is required");
+            throw new BadRequestException("El nombre de la marca es obligatorio");
         }
         return new BrandRequest(type, name);
     }
@@ -57,7 +59,7 @@ public class BrandService implements
     public BrandResponse getBrandById(Long id) {
         BrandEntity entity = brandRepository.findById(id)
                 .filter(BrandEntity::isStatus)
-                .orElseThrow(() -> new RuntimeException("Brand not found with id " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("No existe la marca de aceite " + id));
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " ha obtenido una marca de aceite " + entity.getName() + " de tipo " + entity.getType());
@@ -70,7 +72,7 @@ public class BrandService implements
         BrandRequest n = normalizedWrite(updated);
         BrandEntity existing = brandRepository.findById(id)
                 .filter(BrandEntity::isStatus)
-                .orElseThrow(() -> new RuntimeException("Brand not found with id " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("No existe la marca de aceite " + id));
 
         existing.setName(n.name());
         existing.setType(n.type());
@@ -85,10 +87,10 @@ public class BrandService implements
     @Override
     public void deleteBrandById(Long id) {
         BrandEntity brand = brandRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Brand not found with id " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("No existe la marca de aceite " + id));
 
         if (!brand.isStatus()) {
-            throw new RuntimeException("Brand already deleted with id " + id);
+            throw new ResourceNotFoundException("No existe la marca de aceite " + id);
         }
 
         brand.setStatus(false); // soft delete
