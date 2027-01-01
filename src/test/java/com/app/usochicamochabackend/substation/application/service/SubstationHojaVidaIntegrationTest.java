@@ -851,7 +851,8 @@ class SubstationHojaVidaIntegrationTest {
         motor3.setTipoEquipo(entityManager.find(com.app.usochicamochabackend.substation.infrastructure.entity.TipoEquipoEntity.class, tipo.id()));
         motor3.setUbicacionManual("Copia magnética (Mantenimiento)");
         equipoRepository.saveAndFlush(motor3);
-        LocalDate fecha = LocalDate.of(calendario.anioActual(), 1, 15);
+        // Hace 8 meses: el terminal (vida de 6) ya está por cambiar y el Motor 3 sale de primero, sea el mes que sea.
+        LocalDate fecha = LocalDate.now().minusMonths(8);
         ejecucionUseCase.registrarEjecucion(visita(fecha, "CONFORME", List.of(motores.getId()),
                 List.of(new ElementoMarcadoRequest(motores.getId(), borneras.getId(), null, motor3.getId())),
                 List.of(new RepuestoVisitaRequest(motor3.getId(), motores.getId(), borneras.getId(), terminal.id(), null, null, BigDecimal.ONE)),
