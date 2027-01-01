@@ -156,7 +156,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                                         r.vidaUtilMeses(), r.vidaUtilHoras()))
                                 .toList(),
                         c.medidas().stream().map(m -> new TipoEquipoRequest.Medida(m.disciplina(), m.nombre(), m.tipo(),
-                                m.unidad(), m.minimo(), m.maximo(), m.entero(), m.opciones(), m.grupo())).toList()))
+                                m.unidad(), m.minimo(), m.maximo(), m.entero(), m.opciones(), m.grupo())).toList(), c.saleEnF18()))
                 .toList();
         TipoEquipoEntity copia = tipoEquipoRepository.save(TipoEquipoEntity.builder().nombre(nombre).rol(original.getRol()).build());
         aplicarListas(copia, new TipoEquipoRequest(nombre, componentes, null, original.getRol(), null));
@@ -286,9 +286,10 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
 
     /**
      * Lo que hace del componente una pieza de la plantilla (V74): casillas, detalle, paso propio, vida útil del cambio
-     * total y medidas. Cada dato null se deja como estaba (clientes anteriores mandan solo la ficha del F18).
+     * total y medidas. Cada dato null se deja como estaba (clientes anteriores mandan solo la ficha del F18). Lo usan
+     * también las piezas de un solo equipo ({@link SubstationPiezasEquipoService}).
      */
-    private void aplicarPlantilla(TipoEquipoComponenteEntity fila, TipoEquipoRequest.Componente c) {
+    public void aplicarPlantilla(TipoEquipoComponenteEntity fila, TipoEquipoRequest.Componente c) {
         if (c.disciplinas() != null) {
             Set<DisciplinaEntity> disciplinas = new HashSet<>();
             for (String codigo : c.disciplinas()) {
@@ -308,6 +309,12 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         if (!fila.getDisciplinas().isEmpty() && fila.getDescripcion().length() > LARGO_ELEMENTO) {
             throw error("«" + fila.getDescripcion().substring(0, 40) + "…»: el nombre de un componente que aparece en "
                     + "las visitas va con hasta " + LARGO_ELEMENTO + " letras");
+        }
+        if (c.saleEnF18() != null) {
+            fila.setSaleEnF18(c.saleEnF18());
+        }
+        if (!Boolean.TRUE.equals(fila.getSaleEnF18()) && fila.getDisciplinas().isEmpty()) {
+            throw error("«" + fila.getDescripcion() + "» no sale en el F18 ni en ninguna disciplina: márcale una de las dos cosas");
         }
         if (c.pideDetalle() != null) {
             fila.setPideDetalle(c.pideDetalle());
@@ -389,9 +396,11 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
     }
 
     /** La lista de repuestos del componente; se crea la primera vez (no es de una disciplina: sirve en todas). */
-    private ListaRepuestosEntity listaDe(TipoEquipoComponenteEntity fila) {
+    public ListaRepuestosEntity listaDe(TipoEquipoComponenteEntity fila) {
         if (fila.getListaRepuestos() == null) {
-            String nombre = fila.getTipoEquipo().getNombre() + " › " + fila.getDescripcion();
+            String duenio = fila.getEquipo() == null ? fila.getTipoEquipo().getNombre()
+                    : fila.getEquipo().getNombre() + " (" + fila.getEquipo().getEstacion().getNombre() + ")";
+            String nombre = duenio + " › " + fila.getDescripcion();
             fila.setListaRepuestos(listaRepuestosRepository.save(ListaRepuestosEntity.builder()
                     .nombre(nombre.length() > LARGO_NOMBRE ? nombre.substring(0, LARGO_NOMBRE) : nombre)
                     .tipoComponente(fila)
@@ -406,7 +415,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return plantillaTipos.sincronizar(tipo);
     }
 
-    private static String recalculadas(int recalculados) {
+    static String recalculadas(int recalculados) {
         return recalculados > 0 ? "; se recalculó el próximo cambio de " + recalculados + " «Cambio total»" : "";
     }
 
@@ -451,7 +460,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
                 t.getRol(), t.getVersion(), plantillaTipos.usadoEn(t));
     }
 
-    private TipoEquipoResponse.Componente componente(TipoEquipoComponenteEntity c) {
+    public TipoEquipoResponse.Componente componente(TipoEquipoComponenteEntity c) {
         List<RepuestoResponse> repuestos = c.getListaRepuestos() == null ? List.of()
                 : repuestoRepository.findByLista_IdOrderByOrdenAscIdAsc(c.getListaRepuestos().getId()).stream()
                         .filter(RepuestoEntity::getStatus).map(RepuestoResponse::fromEntity).toList();
@@ -463,7 +472,8 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return new TipoEquipoResponse.Componente(c.getId(), c.getCodigo(), c.getDescripcion(), c.getCantidad(),
                 c.getDisciplinas().stream().map(DisciplinaEntity::getCodigo).sorted().toList(),
                 c.getPideDetalle(), c.getPasoPropio(), c.getVidaUtilMeses(), c.getVidaUtilHoras(), repuestos, medidas,
-                !repuestos.isEmpty() || c.getVidaUtilMeses() != null || c.getVidaUtilHoras() != null);
+                !repuestos.isEmpty() || c.getVidaUtilMeses() != null || c.getVidaUtilHoras() != null,
+                c.getSaleEnF18());
     }
 
     /** «Cada 5000 horas» o «Cada 6 meses» con la vida útil del repuesto; si no tiene repuesto, la escrita. */
@@ -499,7 +509,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return limpio.length() > LARGO_NOMBRE ? limpio.substring(0, LARGO_NOMBRE) : limpio;
     }
 
-    private static String obligatorio(String texto, String que) {
+    static String obligatorio(String texto, String que) {
         String limpio = texto(texto);
         if (limpio == null) {
             throw error(que + " es obligatoria");
@@ -507,7 +517,7 @@ public class SubstationTiposEquipoService implements SubstationTiposEquipoUseCas
         return limpio;
     }
 
-    private static String texto(String texto) {
+    static String texto(String texto) {
         return texto == null || texto.isBlank() ? null : texto.trim().replaceAll("\\s+", " ");
     }
 

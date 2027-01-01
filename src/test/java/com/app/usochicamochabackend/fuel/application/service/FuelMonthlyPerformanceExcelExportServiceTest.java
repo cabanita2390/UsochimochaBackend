@@ -43,12 +43,15 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
     @Mock
     private MachineRepository machineRepository;
 
+    @Mock
+    private com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository fuelReintegrationsRepository;
+
     private FuelMonthlyPerformanceExcelExportService service;
 
     @BeforeEach
     void setUp() throws Exception {
         service = new FuelMonthlyPerformanceExcelExportService(
-                refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository);
+                refuelingRecordsRepository, assetFuelConfigRepository, vehicleRepository, machineRepository, fuelReintegrationsRepository);
     }
 
     private RefuelingRecordsEntity tanqueo(Long machineId, LocalDateTime fecha, BigDecimal horometro, BigDecimal galones) {
@@ -98,9 +101,26 @@ class FuelMonthlyPerformanceExcelExportServiceTest {
         assertEquals("1,50 H/Gl", fila.getCell(1).getStringCellValue());
         assertEquals(100.0, fila.getCell(2).getNumericCellValue(), 0.01); // primero
         assertEquals(163.0, fila.getCell(3).getNumericCellValue(), 0.01); // último
-        assertEquals(20.0, fila.getCell(4).getNumericCellValue(), 0.01);  // consumo = 10+10
+        assertEquals(10.0, fila.getCell(4).getNumericCellValue(), 0.01);  // consumo = solo el segundo
         assertEquals(63.0, fila.getCell(5).getNumericCellValue(), 0.01);  // recorrido = 163-100
-        assertEquals(3.15, fila.getCell(6).getNumericCellValue(), 0.01); // eficiencia = 63/20
+        assertEquals(6.3, fila.getCell(6).getNumericCellValue(), 0.01); // eficiencia = 63/10
+    }
+
+    @Test
+    void loReintegradoNoCuentaComoConsumo() throws IOException {
+        when(assetFuelConfigRepository.findAll()).thenReturn(List.of(AssetFuelConfigEntity.builder()
+                .id(1L).machineId(10L).consumoEstandar(new BigDecimal("1.5")).unidadConsumo("HORA_POR_GALON").build()));
+        when(machineRepository.findById(10L)).thenReturn(java.util.Optional.of(
+                MachineEntity.builder().id(10L).name("Retro").build()));
+        when(refuelingRecordsRepository.findByFechaRegistroBetweenAndStatusTrue(any(), any())).thenReturn(List.of(
+                tanqueo(10L, LocalDateTime.of(2026, 7, 5, 8, 0), BigDecimal.ZERO, new BigDecimal("10"))));
+        when(fuelReintegrationsRepository.findByRefuelingIdIn(any())).thenReturn(List.of(
+                com.app.usochicamochabackend.fuel.infrastructure.entity.FuelReintegrationsEntity.builder()
+                        .refuelingId(1L).cantidadReintegrada(new BigDecimal("4")).build()));
+
+        Row fila = leer(exportar(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31))).getSheet("2026-07").getRow(2);
+
+        assertEquals(6.0, fila.getCell(4).getNumericCellValue(), 0.01);
     }
 
     @Test

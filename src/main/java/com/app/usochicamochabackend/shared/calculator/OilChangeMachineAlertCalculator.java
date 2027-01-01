@@ -48,7 +48,7 @@ public class OilChangeMachineAlertCalculator {
         Integer horasSinceChange = horasActual - hourStamp;
         Integer nextChangeHours = hourStamp + hourRange;
         Integer horasRemaining = nextChangeHours - horasActual;
-        Double percentageUsed = (double) (horasSinceChange * 100) / hourRange;
+        Double percentageUsed = horasSinceChange * 100.0 / hourRange;
 
         String oilLabel = "MOTOR".equals(oilType) ? "ACEITE MOTOR" : "ACEITE HIDRÁULICO";
         String machinePrefix = "🛢️ ";

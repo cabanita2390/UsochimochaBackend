@@ -8,6 +8,7 @@ import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.substation.application.dto.ResolverHallazgoRequest;
 import com.app.usochicamochabackend.substation.application.dto.SeguimientoResponse;
 import com.app.usochicamochabackend.substation.application.port.SubstationHallazgoUseCase;
+import com.app.usochicamochabackend.substation.application.port.SubstationEventosPort;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.HallazgoSeguimientoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenTrabajoEntity;
@@ -32,6 +33,7 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
     private final UserRepositoryJpa userRepositoryJpa;
     private final SaveActionUseCase saveActionUseCase;
     private final CalendarioMantenimiento calendario;
+    private final SubstationEventosPort eventos;
 
     @Override
     @Transactional
@@ -46,6 +48,7 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
 
         saveActionUseCase.save("El usuario " + usuarioEntity.getUsername()
                 + " marcó en proceso el hallazgo de la ejecución #" + ejecucionId);
+        avisar(seguimiento);
         return SeguimientoResponse.fromEntity(guardado);
     }
 
@@ -85,7 +88,14 @@ public class SubstationHallazgoService implements SubstationHallazgoUseCase {
 
         saveActionUseCase.save("El usuario " + usuarioEntity.getUsername()
                 + " resolvió el hallazgo de la ejecución #" + ejecucionId);
+        avisar(seguimiento);
         return SeguimientoResponse.fromEntity(guardado);
+    }
+
+    /** El hallazgo entra o sale de «Pendientes»: las pantallas abiertas se actualizan solas. */
+    private void avisar(HallazgoSeguimientoEntity seguimiento) {
+        EjecucionEntity ejecucion = seguimiento.getEjecucion();
+        eventos.ejecucionCambio(ejecucion.getEstacion().getId(), ejecucion.getId(), "SEGUIMIENTO");
     }
 
     /** 404 si la ejecución no existe; 409 si es CONFORME (sin seguimiento activo) o ya está RESUELTO. */

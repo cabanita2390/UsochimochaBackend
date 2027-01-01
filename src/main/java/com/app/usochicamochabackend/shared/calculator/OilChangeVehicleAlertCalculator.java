@@ -45,7 +45,7 @@ public class OilChangeVehicleAlertCalculator {
         Integer kmSinceChange = kmActual - kmAtChange;
         Integer nextChangeKm = kmAtChange + intervalKm;
         Integer kmRemaining = nextChangeKm - kmActual;
-        Double percentageUsed = (double) (kmSinceChange * 100) / intervalKm;
+        Double percentageUsed = kmSinceChange * 100.0 / intervalKm;
 
         // Determinar color y descripción
         if (percentageUsed >= 100) {

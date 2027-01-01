@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Discrepancia por "Full" declarado pero cantidad tanqueada insuficiente para
@@ -28,6 +29,7 @@ public class FuelFullConsistencyService {
 
     private final RefuelingRecordsRepository refuelingRecordsRepository;
     private final AssetFuelConfigRepository assetFuelConfigRepository;
+    private final FuelUnidades fuelUnidades;
 
     // Misma tolerancia que Rendimiento — un "Full" insuficiente es, en el fondo, el
     // mismo tipo de desviación de consumo que ya se tolera ahí.
@@ -35,9 +37,9 @@ public class FuelFullConsistencyService {
     private BigDecimal tolerancia;
 
     public boolean fullInconsistente(Integer vehicleId, Long machineId, Boolean esFull, BigDecimal cantidadGalones,
-            BigDecimal horometroKm, Timestamp fechaRegistro, BigDecimal capacidadConfiguradaGal) {
+            BigDecimal horometroKm, Timestamp fechaRegistro, BigDecimal capacidadConfiguradaGal, Long fuelTypeId) {
         BigDecimal esperado = cantidadEsperadaParaLleno(
-                vehicleId, machineId, esFull, horometroKm, fechaRegistro, capacidadConfiguradaGal);
+                vehicleId, machineId, esFull, horometroKm, fechaRegistro, capacidadConfiguradaGal, fuelTypeId);
         if (esperado == null || cantidadGalones == null) {
             return false;
         }
@@ -53,14 +55,15 @@ public class FuelFullConsistencyService {
      * tanqueo no está marcado como "Full").
      */
     public BigDecimal cantidadEsperadaParaLleno(Integer vehicleId, Long machineId, Boolean esFull,
-            BigDecimal horometroKm, Timestamp fechaRegistro, BigDecimal capacidadConfiguradaGal) {
-        if (!Boolean.TRUE.equals(esFull) || horometroKm == null) {
+            BigDecimal horometroKm, Timestamp fechaRegistro, BigDecimal capacidadConfiguradaGal, Long fuelTypeId) {
+        // Horómetro/km en 0 = sin lectura: no hay recorrido con qué calcular.
+        if (!Boolean.TRUE.equals(esFull) || horometroKm == null || horometroKm.signum() <= 0) {
             return null;
         }
         Optional<RefuelingRecordsEntity> anterior = machineId != null
                 ? refuelingRecordsRepository.findAnteriorPorMachineId(machineId, fechaRegistro)
                 : refuelingRecordsRepository.findAnteriorPorVehicleId(vehicleId, fechaRegistro);
-        if (anterior.isEmpty()) {
+        if (anterior.isEmpty() || anterior.get().getHorometroKm().signum() <= 0) {
             return null;
         }
         Optional<AssetFuelConfigEntity> config = machineId != null
@@ -71,6 +74,12 @@ public class FuelFullConsistencyService {
         }
         BigDecimal consumoEstandar = config.get().getConsumoEstandar();
         if (consumoEstandar == null || consumoEstandar.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        String unidad = config.get().getUnidadConsumo();
+        Set<Long> tiposEnM3 = fuelUnidades.tiposEnM3();
+        if (!FuelUnidades.comparable(fuelTypeId, unidad, tiposEnM3)
+                || !FuelUnidades.comparable(anterior.get().getFuelTypeId(), unidad, tiposEnM3)) {
             return null;
         }
         BigDecimal ejecutado = horometroKm.subtract(anterior.get().getHorometroKm());

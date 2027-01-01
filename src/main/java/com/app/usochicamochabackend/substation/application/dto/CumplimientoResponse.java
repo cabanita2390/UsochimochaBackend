@@ -16,7 +16,8 @@ public record CumplimientoResponse(
         @Schema(description = "Cantidad de ejecuciones registradas para esta cita", example = "1") Integer ejecutado,
         @Schema(description = "true si hay al menos una ejecución registrada para esta cita") Boolean cumple,
         @Schema(description = "Último día para hacerla: fin de su mes, o 31/12 si no tiene mes (V62)", example = "2026-02-28")
-        java.time.LocalDate plazo
+        java.time.LocalDate plazo,
+        @Schema(description = "Semana del mes en que está programada, 1-4; null = sin semana (V76)", example = "2") Integer semana
 ) {
     public static CumplimientoResponse fromEntity(CumplimientoView v) {
         return new CumplimientoResponse(
@@ -25,6 +26,7 @@ public record CumplimientoResponse(
                 v.getActividadId(), v.getActividadNombre(), v.getDisciplina(),
                 v.getEjecutado(), v.getCumple(),
                 v.getAnio() == null ? null : com.app.usochicamochabackend.substation.application.service
-                        .CalendarioMantenimiento.plazo(v.getAnio(), v.getMes()));
+                        .CalendarioMantenimiento.plazo(v.getAnio(), v.getMes()),
+                v.getSemana());
     }
 }

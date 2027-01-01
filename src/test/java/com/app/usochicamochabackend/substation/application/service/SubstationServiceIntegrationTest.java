@@ -191,7 +191,7 @@ class SubstationServiceIntegrationTest {
                 .username("tecnico.test")
                 .fullName("Técnico de Prueba")
                 .email("tecnico.test@example.com")
-                .role("OPERARIO")
+                .role("ADMIN")
                 .password("irrelevante")
                 .status(true)
                 .build());
@@ -215,7 +215,7 @@ class SubstationServiceIntegrationTest {
              Statement st = conexion.createStatement()) {
             st.execute("DROP TABLE IF EXISTS v_mant_cumplimiento");
 
-            // Copia literal de v_mant_cumplimiento de V46. Los indicadores ya no usan las otras dos
+            // Copia literal de v_mant_cumplimiento de V76. Los indicadores ya no usan las otras dos
             // vistas de V37 (se calculan en el servicio por año).
             st.execute("""
                     CREATE VIEW v_mant_cumplimiento AS
@@ -231,7 +231,8 @@ class SubstationServiceIntegrationTest {
                         d.codigo            AS disciplina,
                         COUNT(ej.id)        AS ejecutado,
                         (COUNT(ej.id) > 0)  AS cumple,
-                        MIN(ej.fecha)       AS fecha_ejecucion
+                        MIN(ej.fecha)       AS fecha_ejecucion,
+                        p.semana            AS semana
                     FROM mant_programacion p
                     JOIN mant_estacion e ON e.id = p.estacion_id
                     JOIN mant_actividad a ON a.id = p.actividad_id
@@ -239,7 +240,7 @@ class SubstationServiceIntegrationTest {
                     LEFT JOIN mant_ejecucion ej ON ej.programacion_id = p.id
                     WHERE p.status = TRUE
                       AND p.estado = 'PUBLICADA'
-                    GROUP BY p.id, p.anio, p.mes, e.id, e.nombre, e.tipo, a.id, a.nombre, d.codigo
+                    GROUP BY p.id, p.anio, p.mes, e.id, e.nombre, e.tipo, a.id, a.nombre, d.codigo, p.semana
                     """);
 
         }
@@ -1458,7 +1459,7 @@ class SubstationServiceIntegrationTest {
 
     @Test
     void cronograma_anioSinCitas_vieneVacioYSinPublicacion() {
-        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2031, null);
+        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2031, null, usuario);
 
         assertEquals(2031, cronograma.anio());
         assertTrue(cronograma.citas().isEmpty());
@@ -1495,7 +1496,7 @@ class SubstationServiceIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2030, null);
+        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2030, null, usuario);
 
         assertEquals(3, cronograma.citas().size());
         CronogramaResponse.Cita c1 = citaDe(cronograma, ejecutada.getId());
@@ -1530,8 +1531,8 @@ class SubstationServiceIntegrationTest {
         programarEnEstado(estacionUno, actividadElectrica, 2030, 6, ProgramacionEntity.BORRADOR);
         entityManager.flush();
 
-        CronogramaResponse soloCivil = cronogramaUseCase.obtenerCronograma(2030, "CIVIL");
-        CronogramaResponse todas = cronogramaUseCase.obtenerCronograma(2030, null);
+        CronogramaResponse soloCivil = cronogramaUseCase.obtenerCronograma(2030, "CIVIL", usuario);
+        CronogramaResponse todas = cronogramaUseCase.obtenerCronograma(2030, null, usuario);
 
         assertEquals(List.of(civil.getId()), soloCivil.citas().stream().map(CronogramaResponse.Cita::id).toList());
         assertEquals(1, soloCivil.borrador().altas());
@@ -1544,14 +1545,14 @@ class SubstationServiceIntegrationTest {
         publicar(2030, true);
         entityManager.flush();
 
-        CronogramaResponse soloInicial = cronogramaUseCase.obtenerCronograma(2030, null);
+        CronogramaResponse soloInicial = cronogramaUseCase.obtenerCronograma(2030, null, usuario);
         assertTrue(soloInicial.ultimaPublicacion().inicial());
         assertEquals("Carga inicial", soloInicial.ultimaPublicacion().usuario());
         assertFalse(soloInicial.puedeDeshacer()); // la carga inicial nunca se deshace
 
         PublicacionEntity normal = publicar(2030, false);
         entityManager.flush();
-        CronogramaResponse conPublicacion = cronogramaUseCase.obtenerCronograma(2030, null);
+        CronogramaResponse conPublicacion = cronogramaUseCase.obtenerCronograma(2030, null, usuario);
         assertEquals(normal.getId(), conPublicacion.ultimaPublicacion().id());
         assertEquals("Técnico de Prueba", conPublicacion.ultimaPublicacion().usuario());
         assertEquals(3, conPublicacion.ultimaPublicacion().altas());
@@ -1559,12 +1560,12 @@ class SubstationServiceIntegrationTest {
 
         programarEnEstado(estacionDos, actividadUno, 2030, 12, ProgramacionEntity.BORRADOR);
         entityManager.flush();
-        assertFalse(cronogramaUseCase.obtenerCronograma(2030, null).puedeDeshacer()); // hay borrador
+        assertFalse(cronogramaUseCase.obtenerCronograma(2030, null, usuario).puedeDeshacer()); // hay borrador
 
         normal.setRevertida(true);
         publicacionRepository.save(normal);
         entityManager.flush();
-        assertTrue(cronogramaUseCase.obtenerCronograma(2030, null).ultimaPublicacion().inicial());
+        assertTrue(cronogramaUseCase.obtenerCronograma(2030, null, usuario).ultimaPublicacion().inicial());
     }
 
     // ---------------------------------------------------------------------
@@ -1605,7 +1606,7 @@ class SubstationServiceIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        CronogramaResponse cron = cronogramaUseCase.obtenerCronograma(2027, null);
+        CronogramaResponse cron = cronogramaUseCase.obtenerCronograma(2027, null, usuario);
         assertEquals(8, cron.borrador().altas());
         assertEquals(8, programacionRepository.findByAnioAndStatusTrueAndEstado(2027, ProgramacionEntity.BORRADOR).stream()
                 .filter(c -> c.getCreadaPor() != null && c.getCreadaPor().getId().equals(usuario.id())).count());
@@ -1783,7 +1784,7 @@ class SubstationServiceIntegrationTest {
         assertEquals(List.of(vieja.getId()), loQueVeElMovil(2027, 5));
 
         // Publicar: el móvil ve la nueva y deja de ver la vieja.
-        PublicacionResultado pub = cronogramaUseCase.publicar(2027, usuario);
+        PublicacionResultado pub = cronogramaUseCase.publicar(2027, null, usuario);
         assertEquals(1, pub.altas());
         assertEquals(1, pub.bajas());
         assertTrue(pub.noAplicadas().isEmpty());
@@ -1794,7 +1795,7 @@ class SubstationServiceIntegrationTest {
         assertEquals(pub.publicacionId(), retirada.getRetiradaEn().getId());
         assertEquals(pub.publicacionId(), programacionRepository.findById(nueva.getId()).orElseThrow().getPublicadaEn().getId());
 
-        CronogramaResponse trasPublicar = cronogramaUseCase.obtenerCronograma(2027, null);
+        CronogramaResponse trasPublicar = cronogramaUseCase.obtenerCronograma(2027, null, usuario);
         assertEquals(0, trasPublicar.borrador().altas() + trasPublicar.borrador().bajas());
         assertEquals(pub.publicacionId(), trasPublicar.ultimaPublicacion().id());
         assertTrue(trasPublicar.puedeDeshacer());
@@ -1810,7 +1811,7 @@ class SubstationServiceIntegrationTest {
         assertEquals(ProgramacionEntity.PUBLICADA, restaurada.getEstado());
         assertTrue(restaurada.getPendienteRetiro());
 
-        CronogramaResponse trasDeshacer = cronogramaUseCase.obtenerCronograma(2027, null);
+        CronogramaResponse trasDeshacer = cronogramaUseCase.obtenerCronograma(2027, null, usuario);
         assertEquals(1, trasDeshacer.borrador().altas());
         assertEquals(1, trasDeshacer.borrador().bajas());
         assertTrue(trasDeshacer.ultimaPublicacion().inicial());
@@ -1829,7 +1830,7 @@ class SubstationServiceIntegrationTest {
         cronogramaUseCase.quitar(cita.getId(), usuario);
         ejecutar(cita, estacionUno, actividadUno); // el técnico la hizo sin señal
 
-        PublicacionResultado pub = cronogramaUseCase.publicar(2027, usuario);
+        PublicacionResultado pub = cronogramaUseCase.publicar(2027, null, usuario);
 
         assertEquals(0, pub.bajas());
         assertEquals(List.of(cita.getId()), pub.noAplicadas().stream().map(PublicacionResultado.NoAplicada::citaId).toList());
@@ -1844,7 +1845,7 @@ class SubstationServiceIntegrationTest {
         cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(),
                 List.of(estacionUno.getId()), List.of(6)), usuario);
         ProgramacionEntity alta = unicaBorrador(2027);
-        cronogramaUseCase.publicar(2027, usuario);
+        cronogramaUseCase.publicar(2027, null, usuario);
         ejecutar(programacionRepository.findById(alta.getId()).orElseThrow(), estacionUno, actividadUno);
 
         PublicacionResultado r = cronogramaUseCase.deshacerUltimaPublicacion(2027, usuario);
@@ -1857,12 +1858,12 @@ class SubstationServiceIntegrationTest {
     @Test
     void publicarYDeshacer_casosQueResponden409() {
         publicar(2027, true);
-        conStatus(409, () -> cronogramaUseCase.publicar(2027, usuario)); // borrador vacío
+        conStatus(409, () -> cronogramaUseCase.publicar(2027, null, usuario)); // borrador vacío
         conStatus(409, () -> cronogramaUseCase.deshacerUltimaPublicacion(2027, usuario)); // solo la carga inicial
 
         cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(),
                 List.of(estacionUno.getId()), List.of(7)), usuario);
-        cronogramaUseCase.publicar(2027, usuario);
+        cronogramaUseCase.publicar(2027, null, usuario);
         cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadDos.getId(),
                 List.of(estacionUno.getId()), List.of(7)), usuario);
         entityManager.flush();
@@ -1873,10 +1874,10 @@ class SubstationServiceIntegrationTest {
     void deshacer_seRepiteUnaPublicacionPorVez() {
         cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(),
                 List.of(estacionUno.getId()), List.of(8)), usuario);
-        PublicacionResultado primera = cronogramaUseCase.publicar(2027, usuario);
+        PublicacionResultado primera = cronogramaUseCase.publicar(2027, null, usuario);
         cronogramaUseCase.asignar(new AsignarCitasRequest(2027, actividadUno.getId(),
                 List.of(estacionDos.getId()), List.of(8)), usuario);
-        PublicacionResultado segunda = cronogramaUseCase.publicar(2027, usuario);
+        PublicacionResultado segunda = cronogramaUseCase.publicar(2027, null, usuario);
         assertEquals(2, loQueVeElMovil(2027, 8).size());
 
         assertEquals(segunda.publicacionId(), cronogramaUseCase.deshacerUltimaPublicacion(2027, usuario).publicacionId());
@@ -2249,7 +2250,7 @@ class SubstationServiceIntegrationTest {
         assertEquals(1, r.altasDescartadas());
         assertEquals(1, r.retirosAnulados());
         assertEquals(0, r.conservadasConEjecucion());
-        assertEquals(0, cronogramaUseCase.obtenerCronograma(2027, null).borrador().altas());
+        assertEquals(0, cronogramaUseCase.obtenerCronograma(2027, null, usuario).borrador().altas());
     }
 
     @Test
@@ -2272,7 +2273,7 @@ class SubstationServiceIntegrationTest {
         ProgramacionEntity cita = programar(estacionUno, actividadUno, 2026, 12);
         entityManager.flush();
         cronogramaUseCase.quitar(cita.getId(), usuario);
-        cronogramaUseCase.publicar(2026, usuario);
+        cronogramaUseCase.publicar(2026, null, usuario);
         assertEquals(ProgramacionEntity.RETIRADA, recargar(cita).getEstado());
 
         ejecutar(cita, estacionUno, actividadUno); // el técnico la hizo sin señal
@@ -2287,7 +2288,7 @@ class SubstationServiceIntegrationTest {
         ProgramacionEntity vieja = programar(estacionUno, actividadUno, 2026, 12);
         entityManager.flush();
         cronogramaUseCase.quitar(vieja.getId(), usuario);
-        cronogramaUseCase.publicar(2026, usuario);
+        cronogramaUseCase.publicar(2026, null, usuario);
         ProgramacionEntity nueva = programar(estacionUno, actividadUno, 2026, 12);
         entityManager.flush();
 
@@ -2316,9 +2317,9 @@ class SubstationServiceIntegrationTest {
         assertFalse(recargar(ejecutada).getPendienteRetiro()); // con ejecución: no se toca
 
         // La barra del Cronograma cuenta la baja aunque la estación ya no salga en la grilla
-        assertEquals(1, cronogramaUseCase.obtenerCronograma(2026, null).borrador().bajas());
+        assertEquals(1, cronogramaUseCase.obtenerCronograma(2026, null, usuario).borrador().bajas());
         assertEquals(List.of(futura.getId()), loQueVeElMovil(2026, 10)); // hasta publicar la sigue viendo
-        cronogramaUseCase.publicar(2026, usuario);
+        cronogramaUseCase.publicar(2026, null, usuario);
         assertTrue(loQueVeElMovil(2026, 10).isEmpty());
     }
 
@@ -2343,7 +2344,7 @@ class SubstationServiceIntegrationTest {
         catalogAdminUseCase.cambiarEstadoEstacion(estacionUno.getId(), true, usuario);
 
         assertFalse(recargar(futura).getPendienteRetiro());
-        assertEquals(0, cronogramaUseCase.obtenerCronograma(2026, null).borrador().bajas());
+        assertEquals(0, cronogramaUseCase.obtenerCronograma(2026, null, usuario).borrador().bajas());
     }
 
     @Test
@@ -2416,7 +2417,7 @@ class SubstationServiceIntegrationTest {
                 List.of(estacionUno.getId()), List.of(), false), usuario));
 
         // En la grilla sale con mes null y en el resumen del borrador va al final.
-        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2026, "CIVIL");
+        CronogramaResponse cronograma = cronogramaUseCase.obtenerCronograma(2026, "CIVIL", usuario);
         assertEquals(2, cronograma.citas().stream().filter(c -> c.mes() == null).count());
         List<ResumenBorradorResponse.Cambio> cambiosUno = cronogramaUseCase.resumenBorrador(2026).porEstacion().stream()
                 .filter(e -> e.estacionId().equals(estacionUno.getId())).findFirst().orElseThrow().cambios();

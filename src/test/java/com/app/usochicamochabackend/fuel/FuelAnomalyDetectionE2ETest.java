@@ -175,14 +175,14 @@ class FuelAnomalyDetectionE2ETest {
         // Baseline: dos tanqueos BOMBA a precio 10000 -> promedio reciente = 10000.
         for (int i = 0; i < 2; i++) {
             mockMvc.perform(buildRefuelingRequest(null, "/api/v1/fuel/refueling", vehiculoId, null, "BOMBA",
-                            new BigDecimal("10"), new BigDecimal("1000"), new BigDecimal("10000"), new BigDecimal("100000"), null)
+                            new BigDecimal("10"), new BigDecimal(1000 + 100 * i), new BigDecimal("10000"), new BigDecimal("100000"), null)
                     .with(as(1L, "supervisor", "SUPERVISOR_OPERATIVO")))
                     .andExpect(status().isCreated());
         }
 
         // Tercero a 15000 (50% por encima del promedio) -> fuera de rango.
         mockMvc.perform(buildRefuelingRequest(null, "/api/v1/fuel/refueling", vehiculoId, null, "BOMBA",
-                        new BigDecimal("10"), new BigDecimal("1000"), new BigDecimal("15000"), new BigDecimal("150000"), null)
+                        new BigDecimal("10"), new BigDecimal("1200"), new BigDecimal("15000"), new BigDecimal("150000"), null)
                 .with(as(1L, "supervisor", "SUPERVISOR_OPERATIVO")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.precioFueraDeRango").value(true));
@@ -197,7 +197,7 @@ class FuelAnomalyDetectionE2ETest {
 
         // Segundo a 10800 (8% por encima) -> dentro del 30% de tolerancia.
         mockMvc.perform(buildRefuelingRequest(null, "/api/v1/fuel/refueling", vehiculoId, null, "BOMBA",
-                        new BigDecimal("10"), new BigDecimal("1000"), new BigDecimal("10800"), new BigDecimal("108000"), null)
+                        new BigDecimal("10"), new BigDecimal("1100"), new BigDecimal("10800"), new BigDecimal("108000"), null)
                 .with(as(1L, "supervisor", "SUPERVISOR_OPERATIVO")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.precioFueraDeRango").value(false));

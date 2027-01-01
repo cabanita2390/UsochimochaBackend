@@ -470,12 +470,31 @@ public class ExportacionEstacionesService {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
-    /** «Motor 1 › Alineación láser: Pata coja Sí; Resultado Dentro de tolerancia» (D13). */
-    private static String medidas(EjecucionResponse e) {
-        return e.elementos() == null ? "" : e.elementos().stream()
-                .filter(m -> m.medidas() != null && !m.medidas().isEmpty())
-                .map(m -> dondeEsta(m) + m.nombre() + ": " + FormatoMedidas.deRespuesta(m.medidas()))
-                .collect(java.util.stream.Collectors.joining(" | "));
+    /**
+     * «Motor 1 › Rodamientos: Temperatura 60 °C» (D13). Lo que se midió en el par (la alineación) se guarda en el motor y
+     * en la bomba, pero es una sola medición: «Motor 1 y Bomba 1 › Alineación láser: Pata coja Sí».
+     */
+    static String medidas(EjecucionResponse e) {
+        if (e.elementos() == null) {
+            return "";
+        }
+        java.util.Map<List<Object>, List<ElementoMarcadoResponse>> juntas = new java.util.LinkedHashMap<>();
+        for (ElementoMarcadoResponse m : e.elementos()) {
+            if (m.medidas() == null || m.medidas().isEmpty()) {
+                continue;
+            }
+            List<Object> clave = Boolean.TRUE.equals(m.esPar())
+                    ? java.util.Arrays.asList(m.conjuntoId(), m.id(), m.subsistemaId(), FormatoMedidas.deRespuesta(m.medidas()))
+                    : List.of(juntas.size());
+            juntas.computeIfAbsent(clave, k -> new ArrayList<>()).add(m);
+        }
+        return juntas.values().stream().map(iguales -> {
+            ElementoMarcadoResponse m = iguales.get(0);
+            String donde = iguales.size() == 1 ? dondeEsta(m) : m.conjuntoNombre() + " › " + iguales.stream()
+                    .map(ElementoMarcadoResponse::equipoNombre).filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.joining(" y ")) + " › ";
+            return donde + m.nombre() + ": " + FormatoMedidas.deRespuesta(m.medidas());
+        }).collect(java.util.stream.Collectors.joining(" | "));
     }
 
     private static Long diasAbierto(EjecucionResponse e) {

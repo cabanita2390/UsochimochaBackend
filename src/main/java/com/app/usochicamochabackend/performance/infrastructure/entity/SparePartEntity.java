@@ -19,11 +19,14 @@ public class SparePartEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(columnDefinition = "TEXT")
     private String ref;
+    @Column(columnDefinition = "TEXT")
     private String name;
+    @Column(columnDefinition = "TEXT")
     private String quantity;
     private BigDecimal price;
 
-    @Column(length = 200)
+    @Column(columnDefinition = "TEXT")
     private String supplier;
 }

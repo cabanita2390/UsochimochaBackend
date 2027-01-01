@@ -8,6 +8,7 @@ import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEn
 import com.app.usochicamochabackend.substation.infrastructure.entity.EquipoEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EstacionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.LecturaHorasEntity;
+import com.app.usochicamochabackend.substation.infrastructure.repository.ConjuntoElementoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.EquipoRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.LecturaHorasRepository;
 import com.app.usochicamochabackend.substation.infrastructure.repository.SubsistemaRepository;
@@ -45,6 +46,7 @@ public class CatalogoEquipos {
     private final EquipoRepository equipoRepository;
     private final LecturaHorasRepository lecturaHorasRepository;
     private final SubsistemaRepository subsistemaRepository;
+    private final ConjuntoElementoRepository conjuntoElementoRepository;
 
     /**
      * El equipo de una marca de la visita, o null si el conjunto no tiene equipos que asignar.
@@ -78,8 +80,9 @@ public class CatalogoEquipos {
         }
         List<EquipoEntity> activos = equipoRepository.activosEnConjunto(estacion.getId(), conjunto.getId());
         if (Boolean.TRUE.equals(conjunto.getVariosEquipos())) {
-            // Con varios hay que saber cuál: sin decirlo, la marca queda en el conjunto.
-            return activos.size() == 1 ? activos.get(0) : null;
+            // Con varios hay que saber cuál: sin decirlo, la marca queda en el conjunto. Y si dijo uno que no es de aquí
+            // (la Bomba 1 en «Motores»), tampoco se le pone al único que haya: no fue en ese.
+            return equipoId == null && activos.size() == 1 ? activos.get(0) : null;
         }
         if (!activos.isEmpty()) {
             return activos.get(0);
@@ -199,7 +202,8 @@ public class CatalogoEquipos {
      * de esta disciplina (una especialidad lo ve por un solo conjunto); en un conjunto de uno por estación, solo si
      * este todavía no tiene el suyo. Queda vinculado al conjunto, como si el administrador lo hubiera compartido.
      * Null si no cuadra (y se resuelve como si no hubiera venido). Los conjuntos por par no entran: sus equipos van
-     * por línea y papel.
+     * por línea y papel. Tampoco una bomba o una válvula de línea, ni un equipo que no es de lo que lleva el conjunto (suTipoAplica):
+     * el celular no los ofrece, y uno que los mandara dejaba la Bomba 1 dentro de «Motores» de Eléctrico para siempre.
      */
     private EquipoEntity vincularDeOtraEspecialidad(EstacionEntity estacion, ConjuntoEntity conjunto, Long equipoId) {
         if (Boolean.TRUE.equals(conjunto.getEsPar())) {
@@ -210,6 +214,8 @@ public class CatalogoEquipos {
                 .filter(e -> Boolean.TRUE.equals(e.getStatus()))
                 .filter(e -> e.getEstacion().getId().equals(estacion.getId()))
                 .filter(e -> e.conjuntosVigentes().stream().noneMatch(c -> c.getDisciplina().getId().equals(disciplinaId)))
+                .filter(e -> e.getRolPar() == null || EquipoEntity.ROL_MOTOR.equals(e.getRolPar()))
+                .filter(e -> suTipoAplica(e, conjunto))
                 .orElse(null);
         if (equipo == null) {
             return null;
@@ -231,6 +237,38 @@ public class CatalogoEquipos {
         log.info("Equipo «{}» de {} vinculado a «{}» por una visita", equipo.getNombre(), estacion.getNombre(),
                 conjunto.getNombre());
         return equipoRepository.save(equipo);
+    }
+
+    /**
+     * Con tipo, si es el del conjunto o ya tiene componentes en él; sin tipo, si es de la misma clase de máquina
+     * ({@link #esDeLaMismaClase}). La misma regla que el celular (EquiposCandidatos.kt).
+     */
+    private boolean suTipoAplica(EquipoEntity equipo, ConjuntoEntity conjunto) {
+        if (equipo.getTipoEquipo() == null) {
+            return esDeLaMismaClase(equipo, conjunto);
+        }
+        Long tipoId = equipo.getTipoEquipo().getId();
+        return (conjunto.getTipoEquipo() != null && conjunto.getTipoEquipo().getId().equals(tipoId))
+                || conjuntoElementoRepository.findByTipoEquipo_Id(tipoId).stream().anyMatch(ce ->
+                        Boolean.TRUE.equals(ce.getStatus()) && ce.getConjunto().getId().equals(conjunto.getId()));
+    }
+
+    /**
+     * Un equipo sin tipo cabe en el conjunto si es un motor y el conjunto es de motores, o si alguno de sus conjuntos
+     * tiene el mismo ícono. Antes valía cualquiera (2026-12-24): el Transformador de Eléctrico quedaba en «Válvulas».
+     */
+    private static boolean esDeLaMismaClase(EquipoEntity equipo, ConjuntoEntity conjunto) {
+        boolean esMotor = EquipoEntity.ROL_MOTOR.equals(equipo.getRolPar()) || nombraMotor(equipo.getNombre());
+        if (esMotor && ("MOTOR".equals(conjunto.getIcono()) || nombraMotor(conjunto.getNombre()))) {
+            return true;
+        }
+        return conjunto.getIcono() != null && equipo.conjuntosVigentes().stream()
+                .anyMatch(c -> conjunto.getIcono().equals(c.getIcono()));
+    }
+
+    /** «Motor», «Motores», «Motor eléctrico 1»: la primera palabra. */
+    private static boolean nombraMotor(String nombre) {
+        return nombre != null && nombre.strip().toLowerCase().matches("motor(es)?(\\W.*)?");
     }
 
     /**

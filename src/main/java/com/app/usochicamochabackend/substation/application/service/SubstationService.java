@@ -358,6 +358,11 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         // Bloquear antes de mirar o cambiar la cita: serializa dos visitas simultáneas a la misma.
         ProgramacionEntity destino = programacionRepository.findByIdParaActualizar(candidata.getId()).orElse(candidata);
         if (destino.getStatus() && ProgramacionEntity.PUBLICADA.equals(destino.getEstado())) {
+            // Ya se hizo: la semana a la que se iba a mover no queda como cambio por publicar (V76).
+            if (Boolean.TRUE.equals(destino.getCambioSemana())) {
+                destino.olvidarCambioDeSemana();
+                programacionRepository.save(destino);
+            }
             return destino;
         }
         // Revivir una cita retirada o en borrador solo tiene sentido si su estación y su actividad

@@ -5,6 +5,7 @@ import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.repository.UserRepositoryJpa;
 import com.app.usochicamochabackend.exception.ResourceNotFoundException;
 import com.app.usochicamochabackend.mapper.ResultMapper;
+import com.app.usochicamochabackend.notifications.application.NotificationService;
 import com.app.usochicamochabackend.order.application.dto.OrderResponse;
 import com.app.usochicamochabackend.order.application.port.GetOrderByIdUseCase;
 import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
@@ -28,12 +29,13 @@ public class ResultService implements ExecuteAnOrderUseCase {
     private final OrderRepository orderRepository;
     private final UserRepositoryJpa  userRepository;
     private final SaveActionUseCase saveActionUseCase;
+    private final NotificationService notificationService;
 
     @Override
     @Transactional
     public ExecuteDTO execute(ExecuteAnOrderRequest request) {
         // Obtener la orden
-        OrderEntity orderEntity = orderRepository.findById(request.orderId())
+        OrderEntity orderEntity = orderRepository.findByIdForUpdate(request.orderId())
                 .orElseThrow(() -> new ResourceNotFoundException("No existe la orden " + request.orderId()));
 
         if (orderEntity.getResult() != null) {
@@ -68,6 +70,7 @@ public class ResultService implements ExecuteAnOrderUseCase {
             actionDetails = "El usuario " + userPrincipal.username() + " ha ejecutado una orden de trabajo";
         }
         saveActionUseCase.save(actionDetails);
+        notificationService.notifyDataUpdate("orders-updated");
 
         OrderResponse orderResponse = getOrderByIdUseCase.getOrderById(request.orderId());
         return ResultMapper.toResponse(savedResult, orderResponse);

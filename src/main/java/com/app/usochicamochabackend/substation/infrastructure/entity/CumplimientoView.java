@@ -46,4 +46,7 @@ public class CumplimientoView {
     private Integer ejecutado;
 
     private Boolean cumple;
+
+    /** Semana publicada de la cita, 1..4; null = sin semana (V76). */
+    private Integer semana;
 }

@@ -55,6 +55,9 @@ class SubstationHallazgoServiceTest {
     @Mock
     private com.app.usochicamochabackend.substation.infrastructure.repository.OrdenTrabajoRepository ordenTrabajoRepository;
 
+    @Mock
+    private com.app.usochicamochabackend.substation.application.port.SubstationEventosPort eventos;
+
     @org.mockito.Spy
     private CalendarioMantenimiento calendario = new CalendarioMantenimiento();
 
@@ -90,6 +93,7 @@ class SubstationHallazgoServiceTest {
     @Test
     void cicloCompleto_abiertoEnProcesoResuelto() {
         SeguimientoResponse enProceso = service.marcarEnProceso(10L, SUPERVISOR);
+        verify(eventos).ejecucionCambio(1L, 10L, "SEGUIMIENTO");
         assertThat(enProceso.estado()).isEqualTo("EN_PROCESO");
         assertThat(enProceso.actualizadoPor()).isEqualTo("Carlos Rivas");
         assertThat(enProceso.cerradoPor()).isNull();

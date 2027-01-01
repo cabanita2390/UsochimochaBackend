@@ -116,7 +116,8 @@ public class VehicleMonitoringService implements VehicleMonitoringUseCase {
         if (oilStatus == null) return null;
 
         // Cálculo unificado de alerta usando OilChangeAlertCalculator
-        long distanceSinceChange = vehicle.getKilometrajeActual() - oilStatus.kmCambio();
+        int kmActual = vehicle.getKilometrajeActual() != null ? vehicle.getKilometrajeActual() : 0;
+        long distanceSinceChange = kmActual - oilStatus.kmCambio();
         AlertStatus alertStatus = OilChangeAlertCalculator.calculateAlert(
             distanceSinceChange,
             oilStatus.intervalKm().longValue()

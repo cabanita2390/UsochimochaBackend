@@ -48,9 +48,10 @@ public class RefuelingRecordController {
             @RequestPart(value = "totalIngresado", required = false) String totalIngresado,
             @RequestPart(value = "origen", required = false) String origen,
             @RequestPart(value = "fecha", required = false) String fecha,
+            @RequestPart(value = "confirmarLectura", required = false) String confirmarLectura,
             @RequestPart(value = "factura", required = false) MultipartFile factura) {
         RefuelingRecordRequest request = parseRequest(vehicleId, machineId, lugar, areaCosto, fuelTypeId,
-                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha);
+                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha, confirmarLectura);
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         RefuelingRecordResponse response = registerRefuelingRecordUseCase.registrar(request, factura, userPrincipal.id());
@@ -80,9 +81,10 @@ public class RefuelingRecordController {
             @RequestPart(value = "totalIngresado", required = false) String totalIngresado,
             @RequestPart(value = "origen", required = false) String origen,
             @RequestPart(value = "fecha", required = false) String fecha,
+            @RequestPart(value = "confirmarLectura", required = false) String confirmarLectura,
             @RequestPart(value = "factura", required = false) MultipartFile factura) {
         RefuelingRecordRequest request = parseRequest(vehicleId, machineId, lugar, areaCosto, fuelTypeId,
-                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha);
+                cantidadGalones, horometroKm, esFull, precioUnitario, descuento, totalIngresado, origen, fecha, confirmarLectura);
         return ResponseEntity.ok(registerRefuelingRecordUseCase.actualizar(id, request, factura));
     }
 
@@ -96,7 +98,7 @@ public class RefuelingRecordController {
 
     private RefuelingRecordRequest parseRequest(String vehicleId, String machineId, String lugar, String areaCosto,
             String fuelTypeId, String cantidadGalones, String horometroKm, String esFull, String precioUnitario,
-            String descuento, String totalIngresado, String origen, String fecha) {
+            String descuento, String totalIngresado, String origen, String fecha, String confirmarLectura) {
         return new RefuelingRecordRequest(
                 vehicleId != null && !vehicleId.isBlank() ? Integer.valueOf(vehicleId) : null,
                 machineId != null && !machineId.isBlank() ? Long.valueOf(machineId) : null,
@@ -110,6 +112,7 @@ public class RefuelingRecordController {
                 descuento != null && !descuento.isBlank() ? new BigDecimal(descuento) : null,
                 totalIngresado != null && !totalIngresado.isBlank() ? new BigDecimal(totalIngresado) : null,
                 origen,
-                fecha != null && !fecha.isBlank() ? LocalDateTime.parse(fecha) : null);
+                fecha != null && !fecha.isBlank() ? LocalDateTime.parse(fecha) : null,
+                Boolean.parseBoolean(confirmarLectura));
     }
 }

@@ -9,4 +9,7 @@ import java.util.Optional;
 @Repository
 public interface InspDetalleElementosRepository extends JpaRepository<InspDetalleElementosEntity, Long> {
     Optional<InspDetalleElementosEntity> findByIdInspeccion(Long idInspeccion);
+
+    /** Los de varias inspecciones en una sola consulta. */
+    java.util.List<InspDetalleElementosEntity> findByIdInspeccionIn(java.util.Collection<Long> ids);
 }

@@ -262,14 +262,15 @@ class ReportesClasicosTest {
                         .fechaRegistro(Timestamp.valueOf(F.plusDays(9))).build()));
 
         MotorReportes.Archivo a = MotorReportes.generar(
-                new FuelMonthlyPerformanceExcelExportService(tanqueos, configs, mock(VehicleRepository.class), maquinas),
+                new FuelMonthlyPerformanceExcelExportService(tanqueos, configs, mock(VehicleRepository.class), maquinas,
+                        mock(com.app.usochicamochabackend.fuel.infrastructure.repository.FuelReintegrationsRepository.class)),
                 PeticionReporte.de(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 4, 30), Map.of(), "ana"));
 
         String titulos = "MAQUINARIA//VEHICULO | CONSUMO ESTANDAR | HORAS/KILOMETRAJE PRIMER TANQUEO MES"
                 + " | HORAS/KILOMETRAJE ULTIMO TANQUEO MES | CONSUMO COMBUSTIBLE | RECORRIDO MES | CONSUMO * HORA/GALON";
         assertEquals("rendimiento_mensual.xlsx", a.nombre());
         assertEquals(Map.of(
-                "2026-03", List.of("MARZO 2026", titulos, "Tractor 1 | 1,50 H/Gl | #100.0 | #163.0 | #20.0 | #63.0 | #3.15"),
+                "2026-03", List.of("MARZO 2026", titulos, "Tractor 1 | 1,50 H/Gl | #100.0 | #163.0 | #10.0 | #63.0 | #6.3"),
                 "2026-04", List.of("ABRIL 2026", titulos, "Tractor 1 | 1,50 H/Gl | - | - | #0.0 | - | #0.0")), leer(a.contenido()));
     }
 

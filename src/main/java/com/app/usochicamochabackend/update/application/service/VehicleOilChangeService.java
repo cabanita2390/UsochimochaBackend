@@ -37,6 +37,7 @@ public class VehicleOilChangeService {
     private final OilChangeValidationService validationService;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
     private final SaveActionUseCase saveActionUseCase;
+    private final LecturaKilometrajeVehiculo lecturaKilometrajeVehiculo;
 
     @Transactional
     public void registerChange(VehicleOilChangeRequest request) {
@@ -194,12 +195,14 @@ public class VehicleOilChangeService {
         entity.setOilType(OilType.fromString(request.oilType()));
         entity.setBrand(brand);
         entity.setQuantity(request.quantity());
+        Integer kmAnterior = entity.getKmAtChange();
         entity.setKmAtChange(request.kmAtChange());
         entity.setIntervalKm(request.intervalKm());
         entity.setAirFilterChanged(request.airFilterChanged());
         vehicleOilChangeRepository.save(entity);
 
         VehicleEntity vehicle = entity.getVehicle();
+        lecturaKilometrajeVehiculo.devolverSiLaFijo(vehicle.getIdVehiculo(), kmAnterior);
         Integer currentKm = vehicle.getKilometrajeActual() != null ? vehicle.getKilometrajeActual() : 0;
         if (request.kmAtChange() != null && request.kmAtChange() > currentKm) {
             vehicle.setKilometrajeActual(request.kmAtChange());
@@ -215,9 +218,8 @@ public class VehicleOilChangeService {
     }
 
     /**
-     * Soft-delete ("en caso de error") — no revierte kilometrajeActual aunque este
-     * registro haya sido el que lo fijó: mismo criterio aceptado ya en
-     * RefuelingRecordService.eliminar() para combustibles (limitación conocida).
+     * Soft-delete ("en caso de error"): si este registro fijó kilometrajeActual,
+     * vuelve al de los registros que quedan (LecturaKilometrajeVehiculo).
      */
     @Transactional
     public void eliminar(Long id) {
@@ -225,6 +227,7 @@ public class VehicleOilChangeService {
                 .orElseThrow(() -> new ResourceNotFoundException("Cambio de aceite no encontrado con id " + id));
         entity.setStatus(false);
         vehicleOilChangeRepository.save(entity);
+        lecturaKilometrajeVehiculo.devolverSiLaFijo(entity.getVehicle().getIdVehiculo(), entity.getKmAtChange());
         preventiveAlertCalculationService.calculateAndEmitAlerts();
 
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();

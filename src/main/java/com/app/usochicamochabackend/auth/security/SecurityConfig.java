@@ -142,7 +142,18 @@ public class SecurityConfig {
                     // Órdenes de trabajo de estación: las crean, editan, verifican y anulan Supervisor y Admin.
                     http.requestMatchers(HttpMethod.POST, "/api/v1/substation/ordenes").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.PUT, "/api/v1/substation/ordenes/**").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
-                    // Cualquier otra escritura (cronograma, publicación, catálogos): solo ADMIN.
+                    // Cronograma: el supervisor arma el borrador, publica la primera vez y pide aprobación para lo demás
+                    // (lo decide SubstationCronogramaService). Aprobar, rechazar y deshacer: solo ADMIN (regla de abajo).
+                    http.requestMatchers(HttpMethod.POST,
+                            "/api/v1/substation/cronograma/citas", "/api/v1/substation/cronograma/citas/*/restaurar",
+                            "/api/v1/substation/cronograma/copiar", "/api/v1/substation/cronograma/publicar",
+                            "/api/v1/substation/cronograma/solicitudes", "/api/v1/substation/cronograma/solicitudes/*/retirar")
+                            .hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
+                    http.requestMatchers(HttpMethod.PUT, "/api/v1/substation/cronograma/citas/semana").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
+                    http.requestMatchers(HttpMethod.DELETE,
+                            "/api/v1/substation/cronograma/citas/*", "/api/v1/substation/cronograma/borrador")
+                            .hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
+                    // Cualquier otra escritura (aprobar cambios del cronograma, catálogos): solo ADMIN.
                     http.requestMatchers("/api/v1/substation/**").hasRole("ADMIN");
 
                     // Lecturas de inspección (móvil + supervisor + admin)
@@ -152,6 +163,7 @@ public class SecurityConfig {
                     http.requestMatchers(HttpMethod.GET, "/api/v1/vehicle-inspection/reports/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
 
                     // 6. SUPERVISOR_OPERATIVO + OPERARIO: lectura de reportes y monitoreo web
+                    http.requestMatchers(HttpMethod.GET, "/api/v1/order/pendientes").hasAnyRole("SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/v1/order/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/v1/curriculum/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");
                     http.requestMatchers(HttpMethod.GET, "/api/v1/results/**").hasAnyRole("OPERARIO", "SUPERVISOR_OPERATIVO", "ADMIN");

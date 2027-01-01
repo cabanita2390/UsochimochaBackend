@@ -57,6 +57,7 @@ public class ExportacionHojaVidaService {
     private final EquipoRepository equipoRepository;
     private final CalendarioMantenimiento calendario;
     private final com.app.usochicamochabackend.substation.application.port.SubstationTiposEquipoUseCase tiposEquipo;
+    private final com.app.usochicamochabackend.substation.application.port.SubstationPiezasEquipoUseCase piezasEquipo;
 
     /** Filtros pedidos: estación (obligatoria), disciplina (la primera con equipos si no viene), año (el actual) y equipo (opcional). */
     record Pedido(Long estacionId, String disciplina, String disciplinaNombre, int anio, Long equipoId) {
@@ -190,7 +191,10 @@ public class ExportacionHojaVidaService {
         Map<Long, TipoEquipoResponse> tipos = tiposEquipo.porIds(todo.fichas().stream()
                 .map(f -> f.hoja().equipo().tipoEquipoId()).filter(java.util.Objects::nonNull).distinct().toList());
         List<FormatoF18.Ubicada> ubicadas = new ArrayList<>();
-        List<String> titulos = ubicarF18(filas, fichas, tipos, ubicadas);
+        // Y las piezas solo de cada equipo (V78), que van con las de su tipo.
+        Map<Long, List<TipoEquipoResponse.Componente>> piezas = piezasEquipo.porEquipos(
+                filas.stream().map(HojaVidaEquipoFila::equipoId).toList());
+        List<String> titulos = ubicarF18(filas, fichas, tipos, piezas, ubicadas);
         FormatoF18.escribir(libro.hojaLibre(estacion.estacionNombre().toUpperCase(),
                 "Hoja de vida F18-P01-M · " + nEquipos(ubicadas.size())), titulos, ubicadas);
     }
@@ -204,7 +208,8 @@ public class ExportacionHojaVidaService {
      * título de cada columna.
      */
     private List<String> ubicarF18(List<HojaVidaEquipoFila> filas, Map<Long, SubstationHojaVidaService.FichaEquipo> fichas,
-                                   Map<Long, TipoEquipoResponse> tipos, List<FormatoF18.Ubicada> ubicadas) {
+                                   Map<Long, TipoEquipoResponse> tipos, Map<Long, List<TipoEquipoResponse.Componente>> piezas,
+                                   List<FormatoF18.Ubicada> ubicadas) {
         List<Long> conjuntoIds = filas.stream().map(HojaVidaEquipoFila::conjuntoId).filter(java.util.Objects::nonNull).distinct().toList();
         boolean porLineas = conjuntoRepository.findAllById(conjuntoIds).stream().anyMatch(c -> Boolean.TRUE.equals(c.getEsPar()));
         List<Long> lineas = !porLineas ? List.of() : subsistemaRepository.findAllById(filas.stream()
@@ -244,7 +249,8 @@ public class ExportacionHojaVidaService {
                             : porLineas && EquipoEntity.ROL_VALVULA.equals(rol) ? 2 + tiposValvula.indexOf(tipoDeValvula(e.equipo()))
                             : 2 + tiposValvula.size() + (f.conjuntoId() == null ? franjas.size() : franjas.indexOf(f.conjuntoId()));
                     ubicadas.add(new FormatoF18.Ubicada(columna, franja, fichaF18(e, ficha.f18(),
-                            e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId()))));
+                            e.equipo().tipoEquipoId() == null ? null : tipos.get(e.equipo().tipoEquipoId()),
+                            piezas.getOrDefault(f.equipoId(), List.of()))));
                 });
         return titulos;
     }
@@ -262,18 +268,25 @@ public class ExportacionHojaVidaService {
     }
 
     /**
-     * Una ficha F18. Componentes y preventivo son los del tipo del equipo (V61); sin tipo, o sin filas, salen vacíos
+     * Una ficha F18. Componentes (con las piezas solo del equipo, V78) y preventivo son los del tipo (V61); sin nada, vacíos
      * como en el papel. La fila del preventivo enlazada a un repuesto lleva la vida útil del repuesto. El historial trae
      * las visitas de todas las disciplinas (la ficha es de la máquina); «Observaciones sobre el estado», cómo quedó cada
      * elemento y las horas.
      */
-    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<SubstationHojaVidaService.VisitaF18> visitas, TipoEquipoResponse tipo) {
+    private FormatoF18.Ficha fichaF18(HojaVidaEquipoResponse e, List<SubstationHojaVidaService.VisitaF18> visitas, TipoEquipoResponse tipo,
+            List<TipoEquipoResponse.Componente> piezas) {
         EquipoResponse eq = e.equipo();
-        // Los del tipo menos los que este equipo no tiene (V74).
+        // Los del tipo menos los que este equipo no tiene (V74) y los que solo se preguntan en la visita (V75); al final
+        // las piezas solo de este equipo (V78), que mandan sobre una del tipo con el mismo nombre.
         java.util.Set<Long> quitados = eq.componentesQuitados() == null ? java.util.Set.of()
                 : new java.util.HashSet<>(eq.componentesQuitados());
-        List<String[]> componentes = tipo == null ? List.of() : tipo.componentes().stream()
-                .filter(c -> !quitados.contains(c.id()))
+        java.util.Set<String> suyas = piezas.stream().map(c -> CatalogoElementos.claveSinRol(c.descripcion()))
+                .collect(Collectors.toSet());
+        List<String[]> componentes = java.util.stream.Stream.concat(
+                        tipo == null ? java.util.stream.Stream.<TipoEquipoResponse.Componente>empty() : tipo.componentes().stream()
+                                .filter(c -> !quitados.contains(c.id()) && !suyas.contains(CatalogoElementos.claveSinRol(c.descripcion()))),
+                        piezas.stream())
+                .filter(c -> !Boolean.FALSE.equals(c.saleEnF18()))
                 .map(c -> new String[]{nn(c.codigo()), c.descripcion(), nn(c.cantidad())}).toList();
         List<String[]> preventivo = tipo == null ? List.of() : tipo.preventivo().stream()
                 .map(p -> new String[]{p.actividad(), nn(p.periodicidad()), nn(p.materiales())}).toList();
