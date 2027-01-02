@@ -151,7 +151,7 @@ public class SubstationController {
                     + "seguimiento filtra por estado del hallazgo (ej. seguimiento=ABIERTO,EN_PROCESO para "
                     + "el chip 'Solo hallazgos abiertos'). conOrden=true deja solo las visitas de órdenes de trabajo "
                     + "(con esProgramada=false nunca entran: no son imprevistos). elementoId deja solo las visitas que "
-                    + "marcaron ese elemento (Eléctrico).")
+                    + "marcaron ese elemento (Eléctrico). buscar deja las que tienen esas palabras en las columnas de la lista.")
     public ResponseEntity<Page<EjecucionResponse>> listarEjecuciones(
             @RequestParam(required = false) Long estacionId,
             @RequestParam(required = false) LocalDate fechaInicio,
@@ -165,10 +165,11 @@ public class SubstationController {
             @RequestParam(required = false) String disciplina,
             @RequestParam(required = false) Boolean conOrden,
             @RequestParam(required = false) Long elementoId,
+            @RequestParam(required = false) String buscar,
             Pageable pageable) {
         return ResponseEntity.ok(ejecucionUseCase.listarEjecuciones(
                 estacionId, fechaInicio, fechaFin, esProgramada,
-                resultado, actividadId, tipoMantenimiento, tipoActividad, seguimiento, disciplina, conOrden, elementoId,
+                resultado, actividadId, tipoMantenimiento, tipoActividad, seguimiento, disciplina, conOrden, elementoId, buscar,
                 pageable));
     }
 

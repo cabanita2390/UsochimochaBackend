@@ -773,6 +773,25 @@ class SubstationServiceIntegrationTest {
     }
 
     @Test
+    void listarEjecuciones_buscaEnLoQueMuestraLaTabla_enTodasLasPaginas() {
+        ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2030, 9, 2), 9, 1, "REQUIERE_INTERVENCION", "x"), usuario);
+        for (int i = 0; i < 12; i++) {
+            ejecucionUseCase.registrarEjecucion(libre(LocalDate.of(2030, 9, 3), 9, 1, "CONFORME", "y"), usuario);
+        }
+        java.util.function.Function<String, Long> buscar = t -> ejecucionUseCase.listarEjecuciones(
+                estacionUno.getId(), LocalDate.of(2030, 9, 1), LocalDate.of(2030, 9, 30), null, null, null, null, null, null,
+                null, null, null, t, PageRequest.of(0, 5, org.springframework.data.domain.Sort.by("actividad.nombre"))).getTotalElements();
+
+        assertEquals(1, buscar.apply("intervencion"));
+        assertEquals(1, buscar.apply("02/09/2030"));
+        assertEquals(1, buscar.apply("sin atender"));
+        assertEquals(12, buscar.apply("Conforme IMPREVISTO"));
+        assertEquals(13, buscar.apply(estacionUno.getNombre()));
+        assertEquals(0, buscar.apply("cronograma"));
+        assertEquals(13, buscar.apply(null));
+    }
+
+    @Test
     void listarEjecuciones_ordenadoPorUnaColumnaConEmpates_cadaRegistroSaleUnaSolaVezAlPaginar() {
         // Prueba de punta a punta 2026-10-28: ordenando por Resultado (muchos empates) y pasando de
         // página, unos registros salían repetidos y otros nunca (786 de 1117 visitas).

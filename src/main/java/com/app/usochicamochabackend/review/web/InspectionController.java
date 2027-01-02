@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -111,13 +112,20 @@ public class InspectionController {
     @GetMapping
     @Operation(
             summary = "Get all inspections (paginated)",
-            description = "Returns all inspections without including images, with pagination."
+            description = "Returns all inspections without including images, with pagination. "
+                    + "buscar: texto en cualquier columna de la lista; orden: columna,asc|desc. Los dos miran todas las páginas."
     )
     public ResponseEntity<Page<InspectionFormResponse>> getAllInspections(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String buscar,
+            @RequestParam(required = false) String orden
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        ConsultaTabla consulta = new ConsultaTabla(buscar, orden);
+        if (!consulta.vacia()) {
+            return ResponseEntity.ok(getAllInspectionsWithoutImagesUseCase.buscarInspecciones(pageable, consulta));
+        }
         Page<InspectionFormResponse> inspections = getAllInspectionsWithoutImagesUseCase.getAllInspectionsWithoutImages(pageable);
         return ResponseEntity.ok(inspections);
     }

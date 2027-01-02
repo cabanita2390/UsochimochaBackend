@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.order.web;
 
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import com.app.usochicamochabackend.order.application.dto.*;
 import com.app.usochicamochabackend.order.application.port.*;
 import io.swagger.v3.oas.annotations.Operation;
@@ -72,9 +73,15 @@ public class OrderController {
     public ResponseEntity<Page<OrderWithMachineDTO>> getAllOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @Parameter(description = "true = completadas, false = por ejecutar; sin él, todas") @RequestParam(required = false) Boolean ejecutada
+            @Parameter(description = "true = completadas, false = por ejecutar; sin él, todas") @RequestParam(required = false) Boolean ejecutada,
+            @Parameter(description = "Texto que debe aparecer en las columnas de la lista, en todas las páginas") @RequestParam(required = false) String buscar,
+            @Parameter(description = "columna,asc o columna,desc; sin él, lo más reciente primero") @RequestParam(required = false) String orden
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        ConsultaTabla consulta = new ConsultaTabla(buscar, orden);
+        if (!consulta.vacia()) {
+            return ResponseEntity.ok(getAllOrdersUseCase.buscarOrdenes(pageable, ejecutada, consulta));
+        }
         return ResponseEntity.ok(ejecutada == null ? getAllOrdersUseCase.getAllOrders(pageable)
                 : getAllOrdersUseCase.getAllOrders(pageable, ejecutada));
     }
@@ -109,8 +116,14 @@ public class OrderController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) Boolean soloMotos,
-            @Parameter(description = "true = completadas, false = por ejecutar; solo junto con soloMotos") @RequestParam(required = false) Boolean ejecutada) {
+            @Parameter(description = "true = completadas, false = por ejecutar; solo junto con soloMotos") @RequestParam(required = false) Boolean ejecutada,
+            @Parameter(description = "Texto que debe aparecer en las columnas de la lista, en todas las páginas; solo junto con soloMotos") @RequestParam(required = false) String buscar,
+            @Parameter(description = "columna,asc o columna,desc; sin él, lo más reciente primero; solo junto con soloMotos") @RequestParam(required = false) String orden) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        ConsultaTabla consulta = new ConsultaTabla(buscar, orden);
+        if (soloMotos != null && !consulta.vacia()) {
+            return ResponseEntity.ok(getAllVehicleOrdersUseCase.buscarOrdenesVehiculo(pageable, soloMotos, ejecutada, consulta));
+        }
         if (soloMotos != null && ejecutada != null) {
             return ResponseEntity.ok(getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable, soloMotos, ejecutada));
         }

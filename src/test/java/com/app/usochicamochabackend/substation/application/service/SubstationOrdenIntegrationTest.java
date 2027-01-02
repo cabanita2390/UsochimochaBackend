@@ -263,6 +263,27 @@ class SubstationOrdenIntegrationTest {
     }
 
     @Test
+    void listar_buscaEnLoQueMuestraLaTabla() {
+        OrdenResumenResponse asignada = ordenUseCase.crear(pedido(visita("REQUIERE_INTERVENCION").id()), supervisor);
+        OrdenResumenResponse libre = ordenUseCase.crear(new CrearOrdenRequest(visita("CON_HALLAZGOS").id(), "MEDIA",
+                HOY, null, true, correccion.getId(), "Revisar"), supervisor);
+        java.util.function.Function<String, List<Long>> buscar = t -> ordenUseCase.listar(null, null, null, null, null, t,
+                PageRequest.of(0, 20, org.springframework.data.domain.Sort.by("estacion.nombre"))).map(OrdenResumenResponse::id).getContent();
+
+        assertThat(buscar.apply(asignada.consecutivo().toLowerCase())).containsExactly(asignada.id());
+        assertThat(buscar.apply("tecnico ot ALTA")).containsExactly(asignada.id());
+        assertThat(buscar.apply("cualquier operario media")).containsExactly(libre.id());
+        assertThat(buscar.apply(estacion.getNombre().toUpperCase())).hasSize(2);
+        assertThat(buscar.apply(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(HOY))).contains(libre.id());
+        assertThat(buscar.apply("  ")).hasSize(2);
+        assertThat(buscar.apply("%")).isEmpty();
+        assertThat(buscar.apply("nada de esto")).isEmpty();
+        // La visita del hallazgo se encuentra por el número de la orden que la corrige.
+        assertThat(ejecucionUseCase.listarEjecuciones(null, null, null, null, null, null, null, null, null, null, null, null,
+                libre.consecutivo(), PageRequest.of(0, 20)).getContent()).extracting("id").containsExactly(libre.hallazgoEjecucionId());
+    }
+
+    @Test
     void listar_soloOrdenaPorCamposDeLaOrden() {
         ordenUseCase.crear(pedido(visita("CON_HALLAZGOS").id()), supervisor);
 
