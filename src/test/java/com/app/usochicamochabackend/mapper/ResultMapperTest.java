@@ -1,11 +1,18 @@
 package com.app.usochicamochabackend.mapper;
 
 import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
+import com.app.usochicamochabackend.auth.infrastructure.entity.UserEntity;
+import com.app.usochicamochabackend.performance.application.dto.ExecuteAnOrderRequest;
+import com.app.usochicamochabackend.performance.application.dto.LaborRequest;
 import com.app.usochicamochabackend.performance.application.dto.ResultDTO;
+import com.app.usochicamochabackend.performance.application.dto.SparePartRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.app.usochicamochabackend.performance.infrastructure.entity.ResultEntity;
 import com.app.usochicamochabackend.vehicleinspection.infrastructure.entity.InspPreOperativaEntity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,5 +87,43 @@ class ResultMapperTest {
     @DisplayName("toResponseList: lista vacía devuelve lista vacía")
     void toResponseList_Vacia() {
         assertTrue(ResultMapper.toResponseList(java.util.List.of()).isEmpty());
+    }
+
+    @Test
+    @DisplayName("un precio sin escribir vale 0 y no tumba la hoja de vida")
+    void toResponseResult_PreciosVacios() {
+        ResultEntity entity = new ResultEntity();
+        entity.setLaborForce(LaborMapper.toEntity(new LaborRequest(null, true, null, null), null));
+        entity.setSparePart(SparePartMapper.toEntity(new SparePartRequest("", "", "", null, "")));
+
+        assertEquals(BigDecimal.ZERO, ResultMapper.toResponseResult(entity).totalPrice());
+    }
+
+    @Test
+    @DisplayName("quién hizo el arreglo sale con su nombre y nunca con su clave")
+    void toResponseResult_SinClaveDelOperario() throws Exception {
+        UserEntity operario = UserEntity.builder().id(4L).fullName("Ana Ruiz").username("ana").password("$2a$10$hash").build();
+        ResultEntity entity = new ResultEntity();
+        entity.setLaborForce(LaborMapper.toEntity(new LaborRequest(BigDecimal.TEN, true, null, null), operario));
+
+        ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+        String hoja = json.writeValueAsString(ResultMapper.toResponseResult(entity));
+        assertTrue(hoja.contains("\"fullName\":\"Ana Ruiz\""));
+        assertFalse(hoja.contains("password") || hoja.contains("$2a$"));
+        assertFalse(json.writeValueAsString(operario).contains("$2a$"));
+    }
+
+    @Test
+    @DisplayName("ejecutar exige tiempo, descripción y precios que no sean negativos")
+    void toEntity_Exigencias() {
+        OrderEntity orden = new OrderEntity();
+        assertThrows(IllegalArgumentException.class, () -> ResultMapper.toEntity(
+                new ExecuteAnOrderRequest(1L, 0, 0, "Hecho", null, null), orden, null));
+        assertThrows(IllegalArgumentException.class, () -> ResultMapper.toEntity(
+                new ExecuteAnOrderRequest(1L, 1, 0, " ", null, null), orden, null));
+        assertThrows(IllegalArgumentException.class, () -> ResultMapper.toEntity(new ExecuteAnOrderRequest(1L, 1, 0,
+                "Hecho", new LaborRequest(new BigDecimal("-5"), false, "Taller", null), null), orden, null));
+        assertEquals("Hecho", ResultMapper.toEntity(
+                new ExecuteAnOrderRequest(1L, 0, 20, "Hecho", null, null), orden, null).getDescription());
     }
 }

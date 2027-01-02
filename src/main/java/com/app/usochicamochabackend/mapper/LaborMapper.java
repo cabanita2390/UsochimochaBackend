@@ -19,7 +19,7 @@ public class LaborMapper {
         entity.setDate(LocalDateTime.now());
         entity.setPrice(request.price());
         entity.setSameMecanic(request.sameMecanic());
-        entity.setMecanic(request.sameMecanic() ? mechanic : null);
+        entity.setMecanic(Boolean.TRUE.equals(request.sameMecanic()) ? mechanic : null);
         entity.setContractor(request.contractor());
         entity.setObservations(request.observations());
 
@@ -34,7 +34,8 @@ public class LaborMapper {
                 entity.getDate(),
                 entity.getPrice(),
                 entity.getSameMecanic(),
-                entity.getMecanic(),
+                entity.getMecanic() == null ? null : new LaborResponse.Mecanico(entity.getMecanic().getId(),
+                        entity.getMecanic().getFullName(), entity.getMecanic().getUsername()),
                 entity.getContractor(),
                 entity.getObservations()
         );

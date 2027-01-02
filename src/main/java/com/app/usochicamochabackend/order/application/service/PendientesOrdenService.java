@@ -157,8 +157,11 @@ public class PendientesOrdenService implements GetPendientesOrdenUseCase {
     private static List<Area> areasDeVehiculo(boolean moto, InspDetalleMecanicoEntity mecanico,
             InspDetalleDocumentosEntity documentos, InspDetalleElementosEntity elementos) {
         List<Area> areas = new ArrayList<>();
-        // La inspección de moto solo pregunta su estado y los papeles.
+        // La inspección de moto pregunta menos, y con otros títulos (reportMotoColumns en la web).
         if (mecanico != null && moto) {
+            areas.add(new Area("Nivel de Aceite", mecanico.getNivelAceite()));
+            areas.add(new Area("Estado de Llantas", mecanico.getEstadoLlantas()));
+            areas.add(new Area("Estado de Luces", mecanico.getLucesGeneral()));
             areas.add(new Area("Estado ACTUAL", mecanico.getEstadoVisual()));
         } else if (mecanico != null) {
             areas.add(new Area("Aceite", mecanico.getNivelAceite()));
