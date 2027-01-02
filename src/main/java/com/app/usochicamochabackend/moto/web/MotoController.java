@@ -28,6 +28,7 @@ import java.nio.file.Paths;
 
 import java.util.List;
 import java.util.stream.Collectors;
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -137,13 +138,16 @@ public class MotoController {
     }
 
     @GetMapping("/inspections/reports")
-    @Operation(summary = "Todas las inspecciones de motos (paginado)", description = "Retorna todas las inspecciones preoperativas de motocicletas con paginación.")
+    @Operation(summary = "Todas las inspecciones de motos (paginado)", description = "Retorna todas las inspecciones preoperativas de motocicletas con paginación. "
+            + "buscar: texto en cualquier columna de la lista; orden: columna,asc|desc. Los dos miran todas las páginas.")
     public ResponseEntity<Page<VehicleInspectionReportDTO>> getMotoInspectionsLatestPaginated(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String buscar,
+            @RequestParam(required = false) String orden
     ) {
         Pageable pageable = PageRequest.of(page, size);
-        Page<VehicleInspectionReportDTO> inspections = getInspectionsUseCase.getMotoInspectionsPaginated(pageable);
+        Page<VehicleInspectionReportDTO> inspections = getInspectionsUseCase.getMotoInspectionsPaginated(pageable, new ConsultaTabla(buscar, orden));
         return ResponseEntity.ok(inspections);
     }
 

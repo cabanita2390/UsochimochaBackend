@@ -58,4 +58,17 @@ class PendientesOrdenPermisosTest {
         org.mockito.Mockito.verify(getAllVehicleOrdersUseCase).getAllVehicleOrders(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.eq(ejecutada));
     }
+
+    @org.junit.jupiter.api.Test
+    void laBusquedaYElOrdenLleganAlServicio() throws Exception {
+        var admin = authentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(5L, "x"), null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        var consulta = new com.app.usochicamochabackend.common.tabla.ConsultaTabla("frenos", "fecha,asc");
+        mockMvc.perform(get("/api/v1/order/all?ejecutada=false&buscar=frenos&orden=fecha,asc").with(admin)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/order/vehicle/all?soloMotos=true&buscar=frenos&orden=fecha,asc").with(admin)).andExpect(status().isOk());
+        org.mockito.Mockito.verify(getAllOrdersUseCase).buscarOrdenes(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq(consulta));
+        org.mockito.Mockito.verify(getAllVehicleOrdersUseCase).buscarOrdenesVehiculo(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(consulta));
+    }
 }

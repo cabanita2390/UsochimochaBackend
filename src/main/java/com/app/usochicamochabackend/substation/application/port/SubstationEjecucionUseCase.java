@@ -81,8 +81,18 @@ public interface SubstationEjecucionUseCase {
     }
 
     /** elementoId: solo las visitas que marcaron ese elemento (Eléctrico); null = todas. */
+    default Page<EjecucionResponse> listarEjecuciones(
+            Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
+            List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
+            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, Pageable pageable) {
+        return listarEjecuciones(estacionId, fechaInicio, fechaFin, esProgramada, resultado, actividadId,
+                tipoMantenimiento, tipoActividad, seguimiento, disciplina, conOrden, elementoId, null, pageable);
+    }
+
+    /** buscar: palabras que deben aparecer en las columnas de la lista; null = todas. */
     Page<EjecucionResponse> listarEjecuciones(
             Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
             List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
-            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, Pageable pageable);
+            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, String buscar,
+            Pageable pageable);
 }

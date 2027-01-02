@@ -23,9 +23,13 @@ import com.app.usochicamochabackend.review.infrastructure.repository.InspectionR
 import com.app.usochicamochabackend.review.application.dto.ExpirationNotificationDTO;
 import com.app.usochicamochabackend.tire.application.dto.LecturaPresionLlantaResponse;
 import com.app.usochicamochabackend.tire.application.port.PresionLlantasInspeccionUseCase;
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria.Columna;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -44,12 +48,40 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.context.ApplicationEventPublisher;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveInspectionImageUseCase, GetInspectionByIdUseCase, GetInspectionImagesUseCase, GetAllInspectionsWithoutImagesUseCase, GetAllInspectionsForExportUseCase, UpdateInspectionHourMeterUseCase {
+
+    /** Las columnas de la lista en la web ({@code config/table-definitions/dashboard.js}): si allá cambia una, aquí también. */
+    private static final TablaEnMemoria<InspectionFormResponse> TABLA = new TablaEnMemoria<>(List.of(
+            new Columna<>("fecha", InspectionFormResponse::dateStamp),
+            new Columna<>("hora", i -> i.dateStamp() == null ? null : i.dateStamp().toLocalTime()),
+            new Columna<>("maquina", i -> i.machine() == null ? null : Stream.of(i.machine().name(), i.machine().model(),
+                    i.machine().numInterIdentification()).filter(Objects::nonNull).collect(Collectors.joining(" "))),
+            new Columna<>("hourMeter", InspectionFormResponse::hourMeter),
+            new Columna<>("leakStatus", InspectionFormResponse::leakStatus),
+            new Columna<>("brakeStatus", InspectionFormResponse::brakeStatus),
+            new Columna<>("beltsPulleysStatus", InspectionFormResponse::beltsPulleysStatus),
+            new Columna<>("tireLanesStatus", InspectionFormResponse::tireLanesStatus),
+            new Columna<>("presionLlantas", InspectionFormResponse::presionLlantasEstado),
+            new Columna<>("carIgnitionStatus", InspectionFormResponse::carIgnitionStatus),
+            new Columna<>("electricalStatus", InspectionFormResponse::electricalStatus),
+            new Columna<>("mechanicalStatus", InspectionFormResponse::mechanicalStatus),
+            new Columna<>("temperatureStatus", InspectionFormResponse::temperatureStatus),
+            new Columna<>("oilStatus", InspectionFormResponse::oilStatus),
+            new Columna<>("hydraulicStatus", InspectionFormResponse::hydraulicStatus),
+            new Columna<>("coolantStatus", InspectionFormResponse::coolantStatus),
+            new Columna<>("structuralStatus", InspectionFormResponse::structuralStatus),
+            new Columna<>("expirationDateFireExtinguisher", InspectionFormResponse::expirationDateFireExtinguisher),
+            new Columna<>("observations", InspectionFormResponse::observations),
+            new Columna<>("greasingAction", InspectionFormResponse::greasingAction),
+            new Columna<>("greasingObservations", InspectionFormResponse::greasingObservations),
+            new Columna<>("responsable", i -> i.user() == null ? null : i.user().fullName())));
 
     private final NotificationService notificationService;
     private final InspectionRepository inspectionRepository;
@@ -362,17 +394,31 @@ public class InspectionService implements CreateInspectionOnlyDataUseCase, SaveI
     @Override
     public Page<InspectionFormResponse> getAllInspectionsWithoutImages(Pageable pageable) {
         Page<InspectionEntity> inspectionsPage = inspectionRepository.findAll(pageable);
+        List<InspectionFormResponse> filas = conPresiones(inspectionsPage.getContent());
+        registrarConsulta();
+        return new PageImpl<>(filas, pageable, inspectionsPage.getTotalElements());
+    }
+
+    @Override
+    public Page<InspectionFormResponse> buscarInspecciones(Pageable pageable, ConsultaTabla consulta) {
+        Page<InspectionFormResponse> pagina = TABLA.pagina(
+                conPresiones(inspectionRepository.findTodasRecientesPrimero()), consulta, pageable);
+        registrarConsulta();
+        return pagina;
+    }
+
+    private List<InspectionFormResponse> conPresiones(List<InspectionEntity> inspecciones) {
         Map<Long, List<LecturaPresionLlantaResponse>> presiones = presionLlantasUseCase.lecturasPorInspeccionMaquina(
-                inspectionsPage.getContent().stream().map(InspectionEntity::getId).toList());
-        Page<InspectionFormResponse> result = inspectionsPage.map(e -> {
+                inspecciones.stream().map(InspectionEntity::getId).toList());
+        return inspecciones.stream().map(e -> {
             List<LecturaPresionLlantaResponse> lecturas = presiones.getOrDefault(e.getId(), List.of());
             return InspectionMapper.toDto(e, presionLlantasUseCase.resumen(lecturas), lecturas);
-        });
+        }).toList();
+    }
 
+    private void registrarConsulta() {
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() + " ha observado todas las inspecciones el dia " + LocalDateTime.now());
-
-        return result;
     }
 
     @Override

@@ -1,5 +1,15 @@
 package com.app.usochicamochabackend.substation.infrastructure.repository;
 
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
+import com.app.usochicamochabackend.substation.infrastructure.entity.OrdenTrabajoEntity;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.JoinType;
+import java.util.Map;
+import static com.app.usochicamochabackend.common.tabla.BusquedaSql.codigos;
+import static com.app.usochicamochabackend.common.tabla.BusquedaSql.contiene;
+import static com.app.usochicamochabackend.common.tabla.BusquedaSql.contieneFecha;
 import com.app.usochicamochabackend.substation.infrastructure.entity.EjecucionEntity;
 import com.app.usochicamochabackend.substation.infrastructure.entity.HallazgoSeguimientoEntity;
 import jakarta.persistence.criteria.Join;
@@ -100,5 +110,53 @@ public final class EjecucionSpecifications {
             }
             return cb.and(predicados.toArray(new Predicate[0]));
         };
+    }
+
+    // Las etiquetas de la tabla de la web: se busca lo que se ve, no el código.
+    private static final Map<String, String> RESULTADO = Map.of("CONFORME", "Conforme", "CON_HALLAZGOS", "Con hallazgos",
+            "REQUIERE_INTERVENCION", "Requiere intervención");
+    private static final Map<String, String> SEGUIMIENTO = Map.of("ABIERTO", "Sin atender", "EN_PROCESO", "En corrección",
+            "RESUELTO", "Resuelto");
+
+    /** Visitas que tienen todas las palabras en las columnas de la lista; sin texto, todas. */
+    public static Specification<EjecucionEntity> buscar(String texto) {
+        List<String> palabras = ConsultaTabla.palabras(texto);
+        return (root, query, cb) -> palabras.isEmpty() ? cb.conjunction()
+                : cb.and(palabras.stream().map(p -> palabra(root, query, cb, p)).toArray(Predicate[]::new));
+    }
+
+    private static Predicate palabra(Root<EjecucionEntity> root, CriteriaQuery<?> query, CriteriaBuilder cb, String p) {
+        List<Predicate> en = new ArrayList<>();
+        en.add(contieneFecha(cb, root.get("fecha"), p));
+        for (Expression<String> columna : List.<Expression<String>>of(
+                root.join("estacion", JoinType.LEFT).get("nombre"), root.join("disciplina", JoinType.LEFT).get("nombre"),
+                root.join("actividad", JoinType.LEFT).get("nombre"), root.get("descripcionLibre"),
+                root.get("tipoMantenimiento"), root.get("tipoActividad"),
+                root.join("usuario", JoinType.LEFT).get("fullName"), root.join("usuario", JoinType.LEFT).get("username"))) {
+            en.add(contiene(cb, columna, p));
+        }
+        en.add(root.get("resultado").in(codigos(RESULTADO, p)));
+        if ("orden de trabajo".contains(p)) {
+            en.add(cb.isNotNull(root.get("orden")));
+        }
+        if ("cronograma".contains(p)) {
+            en.add(cb.and(cb.isNull(root.get("orden")), cb.isTrue(root.get("esProgramada"))));
+        }
+        if ("imprevisto".contains(p)) {
+            en.add(cb.and(cb.isNull(root.get("orden")), cb.isFalse(root.get("esProgramada"))));
+        }
+        Subquery<Long> seguimiento = query.subquery(Long.class);
+        Root<HallazgoSeguimientoEntity> seg = seguimiento.from(HallazgoSeguimientoEntity.class);
+        seguimiento.select(seg.get("id")).where(cb.equal(seg.get("ejecucion"), root),
+                seg.get("estado").in(codigos(SEGUIMIENTO, p)), cb.isTrue(seg.get("status")));
+        en.add(cb.exists(seguimiento));
+        // «En corrección · OT-EB-00003»: la orden que corrige el hallazgo.
+        Subquery<Long> correccion = query.subquery(Long.class);
+        Root<OrdenTrabajoEntity> ot = correccion.from(OrdenTrabajoEntity.class);
+        correccion.select(ot.get("id")).where(cb.equal(ot.get("ejecucionOrigen"), root), cb.isTrue(ot.get("status")),
+                ot.get("estado").in(OrdenTrabajoEntity.ASIGNADA, OrdenTrabajoEntity.POR_VERIFICAR),
+                contiene(cb, ot.get("consecutivo"), p));
+        en.add(cb.exists(correccion));
+        return cb.or(en.toArray(new Predicate[0]));
     }
 }

@@ -143,7 +143,7 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
     @Override
     @Transactional(readOnly = true)
     public Page<OrdenResumenResponse> listar(List<String> estados, Long estacionId, String prioridad, Boolean vencidas,
-            String disciplina, Pageable pageable) {
+            String disciplina, String buscar, Pageable pageable) {
         // Solo campos propios de la orden: con ?sort=asignadoA.password Spring ordenaba por el hash de
         // la contraseña de los usuarios (y deja adivinarlo comparando posiciones).
         pageable.getSort().forEach(o -> {
@@ -155,7 +155,7 @@ public class SubstationOrdenService implements SubstationOrdenUseCase {
         Pageable pagina = Paginas.estable(pageable, Sort.by(Sort.Direction.DESC, "creadoEn", "id"));
         LocalDate hoy = calendario.hoy();
         return ordenRepository.findAll(OrdenTrabajoSpecifications.conFiltros(estados, estacionId, prioridad, vencidas,
-                        disciplina, null, hoy), pagina)
+                        disciplina, null, hoy).and(OrdenTrabajoSpecifications.buscar(buscar)), pagina)
                 .map(o -> OrdenResumenResponse.fromEntity(o, hoy));
     }
 

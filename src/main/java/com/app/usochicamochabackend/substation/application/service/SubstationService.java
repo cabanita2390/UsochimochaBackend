@@ -910,7 +910,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
     public Page<EjecucionResponse> listarEjecuciones(
             Long estacionId, LocalDate fechaInicio, LocalDate fechaFin, Boolean esProgramada,
             List<String> resultado, Long actividadId, String tipoMantenimiento, String tipoActividad,
-            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, Pageable pageable) {
+            List<String> seguimiento, String disciplina, Boolean conOrden, Long elementoId, String buscar,
+            Pageable pageable) {
         // Sin rango: todo lo que el registro acepta (ver validarPeriodo). Antes el tope era "hoy" en la
         // zona del servidor, y una visita con fecha de mañana (teléfono en UTC de noche, que en Colombia
         // todavía es hoy) no aparecía en la lista aunque ya estaba guardada.
@@ -918,7 +919,8 @@ public class SubstationService implements SubstationCatalogUseCase, SubstationEj
         LocalDate hasta = fechaFin != null ? fechaFin : LocalDate.of(calendario.anioActual() + AÑOS_FUTUROS_PERMITIDOS, 12, 31);
         var spec = EjecucionSpecifications.filtrar(
                 estacionId, desde, hasta, esProgramada, resultado, actividadId, tipoMantenimiento, tipoActividad,
-                seguimiento, disciplina, conOrden, elementoId);
+                seguimiento, disciplina, conOrden, elementoId)
+                .and(EjecucionSpecifications.buscar(buscar));
         Page<EjecucionEntity> pagina = ejecucionRepository.findAll(spec,
                 Paginas.estable(pageable, Sort.by(Sort.Direction.DESC, "fecha")));
         Map<Long, EjecucionResponse> respuestas = toResponses(pagina.getContent());

@@ -38,6 +38,10 @@ public interface InspectionRepository extends JpaRepository<InspectionEntity, Lo
             + "ORDER BY i.id DESC")
     List<InspectionEntity> findUltimasPorMaquinaActiva();
 
+    /** Todas, también las antiguas sin usuario; primero la registrada de última. */
+    @Query("SELECT i FROM InspectionEntity i LEFT JOIN FETCH i.machine LEFT JOIN FETCH i.user ORDER BY i.id DESC")
+    List<InspectionEntity> findTodasRecientesPrimero();
+
     @Query("SELECT i FROM InspectionEntity i JOIN FETCH i.machine JOIN FETCH i.user")
     List<InspectionEntity> findAllWithMachineAndUser();
 }
