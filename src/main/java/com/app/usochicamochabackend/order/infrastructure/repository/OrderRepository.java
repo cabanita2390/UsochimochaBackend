@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.order.infrastructure.repository;
 
+import com.app.usochicamochabackend.order.application.service.FilaOrden;
 import com.app.usochicamochabackend.order.infrastructure.entity.OrderEntity;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
@@ -60,6 +61,19 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 
     @Query("SELECT o FROM OrderEntity o WHERE o.vehicleInspection.idVehiculo = :vehiculoId AND " + EJECUTADA + " ORDER BY o.id")
     List<OrderEntity> delVehiculo(@Param("vehiculoId") Integer vehiculoId, @Param("ejecutada") boolean ejecutada);
+
+    /** Las columnas de la lista de órdenes de máquinas, sin cargar cada orden completa; primero la más reciente. */
+    @Query("SELECT new com.app.usochicamochabackend.order.application.service.FilaOrden(o.id, o.consecutive, o.description, "
+            + "o.status, o.date, m.name, m.model, m.numInterIdentification) "
+            + "FROM OrderEntity o JOIN o.inspection i LEFT JOIN i.machine m ORDER BY o.id DESC")
+    List<FilaOrden> filasDeMaquinaria();
+
+    /** Lo mismo para vehículos o motos. */
+    @Query("SELECT new com.app.usochicamochabackend.order.application.service.FilaOrden(o.id, o.consecutive, o.description, "
+            + "o.status, o.date, v.placa, ma.descripcion, t.nombreTipo) "
+            + "FROM OrderEntity o JOIN o.vehicleInspection vi LEFT JOIN vi.vehiculo v LEFT JOIN v.marca ma LEFT JOIN v.tipoVehiculo t "
+            + "WHERE (CASE WHEN LOWER(COALESCE(t.nombreTipo, '')) = 'motocicleta' THEN TRUE ELSE FALSE END) = :motos ORDER BY o.id DESC")
+    List<FilaOrden> filasDeVehiculos(@Param("motos") boolean motos);
 
     /** De motos o de los demás vehículos (incluye los que no tienen tipo). */
     @Query("SELECT o FROM OrderEntity o JOIN o.vehicleInspection vi LEFT JOIN vi.vehiculo v LEFT JOIN v.tipoVehiculo t WHERE "

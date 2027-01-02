@@ -21,8 +21,14 @@ public interface SubstationOrdenUseCase {
 
     OrdenResumenResponse crear(CrearOrdenRequest request, UserPrincipal usuario);
 
+    default Page<OrdenResumenResponse> listar(List<String> estados, Long estacionId, String prioridad, Boolean vencidas,
+            String disciplina, Pageable pageable) {
+        return listar(estados, estacionId, prioridad, vencidas, disciplina, null, pageable);
+    }
+
+    /** buscar: palabras que deben aparecer en las columnas de la lista; null = todas. */
     Page<OrdenResumenResponse> listar(List<String> estados, Long estacionId, String prioridad, Boolean vencidas,
-            String disciplina, Pageable pageable);
+            String disciplina, String buscar, Pageable pageable);
 
     OrdenDetalleResponse detalle(Long id);
 

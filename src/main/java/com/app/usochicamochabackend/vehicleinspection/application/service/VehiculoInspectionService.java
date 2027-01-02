@@ -42,6 +42,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria.Columna;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -51,6 +54,24 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 @Slf4j
 public class VehiculoInspectionService implements CreateVehiculoInspectionUseCase, GetVehicleInspectionsUseCase {
+
+    /** Las columnas de la lista de motos en la web ({@code reportMotoColumns}): si allá cambia una, aquí también. */
+    private static final TablaEnMemoria<VehicleInspectionReportDTO> TABLA_MOTOS = new TablaEnMemoria<>(List.of(
+            new Columna<>("fecha", VehicleInspectionReportDTO::fechaRegistro),
+            new Columna<>("hora", i -> i.fechaRegistro() == null ? null : i.fechaRegistro().toLocalTime()),
+            new Columna<>("placa", VehicleInspectionReportDTO::placa),
+            new Columna<>("area", VehicleInspectionReportDTO::areaOrganizacional),
+            new Columna<>("ubic", VehicleInspectionReportDTO::ubicacion),
+            new Columna<>("km", VehicleInspectionReportDTO::kilometraje),
+            new Columna<>("checkSoat", VehicleInspectionReportDTO::checkSoat),
+            new Columna<>("checkTecno", VehicleInspectionReportDTO::checkTecno),
+            new Columna<>("nivelAceite", VehicleInspectionReportDTO::nivelAceite),
+            new Columna<>("estadoLlantas", VehicleInspectionReportDTO::estadoLlantas),
+            new Columna<>("lucesGeneral", VehicleInspectionReportDTO::lucesGeneral),
+            new Columna<>("estadoVisual", VehicleInspectionReportDTO::estadoVisual),
+            new Columna<>("presion", VehicleInspectionReportDTO::presionLlantasEstado),
+            new Columna<>("observacionesFinales", VehicleInspectionReportDTO::observacionesFinales),
+            new Columna<>("responsable", VehicleInspectionReportDTO::responsable)));
 
     private final InspPreOperativaRepository inspPreOperativaRepository;
     private final InspDetalleMecanicoRepository detalleMecanicoRepository;
@@ -376,18 +397,28 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
         return null;
     }
 
+    private static <T> Map<Long, T> porInspeccion(List<T> detalles, java.util.function.Function<T, Long> id) {
+        return detalles.stream().collect(java.util.stream.Collectors.toMap(id, d -> d, (a, b) -> a));
+    }
+
     private List<VehicleInspectionReportDTO> mapToReportDTO(List<InspPreOperativaEntity> inspections) {
         List<VehicleInspectionReportDTO> reportList = new java.util.ArrayList<>();
         Map<Long, List<LecturaPresionLlantaResponse>> presiones = presionLlantasUseCase.lecturasPorInspeccionVehiculo(
                 inspections.stream().map(InspPreOperativaEntity::getIdInspeccion).toList());
+        // Los detalles de todas en una consulta por tabla: antes eran cuatro por inspección.
+        List<Long> ids = inspections.stream().map(InspPreOperativaEntity::getIdInspeccion).toList();
+        var mecanicos = porInspeccion(detalleMecanicoRepository.findByIdInspeccionIn(ids), InspDetalleMecanicoEntity::getIdInspeccion);
+        var documentosDe = porInspeccion(detalleDocumentosRepository.findByIdInspeccionIn(ids), InspDetalleDocumentosEntity::getIdInspeccion);
+        var elementosDe = porInspeccion(detalleElementosRepository.findByIdInspeccionIn(ids), InspDetalleElementosEntity::getIdInspeccion);
+        var saludDe = porInspeccion(detalleSaludRepository.findByIdInspeccionIn(ids), InspDetalleSaludEntity::getIdInspeccion);
 
         for (InspPreOperativaEntity inspection : inspections) {
             Long id = inspection.getIdInspeccion();
             List<LecturaPresionLlantaResponse> lecturas = presiones.getOrDefault(id, List.of());
-            var mecanico = detalleMecanicoRepository.findByIdInspeccion(id).orElse(new InspDetalleMecanicoEntity());
-            var documentos = detalleDocumentosRepository.findByIdInspeccion(id).orElse(new InspDetalleDocumentosEntity());
-            var elementos = detalleElementosRepository.findByIdInspeccion(id).orElse(new InspDetalleElementosEntity());
-            var salud = detalleSaludRepository.findByIdInspeccion(id).orElse(new InspDetalleSaludEntity());
+            var mecanico = mecanicos.getOrDefault(id, new InspDetalleMecanicoEntity());
+            var documentos = documentosDe.getOrDefault(id, new InspDetalleDocumentosEntity());
+            var elementos = elementosDe.getOrDefault(id, new InspDetalleElementosEntity());
+            var salud = saludDe.getOrDefault(id, new InspDetalleSaludEntity());
             var vehicle = inspection.getVehiculo();
 
             reportList.add(new VehicleInspectionReportDTO(
@@ -759,15 +790,14 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
         return value ? "Si" : "No";
     }
 
-    public Page<VehicleInspectionReportDTO> getMotoInspectionsPaginated(Pageable pageable) {
-        List<InspPreOperativaEntity> allMotoInspections = listMotoInspectionEntitiesNewestFirst();
-        List<VehicleInspectionReportDTO> reportDTOs = mapToReportDTO(allMotoInspections);
-
-        int start = (int) pageable.getOffset();
-        int end = Math.min(start + pageable.getPageSize(), reportDTOs.size());
-        List<VehicleInspectionReportDTO> pageContent = reportDTOs.subList(start, end);
-
-        return new PageImpl<>(pageContent, pageable, reportDTOs.size());
+    @Override
+    public Page<VehicleInspectionReportDTO> getMotoInspectionsPaginated(Pageable pageable, ConsultaTabla consulta) {
+        List<InspPreOperativaEntity> motos = listMotoInspectionEntitiesNewestFirst();
+        if (!consulta.vacia()) {
+            return TABLA_MOTOS.pagina(mapToReportDTO(motos), consulta, pageable);
+        }
+        Page<InspPreOperativaEntity> pagina = TablaEnMemoria.cortar(motos, pageable);
+        return new PageImpl<>(mapToReportDTO(pagina.getContent()), pageable, pagina.getTotalElements());
     }
 
     /** La inspección (de vehículo o moto) que el móvil ya envió con este UUID, si existe. */

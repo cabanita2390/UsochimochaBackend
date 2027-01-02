@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.order.application.service;
 
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
 import com.app.usochicamochabackend.auth.infrastructure.entity.UserEntity;
@@ -24,6 +25,7 @@ import com.app.usochicamochabackend.vehicleinspection.infrastructure.repository.
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -32,6 +34,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -119,7 +124,25 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
         Page<OrderEntity> orders = ejecutada == null
                 ? orderRepository.findAllByInspectionIsNotNull(pageable)
                 : orderRepository.deMaquinaria(ejecutada, pageable);
+        return respuestaMaquinaria(orders);
+    }
 
+    @Override
+    public Page<OrderWithMachineDTO> buscarOrdenes(Pageable pageable, Boolean ejecutada, ConsultaTabla consulta) {
+        return respuestaMaquinaria(buscar(orderRepository.filasDeMaquinaria(), ejecutada, consulta, pageable));
+    }
+
+    /** Busca y ordena con las columnas de la lista y solo carga completas las órdenes de la página. */
+    private Page<OrderEntity> buscar(List<FilaOrden> filas, Boolean ejecutada, ConsultaTabla consulta, Pageable pageable) {
+        Page<FilaOrden> pagina = FilaOrden.TABLA.pagina(
+                filas.stream().filter(f -> ejecutada == null || f.ejecutada() == ejecutada).toList(), consulta, pageable);
+        Map<Long, OrderEntity> ordenes = orderRepository.findAllById(pagina.map(FilaOrden::id).getContent()).stream()
+                .collect(Collectors.toMap(OrderEntity::getId, Function.identity()));
+        return new PageImpl<>(pagina.getContent().stream().map(f -> ordenes.get(f.id())).filter(Objects::nonNull).toList(),
+                pageable, pagina.getTotalElements());
+    }
+
+    private Page<OrderWithMachineDTO> respuestaMaquinaria(Page<OrderEntity> orders) {
         UserPrincipal userPrincipal = (UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         saveActionUseCase.save("El usuario " + userPrincipal.username() +
                 " ha observado todas la ordenes de trabajo asigandas");
@@ -224,6 +247,12 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
     @Override
     public Page<OrderWithVehicleDTO> getAllVehicleOrders(Pageable pageable, boolean soloMotos, boolean ejecutada) {
         return respuesta(orderRepository.deVehiculos(soloMotos, ejecutada, pageable));
+    }
+
+    @Override
+    public Page<OrderWithVehicleDTO> buscarOrdenesVehiculo(Pageable pageable, boolean soloMotos, Boolean ejecutada,
+            ConsultaTabla consulta) {
+        return respuesta(buscar(orderRepository.filasDeVehiculos(soloMotos), ejecutada, consulta, pageable));
     }
 
     private Page<OrderWithVehicleDTO> respuesta(Page<OrderEntity> orders) {

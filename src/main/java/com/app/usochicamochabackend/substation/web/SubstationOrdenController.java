@@ -49,15 +49,16 @@ public class SubstationOrdenController {
     @GetMapping
     @Operation(summary = "Órdenes de trabajo, con filtros opcionales",
             description = "estado acepta varios valores separados por coma (ej. estado=ASIGNADA,POR_VERIFICAR). "
-                    + "vencidas=true deja las que siguen en curso con la fecha límite pasada. Por defecto, las más recientes primero.")
+                    + "vencidas=true deja las que siguen en curso con la fecha límite pasada. buscar deja las que tienen esas palabras en las columnas de la lista. Por defecto, las más recientes primero.")
     public ResponseEntity<Page<OrdenResumenResponse>> listar(
             @RequestParam(required = false) List<String> estado,
             @RequestParam(required = false) Long estacionId,
             @RequestParam(required = false) String prioridad,
             @RequestParam(required = false) Boolean vencidas,
             @RequestParam(required = false) String disciplina,
+            @RequestParam(required = false) String buscar,
             Pageable pageable) {
-        return ResponseEntity.ok(ordenUseCase.listar(estado, estacionId, prioridad, vencidas, disciplina, pageable));
+        return ResponseEntity.ok(ordenUseCase.listar(estado, estacionId, prioridad, vencidas, disciplina, buscar, pageable));
     }
 
     @GetMapping("/operarios")
