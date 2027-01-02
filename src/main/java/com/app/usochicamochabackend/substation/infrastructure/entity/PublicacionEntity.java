@@ -41,6 +41,15 @@ public class PublicacionEntity {
     @Column(nullable = false)
     private Integer bajas;
 
+    /** Citas que cambiaron de semana (V76). */
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer semanas = 0;
+
+    /** Por qué se hizo; obligatorio en lo que pide un supervisor, opcional en lo que publica un administrador (V76). */
+    @Column(length = 500)
+    private String comentario;
+
     @Column(nullable = false)
     @Builder.Default
     private Boolean inicial = false;

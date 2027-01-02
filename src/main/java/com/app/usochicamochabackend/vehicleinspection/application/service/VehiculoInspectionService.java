@@ -9,6 +9,9 @@ import com.app.usochicamochabackend.vehicle.infrastructure.repository.VehicleRep
 import com.app.usochicamochabackend.vehicleinspection.application.dto.*;
 import com.app.usochicamochabackend.notifications.application.NotificationService;
 import com.app.usochicamochabackend.notifications.application.PreventiveAlertCalculationService;
+import com.app.usochicamochabackend.notifications.application.RecalculoAlertasPreventivas;
+import com.app.usochicamochabackend.tire.application.dto.LecturaPresionLlantaResponse;
+import com.app.usochicamochabackend.tire.application.port.PresionLlantasInspeccionUseCase;
 import com.app.usochicamochabackend.vehicleinspection.application.port.CreateVehiculoInspectionUseCase;
 import com.app.usochicamochabackend.vehicleinspection.application.port.GetVehicleInspectionsUseCase;
 import com.app.usochicamochabackend.vehicleinspection.infrastructure.entity.*;
@@ -39,6 +42,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria;
+import com.app.usochicamochabackend.common.tabla.TablaEnMemoria.Columna;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -48,6 +54,24 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 @Slf4j
 public class VehiculoInspectionService implements CreateVehiculoInspectionUseCase, GetVehicleInspectionsUseCase {
+
+    /** Las columnas de la lista de motos en la web ({@code reportMotoColumns}): si allá cambia una, aquí también. */
+    private static final TablaEnMemoria<VehicleInspectionReportDTO> TABLA_MOTOS = new TablaEnMemoria<>(List.of(
+            new Columna<>("fecha", VehicleInspectionReportDTO::fechaRegistro),
+            new Columna<>("hora", i -> i.fechaRegistro() == null ? null : i.fechaRegistro().toLocalTime()),
+            new Columna<>("placa", VehicleInspectionReportDTO::placa),
+            new Columna<>("area", VehicleInspectionReportDTO::areaOrganizacional),
+            new Columna<>("ubic", VehicleInspectionReportDTO::ubicacion),
+            new Columna<>("km", VehicleInspectionReportDTO::kilometraje),
+            new Columna<>("checkSoat", VehicleInspectionReportDTO::checkSoat),
+            new Columna<>("checkTecno", VehicleInspectionReportDTO::checkTecno),
+            new Columna<>("nivelAceite", VehicleInspectionReportDTO::nivelAceite),
+            new Columna<>("estadoLlantas", VehicleInspectionReportDTO::estadoLlantas),
+            new Columna<>("lucesGeneral", VehicleInspectionReportDTO::lucesGeneral),
+            new Columna<>("estadoVisual", VehicleInspectionReportDTO::estadoVisual),
+            new Columna<>("presion", VehicleInspectionReportDTO::presionLlantasEstado),
+            new Columna<>("observacionesFinales", VehicleInspectionReportDTO::observacionesFinales),
+            new Columna<>("responsable", VehicleInspectionReportDTO::responsable)));
 
     private final InspPreOperativaRepository inspPreOperativaRepository;
     private final InspDetalleMecanicoRepository detalleMecanicoRepository;
@@ -61,7 +85,9 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
     private final VehicleDocumentStorageService vehicleDocumentStorageService;
     private final NotificationService notificationService;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
+    private final RecalculoAlertasPreventivas recalculoAlertas;
     private final SaveActionUseCase saveActionUseCase;
+    private final PresionLlantasInspeccionUseCase presionLlantasUseCase;
 
     /**
      * POST — Guarda la inspección pre-operativa en las 5 tablas de inspección
@@ -70,6 +96,12 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
     @Override
     @Transactional
     public VehiculoInspectionResponse create(VehiculoInspectionRequest req, UserPrincipal inspector) {
+        // Reintento del móvil (sin señal, respuesta perdida): la inspección ya está, no se crea otra.
+        String uuidCliente = uuidCliente(req.uuidCliente());
+        Optional<VehiculoInspectionResponse> yaRegistrada = buscarPorUuidCliente(uuidCliente);
+        if (yaRegistrada.isPresent()) {
+            return yaRegistrada.get();
+        }
 
         // ── Resolver idVehiculo a partir de la placa ─────────────────────────
         String placaNorm = InputTextNormalizer.normalizePlaca(req.placaVehiculo());
@@ -88,6 +120,7 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
                 .aprobadoRuta(req.aprobadoRuta())
                 .observacionesFinales(req.observacionesFinales())
                 .idUbicacion(resolveIdUbicacionForNewInspection(req, vehicle))
+                .uuidCliente(uuidCliente)
                 .build();
 
         InspPreOperativaEntity saved = inspPreOperativaRepository.save(cabecera);
@@ -108,13 +141,13 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
 
         // ── 3: insp_detalle_documentos ────────────────────────────────────────
         // Check visual del inspector (Vigente / Próximo a Vencer / Vencido)
-        // Nota: checkLicencia viene en el DTO pero no se guarda en BD (solo SOAT, TECNO, EXTINTOR)
         detalleDocumentosRepository.save(
                 InspDetalleDocumentosEntity.builder()
                         .idInspeccion(idInspeccion)
                         .checkSoat(req.checkSoat())
                         .checkTecno(req.checkTecno())
                         .checkExtintor(req.checkExtintor())
+                        .checkLicencia(textoCorto(req.checkLicencia()))
                         .build());
 
         // ── 4: insp_detalle_elementos ─────────────────────────────────────────
@@ -140,6 +173,9 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
                         .conscienteResponsabilidad(req.conscienteResponsabilidad())
                         .build());
 
+        // ── 6: insp_presion_llanta (solo reporte: fuera de rango no bloquea) ──
+        presionLlantasUseCase.registrarParaInspeccionVehiculo(idVehiculo, idInspeccion, req.presionesLlantas());
+
         mergeDocumentsFromInspectionRequest(idVehiculo, req, inspector);
 
         // ── Actualizar kilometraje y fecha de último reporte (monitoreo) ───────
@@ -164,9 +200,9 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
         }
         String updateEvent = tipoNombre.contains("MOTO") ? "moto-inspections-updated" : "vehicle-inspections-updated";
 
-        // Recalcular alertas de inmediato: el kilometraje reportado pudo haber cruzado
-        // el umbral de cambio de aceite.
-        preventiveAlertCalculationService.calculateAndEmitAlerts();
+        // El kilometraje reportado pudo cruzar el umbral de cambio de aceite: las alertas se
+        // recalculan en segundo plano después de guardar, sin demorar la respuesta al móvil.
+        recalculoAlertas.solicitar();
         notificationService.notifyDataUpdate(updateEvent);
 
         saveActionUseCase.save("El usuario " + inspector.username() + " ha registrado una inspección para el vehículo " + placaNorm);
@@ -208,6 +244,13 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
             return;
         }
         saveDocument(new VehicleDocumentRequest(idVehiculo, tipoBd, fecha, imagenUrl, null), registradoPor);
+    }
+
+    /** Hasta 20 caracteres (tamaño de la columna); vacío = null. */
+    public static String textoCorto(String s) {
+        if (s == null || s.isBlank()) return null;
+        String t = s.trim();
+        return t.length() > 20 ? t.substring(0, 20) : t;
     }
 
     private static String blankToNull(String s) {
@@ -354,15 +397,28 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
         return null;
     }
 
+    private static <T> Map<Long, T> porInspeccion(List<T> detalles, java.util.function.Function<T, Long> id) {
+        return detalles.stream().collect(java.util.stream.Collectors.toMap(id, d -> d, (a, b) -> a));
+    }
+
     private List<VehicleInspectionReportDTO> mapToReportDTO(List<InspPreOperativaEntity> inspections) {
         List<VehicleInspectionReportDTO> reportList = new java.util.ArrayList<>();
+        Map<Long, List<LecturaPresionLlantaResponse>> presiones = presionLlantasUseCase.lecturasPorInspeccionVehiculo(
+                inspections.stream().map(InspPreOperativaEntity::getIdInspeccion).toList());
+        // Los detalles de todas en una consulta por tabla: antes eran cuatro por inspección.
+        List<Long> ids = inspections.stream().map(InspPreOperativaEntity::getIdInspeccion).toList();
+        var mecanicos = porInspeccion(detalleMecanicoRepository.findByIdInspeccionIn(ids), InspDetalleMecanicoEntity::getIdInspeccion);
+        var documentosDe = porInspeccion(detalleDocumentosRepository.findByIdInspeccionIn(ids), InspDetalleDocumentosEntity::getIdInspeccion);
+        var elementosDe = porInspeccion(detalleElementosRepository.findByIdInspeccionIn(ids), InspDetalleElementosEntity::getIdInspeccion);
+        var saludDe = porInspeccion(detalleSaludRepository.findByIdInspeccionIn(ids), InspDetalleSaludEntity::getIdInspeccion);
 
         for (InspPreOperativaEntity inspection : inspections) {
             Long id = inspection.getIdInspeccion();
-            var mecanico = detalleMecanicoRepository.findByIdInspeccion(id).orElse(new InspDetalleMecanicoEntity());
-            var documentos = detalleDocumentosRepository.findByIdInspeccion(id).orElse(new InspDetalleDocumentosEntity());
-            var elementos = detalleElementosRepository.findByIdInspeccion(id).orElse(new InspDetalleElementosEntity());
-            var salud = detalleSaludRepository.findByIdInspeccion(id).orElse(new InspDetalleSaludEntity());
+            List<LecturaPresionLlantaResponse> lecturas = presiones.getOrDefault(id, List.of());
+            var mecanico = mecanicos.getOrDefault(id, new InspDetalleMecanicoEntity());
+            var documentos = documentosDe.getOrDefault(id, new InspDetalleDocumentosEntity());
+            var elementos = elementosDe.getOrDefault(id, new InspDetalleElementosEntity());
+            var salud = saludDe.getOrDefault(id, new InspDetalleSaludEntity());
             var vehicle = inspection.getVehiculo();
 
             reportList.add(new VehicleInspectionReportDTO(
@@ -391,6 +447,7 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
                 documentos.getCheckSoat(),
                 documentos.getCheckTecno(),
                 documentos.getCheckExtintor(),
+                documentos.getCheckLicencia(),
                 
                 elementos.getTieneBotiquin(),
                 elementos.getTieneSeñalizacion(),
@@ -407,7 +464,10 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
 
                 null,  // mechanicName - no disponible en inspección
                 null,  // contractorName - no disponible en inspección
-                null   // timeSpent - no disponible en inspección
+                null,  // timeSpent - no disponible en inspección
+
+                presionLlantasUseCase.resumen(lecturas),
+                lecturas
             ));
         }
         return reportList;
@@ -730,14 +790,32 @@ public class VehiculoInspectionService implements CreateVehiculoInspectionUseCas
         return value ? "Si" : "No";
     }
 
-    public Page<VehicleInspectionReportDTO> getMotoInspectionsPaginated(Pageable pageable) {
-        List<InspPreOperativaEntity> allMotoInspections = listMotoInspectionEntitiesNewestFirst();
-        List<VehicleInspectionReportDTO> reportDTOs = mapToReportDTO(allMotoInspections);
-
-        int start = (int) pageable.getOffset();
-        int end = Math.min(start + pageable.getPageSize(), reportDTOs.size());
-        List<VehicleInspectionReportDTO> pageContent = reportDTOs.subList(start, end);
-
-        return new PageImpl<>(pageContent, pageable, reportDTOs.size());
+    @Override
+    public Page<VehicleInspectionReportDTO> getMotoInspectionsPaginated(Pageable pageable, ConsultaTabla consulta) {
+        List<InspPreOperativaEntity> motos = listMotoInspectionEntitiesNewestFirst();
+        if (!consulta.vacia()) {
+            return TABLA_MOTOS.pagina(mapToReportDTO(motos), consulta, pageable);
+        }
+        Page<InspPreOperativaEntity> pagina = TablaEnMemoria.cortar(motos, pageable);
+        return new PageImpl<>(mapToReportDTO(pagina.getContent()), pageable, pagina.getTotalElements());
     }
+
+    /** La inspección (de vehículo o moto) que el móvil ya envió con este UUID, si existe. */
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<VehiculoInspectionResponse> buscarPorUuidCliente(String uuidCliente) {
+        return uuidCliente == null ? Optional.empty()
+                : inspPreOperativaRepository.findByUuidCliente(uuidCliente)
+                        .map(i -> new VehiculoInspectionResponse(i.getIdInspeccion(), "La inspección ya estaba registrada"));
+    }
+
+    /** UUID del móvil limpio; null si no viene o no cabe en la columna (se registra como antes, sin protección). */
+    public static String uuidCliente(String valor) {
+        if (valor == null || valor.isBlank()) {
+            return null;
+        }
+        String limpio = valor.trim();
+        return limpio.length() <= 36 ? limpio : null;
+    }
+
 }

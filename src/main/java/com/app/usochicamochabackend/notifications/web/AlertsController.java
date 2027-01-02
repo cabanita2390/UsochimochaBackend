@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.notifications.web;
 
+import com.app.usochicamochabackend.actions.application.port.SaveActionUseCase;
 import com.app.usochicamochabackend.notifications.application.PreventiveAlertCalculationService;
 import com.app.usochicamochabackend.notifications.application.dto.PreventiveAlertDTO;
 import com.app.usochicamochabackend.notifications.infrastructure.repository.PreventiveAlertRepository;
@@ -12,7 +13,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -24,6 +24,7 @@ public class AlertsController {
     private final PreventiveAlertRepository alertRepository;
     private final PreventiveAlertCalculationService preventiveAlertCalculationService;
     private final OilChangeRepository oilChangeRepository;
+    private final SaveActionUseCase saveActionUseCase;
 
     /**
      * GET /api/v1/alerts - Obtener alertas preventivas con paginación y filtros
@@ -34,7 +35,6 @@ public class AlertsController {
      * @return Page de PreventiveAlertDTO
      */
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Page<PreventiveAlertDTO>> getAllAlerts(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size,
@@ -68,11 +68,11 @@ public class AlertsController {
      * @return PreventiveAlertDTO
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<PreventiveAlertDTO> getAlert(@PathVariable Long id) {
         log.debug("📋 Obteniendo alerta con ID: {}", id);
 
         return alertRepository.findById(id)
+                .filter(alert -> Boolean.TRUE.equals(alert.getStatus())) // retirada = no existe para la web
                 .map(alert -> {
                     log.info("✅ Alerta encontrada: {}", alert.getId());
                     return ResponseEntity.ok(PreventiveAlertDTO.fromEntity(alert));
@@ -92,7 +92,6 @@ public class AlertsController {
      * @return Page de PreventiveAlertDTO
      */
     @GetMapping("/by-asset/{assetId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Page<PreventiveAlertDTO>> getAlertsByAsset(
             @PathVariable String assetId,
             @RequestParam(defaultValue = "0") int page,
@@ -115,7 +114,6 @@ public class AlertsController {
      * @return JSON con conteos: {amarillo: X, rojo: Y, verde: Z, total: W}
      */
     @GetMapping("/count")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<AlertCountDTO> getAlertCounts() {
         log.debug("📊 Obteniendo conteo de alertas");
 
@@ -138,7 +136,6 @@ public class AlertsController {
      * @return Mensaje indicando cuántas alertas se limpiaron
      */
     @DeleteMapping("/cleanup")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CleanupResultDTO> cleanupOldAlerts() {
         log.info("🧹 Limpiando alertas antiguas con IDs numéricos...");
 
@@ -148,21 +145,25 @@ public class AlertsController {
             var machineAlerts = alertRepository.findByAlertType("OIL_CHANGE_MACHINE", PageRequest.of(0, Integer.MAX_VALUE))
                     .getContent();
 
+            // Borrado lógico (regla del proyecto): status = false, la fila queda.
             long deletedCount = 0;
             for (var alert : machineAlerts) {
-                if (alert.getAssetId() != null && alert.getAssetId().matches("\\d+")) {
-                    alertRepository.delete(alert);
-                    deletedCount++;
+                if (Boolean.TRUE.equals(alert.getStatus())
+                        && alert.getAssetId() != null && alert.getAssetId().matches("\\d+")) {
+                    deletedCount += alertRepository.desactivar(alert.getId());
                 }
             }
 
             log.info("✅ {} alertas antiguas de máquinas eliminadas", deletedCount);
+            if (deletedCount > 0) {
+                saveActionUseCase.save("Limpieza de alertas: " + deletedCount + " alertas antiguas de máquinas retiradas");
+            }
 
             return ResponseEntity.ok(new CleanupResultDTO(true, deletedCount + " alertas eliminadas"));
         } catch (Exception e) {
             log.error("❌ Error limpiando alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CleanupResultDTO(false, "Error: " + e.getMessage())
+                    new CleanupResultDTO(false, "No se pudo limpiar las alertas. Revise el log del servidor.")
             );
         }
     }
@@ -174,7 +175,6 @@ public class AlertsController {
      * @return Mensaje indicando que el cálculo fue completado
      */
     @PostMapping("/refresh")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CalculationResultDTO> refreshAlerts() {
         log.info("🔄 Refrescando alertas para usuario autenticado...");
 
@@ -202,7 +202,7 @@ public class AlertsController {
         } catch (Exception e) {
             log.error("❌ Error al refrescar alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CalculationResultDTO(false, "Error: " + e.getMessage(), 0, 0, 0)
+                    new CalculationResultDTO(false, "No se pudo recalcular las alertas. Revise el log del servidor.", 0, 0, 0)
             );
         }
     }
@@ -215,7 +215,6 @@ public class AlertsController {
      * @return Mensaje indicando que el cálculo fue completado
      */
     @PostMapping("/calculate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<CalculationResultDTO> manuallyCalculateAlerts() {
         log.info("🔄 Disparando cálculo manual de alertas...");
 
@@ -243,7 +242,7 @@ public class AlertsController {
         } catch (Exception e) {
             log.error("❌ Error durante cálculo manual de alertas: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(
-                    new CalculationResultDTO(false, "Error: " + e.getMessage(), 0, 0, 0)
+                    new CalculationResultDTO(false, "No se pudo recalcular las alertas. Revise el log del servidor.", 0, 0, 0)
             );
         }
     }
@@ -256,13 +255,15 @@ public class AlertsController {
      * @return Respuesta indicando éxito
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERVISOR_OPERATIVO', 'OPERARIO')")
     public ResponseEntity<Void> deleteAlert(@PathVariable Long id) {
         log.debug("🗑️ Eliminando alerta con ID: {}", id);
 
         try {
-            alertRepository.deleteById(id);
-            log.info("✅ Alerta {} eliminada", id);
+            // Borrado lógico: deja de mostrarse, la fila queda. Sin cambios si no existía o ya estaba retirada.
+            if (alertRepository.desactivar(id) > 0) {
+                saveActionUseCase.save("Alerta preventiva " + id + " descartada");
+                log.info("✅ Alerta {} descartada", id);
+            }
             return ResponseEntity.noContent().build();
         } catch (Exception e) {
             log.error("❌ Error eliminando alerta {}: {}", id, e.getMessage(), e);
@@ -295,7 +296,6 @@ public class AlertsController {
      * GET /api/v1/alerts/debug/oil-changes - DIAGNÓSTICO: Ver datos de cambios de aceite en BD
      */
     @GetMapping("/debug/oil-changes")
-    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<String> debugOilChanges() {
         log.info("🔍 [DEBUG] Consultando oil_changes en BD...");
         try {
@@ -326,7 +326,7 @@ public class AlertsController {
             return ResponseEntity.ok(result.toString());
         } catch (Exception e) {
             log.error("❌ Error en debug: {}", e.getMessage(), e);
-            return ResponseEntity.ok("Error: " + e.getMessage());
+            return ResponseEntity.status(500).body("No se pudo leer los cambios de aceite. Revise el log del servidor.");
         }
     }
 }

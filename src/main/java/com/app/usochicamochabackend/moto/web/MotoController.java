@@ -3,34 +3,32 @@ package com.app.usochicamochabackend.moto.web;
 import com.app.usochicamochabackend.moto.application.dto.*;
 import com.app.usochicamochabackend.moto.application.port.MotoMonitoringUseCase;
 import com.app.usochicamochabackend.moto.application.service.MotoService;
-import com.app.usochicamochabackend.update.application.service.ExcelGenerationService;
 import com.app.usochicamochabackend.update.application.service.VehicleOilChangeService;
 import com.app.usochicamochabackend.vehicle.application.dto.VehicleRequest;
 import com.app.usochicamochabackend.vehicle.application.dto.VehicleResponse;
 import com.app.usochicamochabackend.vehicleinspection.application.dto.VehicleInspectionReportDTO;
 import com.app.usochicamochabackend.vehicleinspection.application.port.GetVehicleInspectionsUseCase;
 import com.app.usochicamochabackend.update.application.dto.VehicleOilChangeRequest;
-import org.springframework.security.access.prepost.PreAuthorize;
 import lombok.extern.slf4j.Slf4j;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.dao.DataIntegrityViolationException;
+import com.app.usochicamochabackend.vehicleinspection.application.service.VehiculoInspectionService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.http.MediaType;
-import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import java.util.List;
-import java.util.Map;
 import java.util.stream.Collectors;
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -45,7 +43,6 @@ public class MotoController {
     private final MotoService motoService;
     private final MotoMonitoringUseCase monitoringUseCase;
     private final GetVehicleInspectionsUseCase getInspectionsUseCase;
-    private final ExcelGenerationService excelGenerationService;
     private final VehicleOilChangeService vehicleOilChangeService;
 
     @GetMapping("/placas")
@@ -88,24 +85,20 @@ public class MotoController {
                     @ApiResponse(responseCode = "404", description = "Vehículo no encontrado")
     })
     public ResponseEntity<Long> saveInspeccion(@RequestBody InspeccionMotoRequest req) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(motoService.saveInspeccion(req));
+        Long id;
+        try {
+            id = motoService.saveInspeccion(req);
+        } catch (DataIntegrityViolationException e) {
+            // Dos envíos simultáneos de la misma inspección: el segundo choca con el índice único de uuid_cliente.
+            id = motoService.inspeccionYaRegistrada(VehiculoInspectionService.uuidCliente(req.uuidCliente())).orElseThrow(() -> e);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(id);
     }
 
     @GetMapping("/monitoring/consolidated")
     @Operation(summary = "Obtener monitoreo consolidado de motos", description = "Dashboard con SOAT, Tecno, Aceite y filtros para motos.")
     public ResponseEntity<List<MotoMonitoringDTO>> getConsolidatedMonitoring() {
         return ResponseEntity.ok(monitoringUseCase.getConsolidatedMonitoring());
-    }
-
-    @GetMapping("/monitoring/consolidated/export")
-    @Operation(summary = "Exportar consolidado de motos a Excel")
-    public ResponseEntity<byte[]> exportConsolidatedMonitoring() throws IOException {
-        byte[] excelData = excelGenerationService.generateMotoConsolidatedExcel(
-                monitoringUseCase.getConsolidatedMonitoring());
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-        headers.setContentDispositionFormData("attachment", "consolidado_motos.xlsx");
-        return ResponseEntity.ok().headers(headers).body(excelData);
     }
 
     @GetMapping("/monitoring/alerts/yellow")
@@ -138,23 +131,6 @@ public class MotoController {
         return ResponseEntity.ok(red);
     }
 
-    @GetMapping("/inspections/export")
-    @Operation(
-                    summary = "Exportar inspecciones de motos a Excel",
-                    description = "Descarga el historial completo de inspecciones de motocicletas en formato .xlsx.")
-    @ApiResponses({
-                    @ApiResponse(responseCode = "200", description = "Archivo Excel generado"),
-                    @ApiResponse(responseCode = "401", description = "No autorizado")
-    })
-    public ResponseEntity<byte[]> exportMotoInspections() throws IOException {
-        List<VehicleInspectionReportDTO> inspections = getInspectionsUseCase.getMotoInspectionsHistory();
-        byte[] excelData = excelGenerationService.generateVehicleInspectionsExcel(inspections);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-        headers.setContentDispositionFormData("attachment", "inspecciones_motos.xlsx");
-        return ResponseEntity.ok().headers(headers).body(excelData);
-    }
-
     @GetMapping("/inspections/reports/history")
     @Operation(summary = "Historial completo de inspecciones de motos", description = "Todas las inspecciones diarias (más recientes primero).")
     public ResponseEntity<List<VehicleInspectionReportDTO>> getMotoInspectionsHistory() {
@@ -162,13 +138,16 @@ public class MotoController {
     }
 
     @GetMapping("/inspections/reports")
-    @Operation(summary = "Todas las inspecciones de motos (paginado)", description = "Retorna todas las inspecciones preoperativas de motocicletas con paginación.")
+    @Operation(summary = "Todas las inspecciones de motos (paginado)", description = "Retorna todas las inspecciones preoperativas de motocicletas con paginación. "
+            + "buscar: texto en cualquier columna de la lista; orden: columna,asc|desc. Los dos miran todas las páginas.")
     public ResponseEntity<Page<VehicleInspectionReportDTO>> getMotoInspectionsLatestPaginated(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String buscar,
+            @RequestParam(required = false) String orden
     ) {
         Pageable pageable = PageRequest.of(page, size);
-        Page<VehicleInspectionReportDTO> inspections = getInspectionsUseCase.getMotoInspectionsPaginated(pageable);
+        Page<VehicleInspectionReportDTO> inspections = getInspectionsUseCase.getMotoInspectionsPaginated(pageable, new ConsultaTabla(buscar, orden));
         return ResponseEntity.ok(inspections);
     }
 
@@ -242,21 +221,27 @@ public class MotoController {
     @Operation(summary = "Obtener imagen de documento", description = "Retorna el flujo de bytes de la imagen del documento")
     public ResponseEntity<Resource> getDocumentoImagen(@PathVariable String fileName) {
         try {
-            Path path = Paths.get("uploads/documents").resolve(fileName);
+            // H-21: la ruta se normaliza y tiene que quedar dentro de uploads/documents.
+            Path base = Paths.get("uploads/documents").toAbsolutePath().normalize();
+            Path path = base.resolve(fileName).normalize();
+            if (!path.startsWith(base)) {
+                log.warn("Ruta de documento fuera de uploads/documents rechazada: {}", fileName);
+                return ResponseEntity.notFound().build();
+            }
             Resource resource = new UrlResource(path.toUri());
-            if (resource.exists() || resource.isReadable()) {
+            if (resource.exists() && resource.isReadable()) {
                 return ResponseEntity.ok()
                         .contentType(MediaType.IMAGE_JPEG)
+                        .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "private, max-age=86400")
                         .body(resource);
             }
         } catch (Exception e) {
-            // Log error
+            log.warn("No se pudo servir el documento {}", fileName, e);
         }
         return ResponseEntity.notFound().build();
     }
 
     @PostMapping("/{placa}/oil-change")
-    @PreAuthorize("hasAnyRole('OPERARIO', 'SUPERVISOR_OPERATIVO', 'ADMIN')")
     @Operation(summary = "Registrar cambio de aceite de motocicleta", description = "Registra un cambio de aceite para una motocicleta por placa")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Cambio de aceite registrado"),
@@ -278,7 +263,15 @@ public class MotoController {
         // 1. Valida que el vehículo existe (lanza IllegalArgumentException si no existe)
         // 2. Guarda el registro de cambio de aceite
         // 3. Actualiza kilometraje y fecha de último reporte
-        vehicleOilChangeService.registerChange(request);
+        try {
+            vehicleOilChangeService.registerChange(request);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // Dos envíos simultáneos del mismo cambio (reintento del móvil): ya quedó registrado.
+            if (!vehicleOilChangeService.yaRegistrado(
+                    com.app.usochicamochabackend.update.application.service.ReintentoMovil.uuidCliente(request.uuidCliente()))) {
+                throw e;
+            }
+        }
 
         log.info("✅ Cambio de aceite registrado para moto: {}", placa);
         return ResponseEntity.status(HttpStatus.CREATED).body(1L);

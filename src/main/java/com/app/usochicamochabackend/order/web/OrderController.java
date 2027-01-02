@@ -1,9 +1,8 @@
 package com.app.usochicamochabackend.order.web;
 
-import com.app.usochicamochabackend.auth.application.dto.UserPrincipal;
+import com.app.usochicamochabackend.common.tabla.ConsultaTabla;
 import com.app.usochicamochabackend.order.application.dto.*;
 import com.app.usochicamochabackend.order.application.port.*;
-import com.app.usochicamochabackend.update.application.service.ExcelGenerationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,13 +15,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
+
 import java.util.List;
 
 @RestController
@@ -36,7 +33,7 @@ public class OrderController {
     private final AssignVehicleOrderUseCase assignVehicleOrderUseCase;
     private final GetAllOrdersByVehicleInspectionIdUseCase getAllOrdersByVehicleInspectionIdUseCase;
     private final GetAllVehicleOrdersUseCase getAllVehicleOrdersUseCase;
-    private final ExcelGenerationService excelGenerationService;
+    private final GetPendientesOrdenUseCase getPendientesOrdenUseCase;
 
     @Operation(
             summary = "Assign a new order",
@@ -60,28 +57,39 @@ public class OrderController {
             )
             @RequestBody AssignOrderRequest assignOrderRequest) {
 
-        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        Long userId;
-        if (principal instanceof UserPrincipal userPrincipal) {
-            userId = userPrincipal.id();
-        } else if (principal instanceof org.springframework.security.core.userdetails.User user) {
-            // For test purposes, extract user ID from username or use a default
-            userId = 1L; // Default user ID for tests
-        } else {
-            throw new IllegalStateException("Unexpected principal type: " + principal.getClass());
-        }
-        System.out.println("userId = " + userId);
-        
         return ResponseEntity.status(201).body(assignOrderUseCase.assignOrder(assignOrderRequest));
+    }
+
+    @Operation(summary = "Lo que está pendiente de orden de trabajo, de todo el sistema",
+            description = "ADMIN y SUPERVISOR_OPERATIVO. Una fila por cada área en mal estado o regular de la última "
+                    + "inspección de cada máquina, vehículo y moto activos, si no tiene ya una orden, y por cada hallazgo "
+                    + "de estación sin atender. Lo malo primero.")
+    @GetMapping("/pendientes")
+    public ResponseEntity<List<PendienteOrdenResponse>> pendientes() {
+        return ResponseEntity.ok(getPendientesOrdenUseCase.pendientes());
     }
 
     @GetMapping("/all")
     public ResponseEntity<Page<OrderWithMachineDTO>> getAllOrders(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @Parameter(description = "true = completadas, false = por ejecutar; sin él, todas") @RequestParam(required = false) Boolean ejecutada,
+            @Parameter(description = "Texto que debe aparecer en las columnas de la lista, en todas las páginas") @RequestParam(required = false) String buscar,
+            @Parameter(description = "columna,asc o columna,desc; sin él, lo más reciente primero") @RequestParam(required = false) String orden
     ) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
-        return ResponseEntity.ok(getAllOrdersUseCase.getAllOrders(pageable));
+        ConsultaTabla consulta = new ConsultaTabla(buscar, orden);
+        if (!consulta.vacia()) {
+            return ResponseEntity.ok(getAllOrdersUseCase.buscarOrdenes(pageable, ejecutada, consulta));
+        }
+        return ResponseEntity.ok(ejecutada == null ? getAllOrdersUseCase.getAllOrders(pageable)
+                : getAllOrdersUseCase.getAllOrders(pageable, ejecutada));
+    }
+
+    @Operation(summary = "Cuántas órdenes de flota hay por ejecutar y completadas, por módulo")
+    @GetMapping("/conteos")
+    public ResponseEntity<List<ConteoOrdenesResponse>> conteos() {
+        return ResponseEntity.ok(getAllOrdersUseCase.conteos());
     }
 
     @Operation(summary = "Create vehicle order", description = "Creates a work order linked to a vehicle pre-operative inspection.")
@@ -107,43 +115,22 @@ public class OrderController {
     public ResponseEntity<Page<OrderWithVehicleDTO>> getAllVehicleOrders(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) Boolean soloMotos) {
+            @RequestParam(required = false) Boolean soloMotos,
+            @Parameter(description = "true = completadas, false = por ejecutar; solo junto con soloMotos") @RequestParam(required = false) Boolean ejecutada,
+            @Parameter(description = "Texto que debe aparecer en las columnas de la lista, en todas las páginas; solo junto con soloMotos") @RequestParam(required = false) String buscar,
+            @Parameter(description = "columna,asc o columna,desc; sin él, lo más reciente primero; solo junto con soloMotos") @RequestParam(required = false) String orden) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
+        ConsultaTabla consulta = new ConsultaTabla(buscar, orden);
+        if (soloMotos != null && !consulta.vacia()) {
+            return ResponseEntity.ok(getAllVehicleOrdersUseCase.buscarOrdenesVehiculo(pageable, soloMotos, ejecutada, consulta));
+        }
+        if (soloMotos != null && ejecutada != null) {
+            return ResponseEntity.ok(getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable, soloMotos, ejecutada));
+        }
         Page<OrderWithVehicleDTO> orders = soloMotos == null
                 ? getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable)
                 : getAllVehicleOrdersUseCase.getAllVehicleOrders(pageable, soloMotos);
         return ResponseEntity.ok(orders);
     }
 
-    @Operation(summary = "Exportar órdenes de maquinaria a Excel")
-    @GetMapping("/export")
-    public ResponseEntity<byte[]> exportMachineOrders() throws IOException {
-        List<OrderWithMachineDTO> orders = getAllOrdersUseCase.getAllOrders(Pageable.unpaged()).getContent();
-        byte[] excelData = excelGenerationService.generateMachineOrdersExcel(orders);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-        headers.setContentDispositionFormData("attachment", "ordenes_maquinaria.xlsx");
-        return ResponseEntity.ok().headers(headers).body(excelData);
-    }
-
-    @Operation(summary = "Exportar órdenes de vehículos y motos a Excel",
-            description = "Por defecto exporta ambos. Con `soloMotos=true` exporta únicamente las órdenes cuyo tipo de vehículo es MOTOCICLETA.")
-    @GetMapping("/vehicle/export")
-    public ResponseEntity<byte[]> exportVehicleOrders(
-            @RequestParam(defaultValue = "false") boolean soloMotos) throws IOException {
-        List<OrderWithVehicleDTO> orders = getAllVehicleOrdersUseCase.getAllVehicleOrders(Pageable.unpaged()).getContent();
-
-        if (soloMotos) {
-            orders = orders.stream()
-                    .filter(o -> o.vehicle() != null
-                            && "MOTOCICLETA".equalsIgnoreCase(o.vehicle().tipoVehiculo()))
-                    .toList();
-        }
-
-        byte[] excelData = excelGenerationService.generateVehicleOrdersExcel(orders);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-        headers.setContentDispositionFormData("attachment", soloMotos ? "ordenes_motos.xlsx" : "ordenes_vehiculos_motos.xlsx");
-        return ResponseEntity.ok().headers(headers).body(excelData);
-    }
 }

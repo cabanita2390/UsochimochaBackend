@@ -46,6 +46,9 @@ class FuelDashboardServiceTest {
     @Mock
     private GetFuelPerformanceUseCase getFuelPerformanceUseCase;
 
+    @Mock
+    private FuelUnidades fuelUnidades;
+
     @InjectMocks
     private FuelDashboardService fuelDashboardService;
 
@@ -56,6 +59,21 @@ class FuelDashboardServiceTest {
     @BeforeEach
     void stubRendimientoVacioPorDefecto() {
         lenient().when(getFuelPerformanceUseCase.obtenerRendimiento(any(), any(), any())).thenReturn(List.of());
+        lenient().when(fuelMonthlyDiscountRepository.sumMontoSolapado(any(), any())).thenReturn(BigDecimal.ZERO);
+    }
+
+    @Test
+    void tendencia_RestaElDescuentoMensualDelNetoYNoDelBruto() {
+        when(fuelPurchaseRepository.findByFechaCompraBetweenOrderByFechaCompraDesc(any(), any()))
+                .thenReturn(List.of(compraEnMes(YearMonth.of(2026, 7), new BigDecimal("500000"))));
+        when(refuelingRecordsRepository.findByFechaRegistroBetween(any(), any())).thenReturn(List.of());
+        when(fuelMonthlyDiscountRepository.sumMontoSolapado(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31)))
+                .thenReturn(new BigDecimal("20000"));
+
+        FuelTrendResponse julio = fuelDashboardService.obtenerTendencia(1, LocalDate.of(2026, 7, 15)).get(0);
+
+        assertEquals(0, new BigDecimal("500000").compareTo(julio.gastoBruto()));
+        assertEquals(0, new BigDecimal("480000").compareTo(julio.gastoNeto()));
     }
 
     @Test
@@ -542,5 +560,45 @@ class FuelDashboardServiceTest {
         assertEquals(6, historicas.size());
         assertEquals(YearMonth.of(2026, 3).atDay(1), historicas.get(0).mes());
         assertEquals(YearMonth.of(2026, 8).atDay(1), historicas.get(5).mes());
+    }
+
+    @Test
+    void precioPorTipo_DivideTodoLoPagadoPorTodaLaCantidadPagada() {
+        lenient().when(fuelPurchaseRepository.sumTotalCalculadoBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        lenient().when(fuelPurchaseRepository.sumDescuentoBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        lenient().when(fuelPurchaseRepository.sumCantidadBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        lenient().when(refuelingRecordsRepository.sumTotalCalculadoBombaBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        lenient().when(refuelingRecordsRepository.sumDescuentoBombaBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        // El periodo anterior queda negativo por el descuento: no hay porcentaje que mostrar.
+        when(fuelMonthlyDiscountRepository.sumMontoSolapado(any(), any())).thenReturn(BigDecimal.TEN);
+        // 990 galones para el almacén y 10 en la bomba, todos a 10.000.
+        when(fuelPurchaseRepository.sumTotalCalculadoPorTipoBetween(any(), any()))
+                .thenReturn(Collections.singletonList(new Object[]{3L, new BigDecimal("9900000")}));
+        when(refuelingRecordsRepository.sumTotalCalculadoBombaPorTipoBetween(any(), any()))
+                .thenReturn(Collections.singletonList(new Object[]{3L, new BigDecimal("100000")}));
+        when(fuelPurchaseRepository.sumCantidadPorTipoBetween(any(), any()))
+                .thenReturn(Collections.singletonList(new Object[]{3L, new BigDecimal("990")}));
+        when(refuelingRecordsRepository.sumCantidadBombaConCostoPorTipoBetween(any(), any()))
+                .thenReturn(Collections.singletonList(new Object[]{3L, new BigDecimal("10")}));
+
+        FuelDashboardResponse r = fuelDashboardService.obtenerDashboard(LocalDate.of(2026, 7, 1), LocalDate.of(2026, 7, 31));
+
+        assertEquals(0, new BigDecimal("10000").compareTo(r.precioPorTipo().get(0).precio()));
+        org.junit.jupiter.api.Assertions.assertNull(r.comparacionAnterior().deltaGastoNetoPct());
+    }
+
+    @Test
+    void obtenerTendencia_NoSumaLosM3DelGasConLosGalones() {
+        when(fuelUnidades.tiposEnM3()).thenReturn(java.util.Set.of(4L));
+        Timestamp fecha = Timestamp.valueOf("2026-07-10 08:00:00");
+        when(fuelPurchaseRepository.findByFechaCompraBetweenOrderByFechaCompraDesc(any(), any())).thenReturn(List.of());
+        when(refuelingRecordsRepository.findByFechaRegistroBetween(any(), any())).thenReturn(List.of(
+                RefuelingRecordsEntity.builder().fuelTypeId(1L).lugar("ALMACEN").cantidadGalones(new BigDecimal("10")).fechaRegistro(fecha).build(),
+                RefuelingRecordsEntity.builder().fuelTypeId(4L).lugar("ALMACEN").cantidadGalones(new BigDecimal("25")).fechaRegistro(fecha).build()));
+
+        FuelTrendResponse mes = fuelDashboardService.obtenerTendencia(1, LocalDate.of(2026, 7, 31)).get(0);
+
+        assertEquals(0, new BigDecimal("10").compareTo(mes.galonesTotal()));
+        assertEquals(0, new BigDecimal("25").compareTo(mes.m3Total()));
     }
 }

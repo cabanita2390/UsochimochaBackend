@@ -31,7 +31,11 @@ import java.util.List;
 
 @Configuration
 @Profile({"dev", "test"})
+@lombok.extern.slf4j.Slf4j
 public class DataSeeder {
+
+    @org.springframework.beans.factory.annotation.Value("${app.seed.admin-password:${SEED_ADMIN_PASSWORD:}}")
+    private String adminPassword;
 
     @Bean
     CommandLineRunner initData(
@@ -58,12 +62,17 @@ public class DataSeeder {
              */
 
             // === Usuarios ===
-            // Solo creamos el admin si no existe para no borrar datos previos
+            // Solo se crea el admin si no existe y hay contraseña en app.seed.admin-password (variable
+            // SEED_ADMIN_PASSWORD). Antes llevaba una contraseña fija y conocida, también en back-test (H-23).
             if (userRepository.findByUsername("admin").isEmpty()) {
+                if (adminPassword == null || adminPassword.isBlank()) {
+                    log.warn("No se creó el usuario admin: falta app.seed.admin-password (variable SEED_ADMIN_PASSWORD)");
+                    return;
+                }
                 UserEntity admin = UserEntity.builder()
                         .fullName("Admin User")
                         .username("admin")
-                        .password(passwordEncoder.encode("password")) // "password"
+                        .password(passwordEncoder.encode(adminPassword))
                         .email("admin@example.com")
                         .role("ADMIN")
                         .status(true)

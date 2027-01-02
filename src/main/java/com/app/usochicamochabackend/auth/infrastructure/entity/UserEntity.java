@@ -1,5 +1,6 @@
 package com.app.usochicamochabackend.auth.infrastructure.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -28,6 +29,8 @@ public class UserEntity {
 
     private String email;
     private String role;
+    /** Cifrada, pero no sale en ninguna respuesta aunque alguien devuelva la entidad. */
+    @JsonIgnore
     private String password;
 
     @Column(name = "license_category", length = 50)

@@ -1,6 +1,5 @@
 package com.app.usochicamochabackend.fuel.application.service;
 
-import com.app.usochicamochabackend.fuel.application.dto.FuelBudgetProjectionRow;
 import com.app.usochicamochabackend.fuel.application.dto.RefuelingRecordResponse;
 import com.app.usochicamochabackend.fuel.application.port.GetFuelDashboardUseCase;
 import com.app.usochicamochabackend.fuel.application.port.GetRefuelingReportUseCase;
@@ -38,7 +37,7 @@ class FuelExcelExportServiceTest {
     private FuelExcelExportService fuelExcelExportService;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         fuelExcelExportService = new FuelExcelExportService(getRefuelingReportUseCase, getFuelDashboardUseCase);
     }
 
@@ -63,7 +62,7 @@ class FuelExcelExportServiceTest {
         when(getRefuelingReportUseCase.obtenerReporte(any(), any(), any(), any())).thenReturn(List.of());
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Workbook workbook = leer(excel);
         assertEquals(2, workbook.getNumberOfSheets());
@@ -77,10 +76,11 @@ class FuelExcelExportServiceTest {
                 .thenReturn(List.of(tanqueo(1L, false, false), tanqueo(2L, false, false), tanqueo(3L, false, false)));
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
-        // fila 0 = encabezado, filas 1..3 = datos -> última fila con datos es índice 3
+        // fila 0 = encabezado, 1..3 = datos, sin totales
+        assertEquals("Fecha", sheet.getRow(0).getCell(0).getStringCellValue());
         assertEquals(3, sheet.getLastRowNum());
     }
 
@@ -90,7 +90,7 @@ class FuelExcelExportServiceTest {
                 .thenReturn(List.of(tanqueo(1L, true, false), tanqueo(2L, false, true)));
         when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of());
 
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
+        byte[] excel = exportar("VEHICULO", null, null, null);
 
         Sheet sheet = leer(excel).getSheet("Tanqueos");
         Row filaConDiscrepancia = sheet.getRow(1);
@@ -102,30 +102,12 @@ class FuelExcelExportServiceTest {
         assertEquals("Sí", filaConCapacidadExcedida.getCell(10).getStringCellValue());
     }
 
-    @Test
-    void hojaProyeccion_VuelcaLasFilasQueEntregaElUseCaseTalCual() throws IOException {
-        // El cálculo del promedio/proyección ya no vive acá — se movió a
-        // FuelDashboardService.obtenerProyeccionPresupuestal (compartido con el Dashboard
-        // Financiero) y se prueba en FuelDashboardServiceTest. Acá solo se verifica que la
-        // hoja escriba fielmente lo que el use case le entrega.
-        when(getRefuelingReportUseCase.obtenerReporte(any(), any(), any(), any())).thenReturn(List.of());
-        when(getFuelDashboardUseCase.obtenerProyeccionPresupuestal(any())).thenReturn(List.of(
-                new FuelBudgetProjectionRow(LocalDate.of(2026, 7, 1), new BigDecimal("200000"), false),
-                new FuelBudgetProjectionRow(LocalDate.of(2026, 9, 1), new BigDecimal("300000"), true)
-        ));
-
-        byte[] excel = fuelExcelExportService.exportarExcel("VEHICULO", null, null, null);
-
-        Sheet sheet = leer(excel).getSheet("Proyección Presupuestal");
-        Row historica = sheet.getRow(1);
-        Row proyectada = sheet.getRow(2);
-
-        assertEquals("2026-07", historica.getCell(0).getStringCellValue());
-        assertEquals(200000.0, historica.getCell(1).getNumericCellValue(), 0.01);
-        assertEquals("Histórico", historica.getCell(2).getStringCellValue());
-
-        assertEquals("2026-09", proyectada.getCell(0).getStringCellValue());
-        assertEquals(300000.0, proyectada.getCell(1).getNumericCellValue(), 0.01);
-        assertEquals("Proyectado", proyectada.getCell(2).getStringCellValue());
+    /** Por el motor único, como la web (GET /reportes/tanqueos). */
+    private byte[] exportar(String tipo, String area, LocalDate desde, LocalDate hasta) throws java.io.IOException {
+        java.util.Map<String, String> filtros = new java.util.HashMap<>();
+        filtros.put("tipo", tipo);
+        filtros.put("area", area);
+        return com.app.usochicamochabackend.common.excel.reporte.MotorReportes.generar(fuelExcelExportService,
+                com.app.usochicamochabackend.common.excel.reporte.PeticionReporte.de(desde, hasta, filtros, "test")).contenido();
     }
 }

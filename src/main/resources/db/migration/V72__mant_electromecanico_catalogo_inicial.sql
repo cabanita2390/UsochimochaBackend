@@ -1,0 +1,4 @@
+-- Antes sembraba los conjuntos de Electromecánico («Conjunto Motor-Bomba» y «Válvulas») con sus elementos y medidas.
+-- Se quitó el 2026-12-24: en una base nueva todo el catálogo de estaciones se crea a mano desde Configuración,
+-- para no mezclar datos que nadie cargó. Esta versión nunca llegó a producción; queda vacía para que Flyway
+-- conserve la numeración.

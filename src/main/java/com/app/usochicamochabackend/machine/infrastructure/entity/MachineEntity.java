@@ -30,7 +30,7 @@ public class MachineEntity {
     private String numEngine;
     private String numInterIdentification;
 
-    /** Horometro actual (horas de operación). Se actualiza desde la inspección diaria preoperativa. */
+    /** Horometro actual (horas de operación). Copia de LecturaHorometroMaquina: inspección, aceite o tanqueo. */
     @Column(name = "horometro_actual")
     private Integer horometroActual;
 }

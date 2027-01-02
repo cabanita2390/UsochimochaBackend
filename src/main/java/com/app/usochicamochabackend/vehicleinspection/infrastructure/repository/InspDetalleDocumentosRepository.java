@@ -25,4 +25,7 @@ public interface InspDetalleDocumentosRepository extends JpaRepository<InspDetal
     Optional<InspDetalleDocumentosEntity> findLatestByVehiculoId(@Param("idVehiculo") Integer idVehiculo);
 
     Optional<InspDetalleDocumentosEntity> findByIdInspeccion(Long idInspeccion);
+
+    /** Los de varias inspecciones en una sola consulta. */
+    java.util.List<InspDetalleDocumentosEntity> findByIdInspeccionIn(java.util.Collection<Long> ids);
 }

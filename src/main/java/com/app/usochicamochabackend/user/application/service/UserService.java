@@ -64,34 +64,39 @@ public class UserService implements
     @Override
     @Transactional
     public CreateUserResponse createUser(CreateUserRequest request) {
-        Optional<UserEntity> existingUser = userRepository.findByUsername(request.username());
+        String username = DatosUsuario.nombreDeUsuario(request.username());
+        Optional<UserEntity> existingUser = userRepository.findByUsername(username);
 
         if (existingUser.isPresent()) {
             UserEntity existing = existingUser.get();
             if (existing.getStatus()) {
-                throw new IllegalArgumentException("El usuario '" + request.username() + "' ya existe");
+                throw new IllegalArgumentException("El usuario '" + username + "' ya existe");
             } else {
                 throw new UserSoftDeletedConflictException(
-                    "El usuario '" + request.username() + "' fue eliminado. Opciones: restaurar con POST /{id}/restore o crear con otro nombre de usuario",
+                    "El usuario '" + username + "' fue eliminado. Opciones: restaurar con POST /{id}/restore o crear con otro nombre de usuario",
                     UserMapper.toResponse(existing)
                 );
             }
         }
 
-        Optional<UserEntity> existingEmail = userRepository.findActiveByEmail(request.email());
+        String rol = DatosUsuario.rol(request.role());
+        String email = DatosUsuario.correo(request.email());
+        String password = DatosUsuario.contrasena(request.password());
+
+        Optional<UserEntity> existingEmail = userRepository.findActiveByEmail(email);
         if (existingEmail.isPresent()) {
             throw new IllegalArgumentException(
-                "El email '" + request.email() + "' ya está registrado por otro usuario"
+                "El email '" + email + "' ya está registrado por otro usuario"
             );
         }
 
         UserEntity user = UserEntity.builder()
-                .username(request.username())
+                .username(username)
                 .fullName(request.fullName())
                 .status(true)
-                .email(request.email())
-                .role(request.role())
-                .password(passwordEncoder.encode(request.password()))
+                .email(email)
+                .role(rol)
+                .password(passwordEncoder.encode(password))
                 .licenseCategory(request.licenseCategory())
                 .licenseExpiry(request.licenseExpiry())
                 .build();
@@ -158,7 +163,7 @@ public class UserService implements
         user.setStatus(true);
 
         if (request.restoreWithNewPassword() && request.newPassword() != null && !request.newPassword().isBlank()) {
-            user.setPassword(passwordEncoder.encode(request.newPassword()));
+            user.setPassword(passwordEncoder.encode(DatosUsuario.contrasena(request.newPassword())));
         }
 
         UserEntity restored = userRepository.save(user);
@@ -203,7 +208,7 @@ public class UserService implements
         List<String> changes = new ArrayList<>();
 
         Optional.ofNullable(request.username()).ifPresent(username -> {
-            currentUser.setUsername(username);
+            currentUser.setUsername(DatosUsuario.nombreDeUsuario(username));
             changes.add("username");
         });
 
@@ -213,12 +218,12 @@ public class UserService implements
         });
 
         Optional.ofNullable(request.email()).ifPresent(email -> {
-            currentUser.setEmail(email);
+            currentUser.setEmail(DatosUsuario.correo(email));
             changes.add("email");
         });
 
         Optional.ofNullable(request.role()).ifPresent(role -> {
-            currentUser.setRole(role);
+            currentUser.setRole(DatosUsuario.rol(role));
             changes.add("role");
         });
 
@@ -266,7 +271,7 @@ public class UserService implements
         UserEntity currentUser = userRepository.findActiveById(request.id())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + request.id()));
 
-        currentUser.setPassword(passwordEncoder.encode(request.newPassword()));
+        currentUser.setPassword(passwordEncoder.encode(DatosUsuario.contrasena(request.newPassword())));
         UserResponse userUpdated = UserMapper.toResponse(userRepository.save(currentUser));
 
         var authentication = SecurityContextHolder.getContext().getAuthentication();

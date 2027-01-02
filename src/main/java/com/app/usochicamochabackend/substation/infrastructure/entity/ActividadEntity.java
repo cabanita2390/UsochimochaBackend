@@ -35,4 +35,12 @@ public class ActividadEntity {
 
     @Builder.Default
     private Boolean status = true;
+
+    /**
+     * Escrita en una orden de trabajo (V61, D22): solo vale para esa orden y no sale en el cronograma, el registro
+     * libre, el catálogo ni Configuración.
+     */
+    @Builder.Default
+    @Column(name = "de_un_uso", nullable = false)
+    private Boolean deUnUso = false;
 }

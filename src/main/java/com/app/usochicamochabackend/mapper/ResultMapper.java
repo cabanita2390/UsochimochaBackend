@@ -30,6 +30,24 @@ public class ResultMapper {
         if (minutes == null || minutes < 0 || minutes > 59) {
             throw new IllegalArgumentException("Los minutos deben estar entre 0 y 59");
         }
+        if (hours == 0 && minutes == 0) {
+            throw new IllegalArgumentException("Escriba cuánto tiempo tomó el trabajo");
+        }
+    }
+
+    /** Lo mismo que exige la ventana «Ejecutar» de la web. */
+    private static void validateContent(ExecuteAnOrderRequest request) {
+        if (request.description() == null || request.description().isBlank()) {
+            throw new IllegalArgumentException("Describa el trabajo realizado");
+        }
+        if (request.labor() != null && oCero(request.labor().price()).signum() < 0
+                || request.sparePart() != null && oCero(request.sparePart().price()).signum() < 0) {
+            throw new IllegalArgumentException("Los precios no pueden ser negativos");
+        }
+    }
+
+    private static BigDecimal oCero(BigDecimal precio) {
+        return precio != null ? precio : BigDecimal.ZERO;
     }
 
     public static ResultEntity toEntity(
@@ -41,6 +59,7 @@ public class ResultMapper {
 
         // Validar tiempos
         validateExecutionTime(request.hoursSpent(), request.minutesSpent());
+        validateContent(request);
 
         ResultEntity result = new ResultEntity();
         result.setDate(LocalDateTime.now());
@@ -96,10 +115,16 @@ public class ResultMapper {
 
         OrderResponse order = OrderMapper.toDto(entity.getOrder());
 
+        // Máquina: el horómetro de su inspección. Vehículo o moto: el kilometraje de la suya.
         Double hourMeter = order != null && order.inspection() != null ? order.inspection().hourMeter() : null;
+        if (hourMeter == null && entity.getOrder() != null && entity.getOrder().getVehicleInspection() != null
+                && entity.getOrder().getVehicleInspection().getKilometrajeReportado() != null) {
+            hourMeter = entity.getOrder().getVehicleInspection().getKilometrajeReportado().doubleValue();
+        }
 
-        BigDecimal laborPrice = labor != null ? labor.price() : BigDecimal.ZERO;
-        BigDecimal sparePrice = sparePart != null ? sparePart.price() : BigDecimal.ZERO;
+        // Un precio sin escribir vale 0: antes tumbaba toda la hoja de vida.
+        BigDecimal laborPrice = labor != null ? oCero(labor.price()) : BigDecimal.ZERO;
+        BigDecimal sparePrice = sparePart != null ? oCero(sparePart.price()) : BigDecimal.ZERO;
 
         String timeSpent = formatTimeSpent(entity.getHoursSpent(), entity.getMinutesSpent());
         if (timeSpent == null && entity.getTimeSpent() != null && !entity.getTimeSpent().isBlank()) {

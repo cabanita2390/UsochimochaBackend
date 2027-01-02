@@ -6,4 +6,7 @@ import com.app.usochicamochabackend.update.application.dto.PerformChangeMotorOil
 
 public interface PerformMotorOilChangeUseCase {
     PerformChangeMotorOilResponse performMotorOilChange(PerformChangeMotorOilRequest request);
+
+    /** El cambio de motor que el móvil ya envió con este UUID, si existe. */
+    java.util.Optional<PerformChangeMotorOilResponse> motorYaRegistrado(String uuidCliente);
 }

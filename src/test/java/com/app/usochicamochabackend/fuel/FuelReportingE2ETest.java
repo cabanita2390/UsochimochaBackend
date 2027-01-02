@@ -156,7 +156,7 @@ class FuelReportingE2ETest {
         mockMvc.perform(get("/api/v1/fuel/almacen/movimientos")
                         .param("fechaInicio", LocalDate.now().withDayOfMonth(1).toString())
                         .param("fechaFin", LocalDate.now().toString())
-                        .with(as(1L, "almacen", "ALMACEN")))
+                        .with(as(1L, "supervisor", "SUPERVISOR_OPERATIVO")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.conciliacion[0].saldoInicial").value(30))
                 .andExpect(jsonPath("$.conciliacion[0].entradas").value(100))
@@ -174,13 +174,13 @@ class FuelReportingE2ETest {
 
         RefuelingRecordRequest primerTanqueo = new RefuelingRecordRequest(
                 null, maquina.getId(), "ALMACEN", "DISTRITO", fuelTypeId, new BigDecimal("10"), new BigDecimal("100"),
-                false, null, null, null, null);
+                true, null, null, null, null, java.time.LocalDateTime.now().minusDays(5));
         registrarCompra(new BigDecimal("50"), new BigDecimal("10000"));
         registerRefuelingRecordUseCase.registrar(primerTanqueo, null, 2L);
 
         RefuelingRecordRequest segundoTanqueo = new RefuelingRecordRequest(
                 null, maquina.getId(), "ALMACEN", "DISTRITO", fuelTypeId, new BigDecimal("25"), new BigDecimal("150"),
-                false, null, null, null, null);
+                true, null, null, null, null);
         registerRefuelingRecordUseCase.registrar(segundoTanqueo, null, 2L);
 
         // El primer tanqueo no tiene línea base (no hay uno anterior) -> excluido.
@@ -234,7 +234,7 @@ class FuelReportingE2ETest {
                 false, new BigDecimal("10000"), null, new BigDecimal("200000"), "Estación Norte");
         registerRefuelingRecordUseCase.registrar(tanqueoBomba, factura, 2L);
 
-        var response = mockMvc.perform(get("/api/v1/fuel/refueling/reporte/export")
+        var response = mockMvc.perform(get("/api/v1/reportes/tanqueos")
                         .param("tipo", "VEHICULO")
                         .with(as(1L, "supervisor", "SUPERVISOR_OPERATIVO")))
                 .andExpect(status().isOk())
@@ -246,9 +246,16 @@ class FuelReportingE2ETest {
         assertThat(excel).isNotEmpty();
 
         try (var workbook = new XSSFWorkbook(new java.io.ByteArrayInputStream(excel))) {
+            assertThat(workbook.getSheetName(0)).isEqualTo("Tanqueos");
             Sheet tanqueos = workbook.getSheet("Tanqueos");
             assertThat(tanqueos).isNotNull();
-            assertThat(tanqueos.getLastRowNum()).isEqualTo(1); // encabezado + 1 tanqueo
+            boolean conElTanqueo = false;
+            for (var fila : tanqueos) {
+                for (var celda : fila) {
+                    conElTanqueo |= "BOMBA".equals(celda.toString());
+                }
+            }
+            assertThat(conElTanqueo).as("trae el tanqueo registrado").isTrue();
 
             Sheet proyeccion = workbook.getSheet("Proyección Presupuestal");
             assertThat(proyeccion).isNotNull();

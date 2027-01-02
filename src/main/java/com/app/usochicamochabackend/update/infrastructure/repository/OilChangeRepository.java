@@ -13,11 +13,11 @@ import java.util.Optional;
 @Repository
 public interface OilChangeRepository extends JpaRepository<OilChangeEntity, Long> {
     @Query(value = "SELECT * FROM oil_changes WHERE machine_id = :machineId AND oil_type = 'MOTOR' " +
-                   "AND status = true ORDER BY date_stamp DESC LIMIT 1", nativeQuery = true)
+                   "AND status = true ORDER BY date_stamp DESC NULLS LAST, id DESC LIMIT 1", nativeQuery = true)
     OilChangeEntity getLastMotorOilChangeByMachineId(@Param("machineId") Long machineId);
 
     @Query(value = "SELECT * FROM oil_changes WHERE machine_id = :machineId AND oil_type = 'HYDRAULIC' " +
-                   "AND status = true ORDER BY date_stamp DESC LIMIT 1", nativeQuery = true)
+                   "AND status = true ORDER BY date_stamp DESC NULLS LAST, id DESC LIMIT 1", nativeQuery = true)
     OilChangeEntity getLastHydraulicOilChangeByMachineId(@Param("machineId") Long machineId);
 
     // Historial editable ("en caso de error") — no existía ninguna forma de listar
@@ -26,4 +26,6 @@ public interface OilChangeRepository extends JpaRepository<OilChangeEntity, Long
             Long machineId, OilType oilType, Boolean status);
 
     Optional<OilChangeEntity> findByIdAndStatus(Long id, Boolean status);
+
+    Optional<OilChangeEntity> findByUuidCliente(String uuidCliente);
 }

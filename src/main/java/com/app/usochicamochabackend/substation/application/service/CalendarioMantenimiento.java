@@ -52,8 +52,14 @@ public class CalendarioMantenimiento {
         return anio == actual || anio == actual + 1;
     }
 
-    public boolean mesCerrado(int anio, int mes) {
+    /** {@code mes} null = cita sin mes (V62): su plazo es el 31/12, así que se cierra con el año. */
+    public boolean mesCerrado(int anio, Integer mes) {
         int actual = anioActual();
-        return anio < actual || (anio == actual && mes < mesActual());
+        return anio < actual || (anio == actual && mes != null && mes < mesActual());
+    }
+
+    /** Último día para hacer la cita: el fin de su mes, o el 31/12 si no tiene mes (V62). */
+    public static LocalDate plazo(int anio, Integer mes) {
+        return mes == null ? LocalDate.of(anio, 12, 31) : java.time.YearMonth.of(anio, mes).atEndOfMonth();
     }
 }

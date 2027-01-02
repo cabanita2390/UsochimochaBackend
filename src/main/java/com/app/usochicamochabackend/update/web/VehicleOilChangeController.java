@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,6 +15,9 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import com.app.usochicamochabackend.update.application.service.ReintentoMovil;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.util.List;
 
@@ -37,7 +39,14 @@ public class VehicleOilChangeController {
                     description = "Cuerpo `VehicleOilChangeRequest` (placa, km de cambio, intervalo, etc.). "
                                     + "Validaciones de km pueden alinearse con `GET /api/v1/vehicle-inspection/validar-kilometraje`.")
     public ResponseEntity<Void> registerChange(@RequestBody VehicleOilChangeRequest request) {
-        vehicleOilChangeService.registerChange(request);
+        try {
+            vehicleOilChangeService.registerChange(request);
+        } catch (DataIntegrityViolationException e) {
+            // Dos envíos simultáneos del mismo cambio (reintento del móvil): ya quedó registrado.
+            if (!vehicleOilChangeService.yaRegistrado(ReintentoMovil.uuidCliente(request.uuidCliente()))) {
+                throw e;
+            }
+        }
         return ResponseEntity.ok().build();
     }
 
@@ -50,7 +59,6 @@ public class VehicleOilChangeController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     @Operation(
                     summary = "Corregir un cambio de aceite ya registrado",
                     description = "Actualiza cualquier registro del historial (no solo el más reciente), en caso de error de captura.")
@@ -60,7 +68,6 @@ public class VehicleOilChangeController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Eliminar un cambio de aceite (soft-delete)")
     public ResponseEntity<Void> eliminar(@PathVariable Long id) {
         vehicleOilChangeService.eliminar(id);
