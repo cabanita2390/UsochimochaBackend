@@ -51,6 +51,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
     @Transactional
     @Override
     public OrderResponse assignOrder(AssignOrderRequest assignOrderRequest) {
+        exigirDatos(assignOrderRequest.inspectionId(), assignOrderRequest.description());
         InspectionEntity inspectionEntity = inspectionRepository.findById(assignOrderRequest.inspectionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Inspection not found with ID: " + assignOrderRequest.inspectionId()));
 
@@ -136,6 +137,7 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
     @Transactional
     @Override
     public OrderWithVehicleDTO assignVehicleOrder(AssignVehicleOrderRequest request) {
+        exigirDatos(request.vehicleInspectionId(), request.description());
         InspPreOperativaEntity vehicleInspection = inspPreOperativaRepository.findById(request.vehicleInspectionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle inspection not found with ID: " + request.vehicleInspectionId()));
 
@@ -251,6 +253,15 @@ public class OrderService implements AssignOrderUseCase, GetOrderByIdUseCase,
                             + (o.getConsecutive() == null ? "N.º " + o.getId() : o.getConsecutive())
                             + " sin ejecutar. Si es otro trabajo, puede crearla de todas formas.");
                 });
+    }
+
+    private static void exigirDatos(Long inspeccionId, String descripcion) {
+        if (inspeccionId == null) {
+            throw new IllegalArgumentException("Falta la inspección de la que sale la orden");
+        }
+        if (descripcion == null || descripcion.isBlank()) {
+            throw new IllegalArgumentException("Falta la descripción de la orden");
+        }
     }
 
     @Transactional

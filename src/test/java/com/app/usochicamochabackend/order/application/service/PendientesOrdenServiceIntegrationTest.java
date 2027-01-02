@@ -175,11 +175,13 @@ class PendientesOrdenServiceIntegrationTest {
         InspPreOperativaEntity moto = vehiculo("XYZ98", "MOTOCICLETA");
         guardar(InspDetalleMecanicoEntity.builder().idInspeccion(carro.getIdInspeccion())
                 .nivelAceite("Óptimo").nivelFrenos("Malo").lucesGeneral("Regular").build());
-        guardar(InspDetalleMecanicoEntity.builder().idInspeccion(moto.getIdInspeccion()).estadoVisual("Malo").build());
+        guardar(InspDetalleMecanicoEntity.builder().idInspeccion(moto.getIdInspeccion()).estadoVisual("Malo")
+                .nivelAceite("Bueno").estadoLlantas("Regular").lucesGeneral("Malo").build());
         guardar(InspDetalleDocumentosEntity.builder().idInspeccion(moto.getIdInspeccion()).checkSoat("Vencido").build());
         orden(null, carro, "Líquido frenos", "Pendiente");
 
-        assertEquals(java.util.Set.of("ABC123: Luces", "XYZ98: Estado ACTUAL", "XYZ98: DOCUMENTACIÓN  SOAT"),
+        assertEquals(java.util.Set.of("ABC123: Luces", "XYZ98: Estado ACTUAL", "XYZ98: Estado de Llantas", "XYZ98: Estado de Luces",
+                        "XYZ98: DOCUMENTACIÓN  SOAT"),
                 java.util.Set.copyOf(areas()));
         servicio.pendientes().forEach(p ->
                 assertEquals(p.activo().equals("XYZ98") ? "MOTO" : "VEHICULO", p.modulo()));

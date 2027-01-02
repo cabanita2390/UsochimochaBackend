@@ -211,7 +211,7 @@ public class ExcelGenerationService {
                 ColumnaExcel.general(t[5], f -> f.r().sparePart() != null ? f.r().sparePart().quantity() : ""),
                 ColumnaExcel.general(t[6], f -> f.r().sparePart() != null ? comoTexto(f.r().sparePart().price()) : ""),
                 ColumnaExcel.texto(t[7], f -> f.r().labor() != null && f.r().labor().user() != null
-                        ? f.r().labor().user().getFullName() : ""),
+                        ? f.r().labor().user().fullName() : ""),
                 ColumnaExcel.texto(t[8], f -> f.r().labor() != null ? f.r().labor().contractor() : ""),
                 ColumnaExcel.texto(t[9], f -> o(f.r().timeSpent(), siFalta)),
                 ColumnaExcel.general(t[10], f -> f.r().labor() != null ? comoTexto(f.r().labor().price()) : ""),
